@@ -227,14 +227,17 @@ impl Surface {
         }
         size
     }
+    pub(super) fn supports_badge(&self) -> bool {
+        self.layout.open.w - self.layout.closed.w >= 126.
+    }
     pub(super) fn compact(&self, badge: &str, open: bool) -> bool {
-        let on = !badge.is_empty() && self.layout.open.w - self.layout.closed.w >= 126.;
+        let on = !badge.is_empty() && self.supports_badge();
         let changed = self.compact.replace(on) != on;
         let size = self.rest();
         let mid = self.layout.open.w / 2.;
         let y = self.layout.open.h - size.h * 0.5;
-        self.badge.setHidden(!on);
-        self.dot.setHidden(!on);
+        self.badge.setHidden(!on || open);
+        self.dot.setHidden(!on || open);
         if on {
             self.badge
                 .setFrame(frame(mid + size.w / 2. - 62., y - 8., 57., 16.));

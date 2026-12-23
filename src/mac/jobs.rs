@@ -1,5 +1,5 @@
 use super::*;
-use nox::jobs::Job;
+use nox::{activity::NoticeKind, jobs::Job};
 fn name() -> &'static NSString {
     ns_string!("local.nox.activity.v1")
 }
@@ -37,7 +37,13 @@ impl Delegate {
         }
         let mut deck = self.ivars().deck.borrow_mut();
         deck.jobs = Default::default();
-        deck.banner = None;
+        if deck
+            .banner
+            .as_ref()
+            .is_some_and(|b| b.kind == NoticeKind::Local)
+        {
+            deck.banner = None;
+        }
         drop(deck);
         controller::repaint();
     }
@@ -60,10 +66,9 @@ impl Delegate {
         if j.kind < 4 {
             deck.jobs.update(j);
         }
-        if (j.kind >= 4 || j.percent == 100)
-            && deck.banner.as_ref().is_none_or(|b| b.title != "Time’s up")
-        {
-            deck.notice(
+        if j.kind >= 4 || j.percent == 100 {
+            deck.notify(
+                NoticeKind::Local,
                 now,
                 j.title().into(),
                 format!("Local event  ·  {}%", j.percent),

@@ -41,3 +41,9 @@ Les catégories sont `download`, `transfer`, `build`, `agent`, `brightness` et `
 ## Reprise facultative de l’agenda
 
 Dans Settings → Calendar, l’option **Load upcoming events at launch if authorized** est désactivée par défaut. Si elle est cochée et que l’accès complet a déjà été accordé, Nox recharge le planning sans ouvrir de fenêtre. La fenêtre est créée à la première consultation. Les liens ne sont recherchés que pour une fenêtre ouverte. Désactiver l’option ou choisir **Clear & disable calendar** efface le cache de la session et désactive la reprise. Sur Mac, vérifier trois démarrages avec l’option désactivée, activée après autorisation et activée après révocation. Aucune demande d’accès ne doit apparaître au lancement.
+
+## Horloges, veille et priorités
+
+Le chronomètre, le minuteur et les alertes utilisent les durées de [CLOCK_MONOTONIC sur Darwin](https://raw.githubusercontent.com/apple-oss-distributions/Libc/main/gen/clock_gettime.3), qui incluent la veille. L’heure civile sert à afficher l’heure et à positionner les rendez-vous. La carte et le badge d’un second écran peuvent demander deux cadences distinctes. Le moteur retient la prochaine échéance visible et ne requiert aucun réveil périodique sans activité.
+
+Sur Mac, lancer une session, mettre l’appareil en veille et vérifier le temps restant au retour. Vérifier également qu’une alerte de volume ne masque pas la fin de session, que l’option silencieuse la supprime et que la carte Système ne fige pas le minuteur de l’autre écran.

@@ -256,3 +256,4 @@ pub mod gallery;
 pub mod jobs;
 pub mod media;
 pub mod signals;
+pub mod timing;

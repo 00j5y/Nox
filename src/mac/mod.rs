@@ -319,6 +319,9 @@ define_class!(
             // is retained for the duration of the application run loop.
             unsafe {
                 NSNotificationCenter::defaultCenter().addObserver_selector_name_object(self,sel!(noxChanged:),Some(NSApplicationDidChangeScreenParametersNotification),None);
+                for name in [NSSystemClockDidChangeNotification,NSSystemTimeZoneDidChangeNotification]{
+                    NSNotificationCenter::defaultCenter().addObserver_selector_name_object(self,sel!(noxClockChanged:),Some(name),None);
+                }
                 let ws=NSWorkspace::sharedWorkspace().notificationCenter();
                 for name in [NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,NSWorkspaceDidWakeNotification]{
                     ws.addObserver_selector_name_object(self,sel!(noxChanged:),Some(name),None);
@@ -341,6 +344,8 @@ define_class!(
         }
         #[unsafe(method(noxPlayerExit:))]
         fn player_exit(&self,_note:&NSNotification){self.check_player()}
+        #[unsafe(method(noxClockChanged:))]
+        fn clock_changed(&self,_note:&NSNotification){self.schedule(0.)}
         #[unsafe(method(noxLocalProgress:))]
         fn local_job(&self,n:&NSNotification){self.progress(n)}
         #[unsafe(method(noxMusicHint:))]

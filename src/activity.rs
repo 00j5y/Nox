@@ -58,8 +58,15 @@ impl Clock {
         self.since = if self.running() { None } else { Some(now) };
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeKind {
+    Status,
+    Local,
+    Timer,
+}
 #[derive(Clone, Debug)]
 pub struct Banner {
+    pub kind: NoticeKind,
     pub title: String,
     pub detail: String,
     pub ratio: f64,
@@ -164,7 +171,27 @@ impl Deck {
         self.length.saturating_sub(self.focus.value(now))
     }
     pub fn notice(&mut self, now: u64, title: String, detail: String, ratio: f64, ms: u64) {
+        self.notify(NoticeKind::Status, now, title, detail, ratio, ms)
+    }
+    pub fn notify(
+        &mut self,
+        kind: NoticeKind,
+        now: u64,
+        title: String,
+        detail: String,
+        ratio: f64,
+        ms: u64,
+    ) {
+        if kind != NoticeKind::Timer
+            && self
+                .banner
+                .as_ref()
+                .is_some_and(|b| b.kind == NoticeKind::Timer && b.until > now)
+        {
+            return;
+        }
         self.banner = Some(Banner {
+            kind,
             title,
             detail,
             ratio: ratio.clamp(0., 1.),
@@ -185,7 +212,8 @@ impl Deck {
         }
         if self.focus.running() && self.remaining(now) == 0 {
             self.focus = Clock::default();
-            self.notice(
+            self.notify(
+                NoticeKind::Timer,
                 now,
                 "Time’s up".into(),
                 "Take a moment to breathe.".into(),
@@ -326,6 +354,25 @@ mod tests {
         d.advance(70_000);
         assert_eq!(d.compact(70_000), Some(Page::Watch));
         assert_eq!(d.watch.value(70_000), 70_000);
+    }
+    #[test]
+    fn timer_completion_outlasts_audio_and_progress_notices() {
+        let mut d = Deck::default();
+        d.apply(Start(1), 0);
+        d.advance(60_000);
+        d.notice(60_200, "Volume".into(), String::new(), 0.5, 1450);
+        d.notify(
+            NoticeKind::Local,
+            60_300,
+            "Done".into(),
+            String::new(),
+            1.,
+            2600,
+        );
+        assert_eq!(d.banner.as_ref().unwrap().kind, NoticeKind::Timer);
+        assert_eq!(d.deadline(60_300), Some(64_200));
+        d.notice(64_200, "Muted".into(), String::new(), 0., 1450);
+        assert_eq!(d.banner.as_ref().unwrap().kind, NoticeKind::Status);
     }
     #[test]
     fn notices_coalesce() {

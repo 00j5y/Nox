@@ -1,11 +1,28 @@
 use super::*;
+use nox::timing::{Display, meeting_deadline, next_update};
 use nox::{
-    activity::{duration, fraction},
+    activity::{NoticeKind, duration, fraction},
     scene::{self, Face, GLOW, MINT, PEACH},
 };
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) fn now() -> u64 {
+    // Darwin CLOCK_MONOTONIC includes sleep. Never switch time domains if a
+    // system call fails. Music sampling also calls this from a worker queue.
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let mut time = std::mem::MaybeUninit::<libc::timespec>::uninit();
+    // SAFETY: clock_gettime initializes a valid timespec on success.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, time.as_mut_ptr()) } != 0 {
+        return LAST.load(Ordering::Relaxed);
+    }
+    let time = unsafe { time.assume_init() };
+    let ms = (time.tv_sec as u64)
+        .saturating_mul(1000)
+        .saturating_add(time.tv_nsec as u64 / 1_000_000);
+    ms.max(LAST.fetch_max(ms, Ordering::Relaxed))
+}
+fn wall_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -104,6 +121,21 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
             deck.controls(),
             GLOW,
         ),
+        Focus
+            if deck
+                .banner
+                .as_ref()
+                .is_some_and(|b| b.kind == NoticeKind::Timer) =>
+        {
+            Face::new(
+                Focus,
+                "Time’s up",
+                "Session complete",
+                1.,
+                deck.controls(),
+                MINT,
+            )
+        }
         Focus => Face::new(
             Focus,
             &duration(deck.remaining(t).div_ceil(1000) * 1000),
@@ -267,9 +299,16 @@ impl Delegate {
             )
         };
         let mut deck = data.deck.borrow_mut();
-        deck.meeting = calendar::next_event().map(|(title, s)| (title, s.saturating_mul(1000)));
+        let wall = wall_ms();
+        deck.meeting = calendar::next_event()
+            .and_then(|(title, s)| Some((title, meeting_deadline(s, wall, t)?)));
         deck.advance(t);
-        if settings::on("Quiet") && deck.banner.as_ref().is_some_and(|b| b.title == "Time’s up") {
+        if settings::on("Quiet")
+            && deck
+                .banner
+                .as_ref()
+                .is_some_and(|b| b.kind == NoticeKind::Timer)
+        {
             deck.banner = None;
         }
         let buttons = deck.controls();
@@ -286,7 +325,7 @@ impl Delegate {
                 }
             }
         }
-        let mut deadline = deck.deadline(t);
+        let mut compact_visible = false;
         let badges = !settings::on("NoBadge");
         let value = if badges {
             badge(&deck, t)
@@ -305,6 +344,7 @@ impl Delegate {
             let open = state.expanded();
             CATransaction::begin();
             CATransaction::setDisableActions(true);
+            compact_visible |= !open && surface.supports_badge();
             if surface.compact(&value, open) && !open {
                 d.resize(false)
             }
@@ -341,39 +381,13 @@ impl Delegate {
             }
             CATransaction::commit();
         }
-        let visible = !data.islands.borrow().is_empty();
-        let ticking =
-            visible && badges && matches!(deck.compact(t), Some(Page::Focus | Page::Watch));
-        let next = if ticking
-            || (active
-                && match deck.page {
-                    Page::Watch => deck.watch.running(),
-                    Page::Focus => deck.focus.running(),
-                    Page::Music => deck
-                        .track
-                        .as_ref()
-                        .is_some_and(|v| v.playing && v.at(t) < v.duration),
-                    _ => false,
-                }) {
-            Some(1000)
-        } else if active {
-            match deck.page {
-                Page::Home | Page::Agenda => Some(60_000),
-                Page::System if !settings::on("NoStats") => Some(2000),
-                _ => None,
-            }
-        } else {
-            None
+        let display = Display {
+            card: active,
+            badge: compact_visible && badges,
+            stats: !settings::on("NoStats"),
+            saving: settings::on("SavePower"),
         };
-        if let Some(period) = next {
-            let period = if settings::on("SavePower") {
-                period.max(4000)
-            } else {
-                period
-            };
-            let tick = t + period - t % period;
-            deadline = Some(deadline.map_or(tick, |d| tick.min(d)))
-        }
+        let deadline = next_update(&deck, t, wall, display);
         if let Some(d) = deadline {
             self.schedule(d.saturating_sub(t).max(10) as f64 / 1000.)
         }
