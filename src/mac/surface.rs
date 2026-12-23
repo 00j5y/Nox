@@ -4,7 +4,7 @@ use super::*;
 use nox::icon::{Icon, Step};
 use nox::scene::{self, Align, Face, Node, Paint, Type};
 use nox::wing::{self, Mark, Wing};
-struct Tile {
+pub(super) struct Tile {
     node: Node,
     layer: Retained<CALayer>,
 }
@@ -107,17 +107,48 @@ impl Tile {
     }
 }
 
+/// Draws nodes into one layer. Tiles of the same kind keep their layers.
+pub(super) fn sync(
+    host: &CALayer,
+    tiles: &mut Vec<Tile>,
+    nodes: Vec<Node>,
+    scale: f64,
+    reduced: bool,
+) {
+    for (i, node) in nodes.into_iter().enumerate() {
+        if let Some(tile) = tiles.get_mut(i) {
+            if !tile.update(&node, reduced) {
+                let layer = build(&node, i, scale, reduced);
+                // SAFETY: every tile stays a direct child of its host.
+                unsafe { host.replaceSublayer_with(&tile.layer, &layer) };
+                tile.layer = layer;
+            }
+            tile.node = node;
+        } else {
+            let layer = build(&node, i, scale, reduced);
+            host.addSublayer(&layer);
+            tiles.push(Tile { node, layer })
+        }
+    }
+}
+pub(super) fn clear(tiles: &mut Vec<Tile>) {
+    for tile in tiles.drain(..) {
+        tile.layer.removeFromSuperlayer()
+    }
+}
+
 /// An empty level shows nothing. A tiny one never rounds past its own width.
 fn level(layer: &CALayer, b: &scene::Box2) {
     layer.setCornerRadius(b.h.min(b.w) / 2.);
     layer.setHidden(b.w < 0.5);
 }
 
+use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{CGMutablePath as Path, CGPath};
 use std::ptr::null;
 
 pub(super) struct Surface {
-    layout: Layout,
+    pub(super) layout: Layout,
     body: Retained<CALayer>,
     mask: Retained<CAShapeLayer>,
     lockup: Retained<CALayer>,
@@ -125,7 +156,7 @@ pub(super) struct Surface {
     card: Retained<CALayer>,
     art: Retained<CALayer>,
     tiles: RefCell<Vec<Tile>>,
-    scale: f64,
+    pub(super) scale: f64,
     refresh: f32,
     /// The resting notch: content on each side of the camera.
     beside: Retained<CALayer>,
@@ -137,10 +168,10 @@ pub(super) struct Surface {
     page: Cell<Option<usize>>,
 }
 
-fn frame(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+pub(super) fn frame(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
-fn rect_of(b: &scene::Box2) -> NSRect {
+pub(super) fn rect_of(b: &scene::Box2) -> NSRect {
     frame(b.x, b.y, b.w, b.h)
 }
 
@@ -256,28 +287,44 @@ fn ink(shape: &CAShapeLayer, tint: &str, solid: bool) {
     shape.setFillColor(solid.then_some(&*tint));
 }
 
-/// Icons are drawn on a 24 point grid with y down.
-fn trace(shape: &CAShapeLayer, icon: Icon, side: f64, tint: &str) {
-    let k = side / 24.;
+/// Copies portable steps into a system path. `place` changes the axes.
+pub(super) fn path_of(
+    steps: impl IntoIterator<Item = Step>,
+    place: impl Fn(f64, f64) -> (f64, f64),
+) -> CFRetained<Path> {
     let path = Path::new();
     let p = Some(&*path);
-    let (x, y) = (|v: f64| v * k, |v: f64| side - v * k);
     // SAFETY: path is live and exclusive here. Null means identity transform.
     unsafe {
-        for step in icon.steps() {
+        for step in steps {
             match step {
-                Step::Move([a, b]) => Path::move_to_point(p, null(), x(a), y(b)),
-                Step::Line([a, b]) => Path::add_line_to_point(p, null(), x(a), y(b)),
+                Step::Move([a, b]) => {
+                    let (x, y) = place(a, b);
+                    Path::move_to_point(p, null(), x, y)
+                }
+                Step::Line([a, b]) => {
+                    let (x, y) = place(a, b);
+                    Path::add_line_to_point(p, null(), x, y)
+                }
                 Step::Quad([a, b, c, d]) => {
-                    Path::add_quad_curve_to_point(p, null(), x(a), y(b), x(c), y(d))
+                    let ((a, b), (x, y)) = (place(a, b), place(c, d));
+                    Path::add_quad_curve_to_point(p, null(), a, b, x, y)
                 }
                 Step::Cubic([a, b, c, d, e, f]) => {
-                    Path::add_curve_to_point(p, null(), x(a), y(b), x(c), y(d), x(e), y(f))
+                    let ((a, b), (c, d), (x, y)) = (place(a, b), place(c, d), place(e, f));
+                    Path::add_curve_to_point(p, null(), a, b, c, d, x, y)
                 }
                 Step::Close => Path::close_subpath(p),
             }
         }
     }
+    path
+}
+
+/// Icons are drawn on a 24 point grid with y down.
+fn trace(shape: &CAShapeLayer, icon: Icon, side: f64, tint: &str) {
+    let k = side / 24.;
+    let path = path_of(icon.steps(), |x, y| (x * k, side - y * k));
     shape.setPath(Some(&path));
     shape.setLineWidth(icon.stroke() * k);
     // SAFETY: constants supplied by QuartzCore.
@@ -544,25 +591,10 @@ impl Surface {
         if !kept {
             self.beside.removeAllAnimations();
             self.beside.setOpacity(1.);
-            for tile in tiles.drain(..) {
-                tile.layer.removeFromSuperlayer()
-            }
+            clear(&mut tiles);
         }
-        for (i, node) in wing.draw(self.layout.closed).into_iter().enumerate() {
-            if let Some(tile) = tiles.get_mut(i) {
-                if !tile.update(&node, reduced) {
-                    let layer = self.build(&node, i, reduced);
-                    // SAFETY: every mark stays a direct child of beside.
-                    unsafe { self.beside.replaceSublayer_with(&tile.layer, &layer) };
-                    tile.layer = layer;
-                }
-                tile.node = node;
-            } else {
-                let layer = self.build(&node, i, reduced);
-                self.beside.addSublayer(&layer);
-                tiles.push(Tile { node, layer })
-            }
-        }
+        let nodes = wing.draw(self.layout.closed);
+        sync(&self.beside, &mut tiles, nodes, self.scale, reduced);
         if reduced || quiet {
             return changed;
         }
@@ -704,7 +736,7 @@ impl Surface {
                     continue;
                 }
             }
-            let layer = self.build(&node, i, reduced);
+            let layer = build(&node, i, self.scale, reduced);
             if i < tiles.len() {
                 // SAFETY: every tile remains a direct child of card until removed.
                 // Keep backgrounds behind reused foreground layers across pages.
@@ -753,94 +785,14 @@ impl Surface {
             number_animation(&self.art, key, shift, 0., 0.32)
         }
     }
-    fn build(&self, node: &Node, i: usize, reduced: bool) -> Retained<CALayer> {
-        let b = &node.frame;
-        let f = rect_of(b);
-        let flat = |radius: f64| {
-            let l = CALayer::layer();
-            l.setFrame(f);
-            l.setCornerRadius(radius);
-            l.setBackgroundColor(Some(&color(node.color).CGColor()));
-            l
-        };
-        match &node.paint {
-            Paint::Text(t, size, align, kind) => {
-                let l = label(&NSString::from_str(t), self.scale, *size, *kind, f);
-                l.setForegroundColor(Some(&color(node.color).CGColor()));
-                // SAFETY: constants supplied by QuartzCore.
-                unsafe {
-                    l.setTruncationMode(kCATruncationEnd);
-                    match align {
-                        Align::Left => {}
-                        Align::Center => l.setAlignmentMode(kCAAlignmentCenter),
-                        Align::Right => l.setAlignmentMode(kCAAlignmentRight),
-                    }
-                }
-                l.into_super()
-            }
-            Paint::Icon(icon) => {
-                if let Some(l) = icon
-                    .symbol()
-                    .and_then(|name| symbol(name, b.w * self.scale, node.color))
-                {
-                    l.setFrame(f);
-                    return l;
-                }
-                let l = CAShapeLayer::layer();
-                l.setFrame(f);
-                trace(&l, *icon, b.w, node.color);
-                l.into_super()
-            }
-            Paint::Ring(ratio, stroke) => {
-                let l = ring(b, *ratio, *stroke, node.color);
-                l.setFrame(f);
-                l.into_super()
-            }
-            Paint::Aura => {
-                let tint = color(node.color);
-                let l = gradient(&tint, &tint.colorWithAlphaComponent(0.), true);
-                l.setFrame(f);
-                l.into_super()
-            }
-            Paint::Blend(r, to) => {
-                let l = gradient(&color(node.color), &color(to), false);
-                l.setFrame(f);
-                l.setCornerRadius(*r);
-                l.into_super()
-            }
-            Paint::Pill(r) => flat(*r),
-            Paint::Level => {
-                let l = flat(0.);
-                level(&l, b);
-                // Grow from the left edge. Setting the frame again keeps it there.
-                l.setAnchorPoint(NSPoint::new(0., 0.5));
-                l.setFrame(f);
-                l
-            }
-            Paint::Wave(playing) => {
-                let l = flat(b.w / 2.);
-                if *playing && !reduced && !settings::on("SavePower") {
-                    let a = CABasicAnimation::animationWithKeyPath(Some(ns_string!(
-                        "transform.scale.y"
-                    )));
-                    // SAFETY: scalar values for a scalar key path.
-                    unsafe {
-                        a.setFromValue(Some(&NSNumber::numberWithFloat(0.35)));
-                        a.setToValue(Some(&NSNumber::numberWithFloat(1.)))
-                    }
-                    a.setDuration(0.26 + 0.047 * ((i * 7) % 5) as f64);
-                    a.setAutoreverses(true);
-                    a.setRepeatCount(f32::MAX);
-                    // Bars need no high refresh rate. The display can slow down.
-                    a.setPreferredFrameRateRange(CAFrameRateRange {
-                        minimum: 12.,
-                        maximum: 30.,
-                        preferred: 24.,
-                    });
-                    l.addAnimation_forKey(&a, Some(ns_string!("wave")));
-                }
-                l
-            }
+    /// Uses the full refresh rate of a fast screen, except on a low power budget.
+    pub(super) fn smooth(&self, a: &CAAnimation) {
+        if self.refresh > 60. && !settings::on("SavePower") {
+            a.setPreferredFrameRateRange(CAFrameRateRange {
+                minimum: 60.,
+                maximum: self.refresh,
+                preferred: self.refresh,
+            });
         }
     }
     pub(super) fn place(&self, size: Size) {
@@ -880,13 +832,7 @@ impl Surface {
             number_animation(&self.card, ns_string!("opacity"), alpha.into(), 0., 0.105);
         }
         let a = spring(ns_string!("path"));
-        if self.refresh > 60. && !settings::on("SavePower") {
-            a.setPreferredFrameRateRange(CAFrameRateRange {
-                minimum: 60.,
-                maximum: self.refresh,
-                preferred: self.refresh,
-            });
-        }
+        self.smooth(&a);
         if let (Some(from), Some(to)) = (prior, self.mask.path()) {
             // SAFETY: Core Animation takes CGPath objects for CAShapeLayer.path.
             // These are retained CF objects of the same type and path topology.
@@ -910,7 +856,97 @@ impl Surface {
     }
 }
 
-fn as_object(path: &CGPath) -> &AnyObject {
+fn build(node: &Node, i: usize, scale: f64, reduced: bool) -> Retained<CALayer> {
+    let b = &node.frame;
+    let f = rect_of(b);
+    let flat = |radius: f64| {
+        let l = CALayer::layer();
+        l.setFrame(f);
+        l.setCornerRadius(radius);
+        l.setBackgroundColor(Some(&color(node.color).CGColor()));
+        l
+    };
+    match &node.paint {
+        Paint::Text(t, size, align, kind) => {
+            let l = label(&NSString::from_str(t), scale, *size, *kind, f);
+            l.setForegroundColor(Some(&color(node.color).CGColor()));
+            // SAFETY: constants supplied by QuartzCore.
+            unsafe {
+                l.setTruncationMode(kCATruncationEnd);
+                match align {
+                    Align::Left => {}
+                    Align::Center => l.setAlignmentMode(kCAAlignmentCenter),
+                    Align::Right => l.setAlignmentMode(kCAAlignmentRight),
+                }
+            }
+            l.into_super()
+        }
+        Paint::Icon(icon) => {
+            if let Some(l) = icon
+                .symbol()
+                .and_then(|name| symbol(name, b.w * scale, node.color))
+            {
+                l.setFrame(f);
+                return l;
+            }
+            let l = CAShapeLayer::layer();
+            l.setFrame(f);
+            trace(&l, *icon, b.w, node.color);
+            l.into_super()
+        }
+        Paint::Ring(ratio, stroke) => {
+            let l = ring(b, *ratio, *stroke, node.color);
+            l.setFrame(f);
+            l.into_super()
+        }
+        Paint::Aura => {
+            let tint = color(node.color);
+            let l = gradient(&tint, &tint.colorWithAlphaComponent(0.), true);
+            l.setFrame(f);
+            l.into_super()
+        }
+        Paint::Blend(r, to) => {
+            let l = gradient(&color(node.color), &color(to), false);
+            l.setFrame(f);
+            l.setCornerRadius(*r);
+            l.into_super()
+        }
+        Paint::Pill(r) => flat(*r),
+        Paint::Level => {
+            let l = flat(0.);
+            level(&l, b);
+            // Grow from the left edge. Setting the frame again keeps it there.
+            l.setAnchorPoint(NSPoint::new(0., 0.5));
+            l.setFrame(f);
+            l
+        }
+        Paint::Wave(playing) => {
+            let l = flat(b.w / 2.);
+            if *playing && !reduced && !settings::on("SavePower") {
+                let a =
+                    CABasicAnimation::animationWithKeyPath(Some(ns_string!("transform.scale.y")));
+                // SAFETY: scalar values for a scalar key path.
+                unsafe {
+                    a.setFromValue(Some(&NSNumber::numberWithFloat(0.35)));
+                    a.setToValue(Some(&NSNumber::numberWithFloat(1.)))
+                }
+                a.setDuration(0.26 + 0.047 * ((i * 7) % 5) as f64);
+                a.setAutoreverses(true);
+                a.setRepeatCount(f32::MAX);
+                // Bars need no high refresh rate. The display can slow down.
+                a.setPreferredFrameRateRange(CAFrameRateRange {
+                    minimum: 12.,
+                    maximum: 30.,
+                    preferred: 24.,
+                });
+                l.addAnimation_forKey(&a, Some(ns_string!("wave")));
+            }
+            l
+        }
+    }
+}
+
+pub(super) fn as_object(path: &CGPath) -> &AnyObject {
     path.as_ref()
 }
 

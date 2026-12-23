@@ -168,6 +168,12 @@ const OPTIONS: &[Choice] = &[
     ),
     choice(
         1,
+        "NoBubbles",
+        "Side bubbles",
+        "Up to two more activities beside the notch",
+    ),
+    choice(
+        1,
         "Wide",
         "Wider cards",
         "426 points when the screen has room",

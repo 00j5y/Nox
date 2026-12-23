@@ -1,5 +1,5 @@
 use super::*;
-use nox::timing::{Display, meeting_deadline, next_update};
+use nox::timing::{Display, meeting_deadline, next_bubble, next_update};
 use nox::{
     activity::{Lock, NoticeKind, duration, fraction},
     icon::Icon,
@@ -47,6 +47,12 @@ pub(super) fn with_owner(f: impl FnOnce(&Delegate)) {
 }
 pub(super) fn repaint() {
     with_owner(|d| d.schedule(0.));
+}
+
+/// The resting notch and its bubbles, as the settings allow them.
+pub(super) fn row(deck: &Deck, t: u64, layout: &Layout) -> Row {
+    let (badges, bubbles) = (!settings::on("NoBadge"), !settings::on("NoBubbles"));
+    Row::new(deck, t, layout, badges, bubbles)
 }
 
 define_class!(
@@ -360,9 +366,9 @@ impl Delegate {
         }
         let mut resting = false;
         let badges = !settings::on("NoBadge");
-        let beside = wing::current(&deck, t, badges);
         let glance = deck.banner.as_ref().and_then(wing::glance);
         let mut active = false;
+        let mut lives = Vec::new();
         let reduced = motion_reduced();
         let mut regular = None;
         for island in data.islands.borrow().iter() {
@@ -377,8 +383,12 @@ impl Delegate {
             CATransaction::begin();
             CATransaction::setDisableActions(true);
             resting |= !open;
-            if surface.wings(beside.clone(), open, &data.media, reduced, false) && !open {
+            let row = row(&deck, t, &d.layout);
+            if surface.wings(row.wing.clone(), open, &data.media, reduced, false) && !open {
                 island.settle(reduced)
+            }
+            if island.bubbles(&row, &data.media, reduced) {
+                lives.extend(row.lives())
             }
             match state {
                 // A cancelled drop leaves with the card it came with.
@@ -410,7 +420,10 @@ impl Delegate {
             stats: !settings::on("NoStats"),
             saving: settings::on("SavePower"),
         };
-        let deadline = next_update(&deck, t, wall, display);
+        let deadline = next_update(&deck, t, wall, display)
+            .into_iter()
+            .chain(next_bubble(&deck, t, lives.into_iter(), display.saving))
+            .min();
         if let Some(d) = deadline {
             self.schedule(d.saturating_sub(now()).max(10) as f64 / 1000.)
         }
