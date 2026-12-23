@@ -195,7 +195,7 @@ Nox is not notarized and does not update itself. Details are in [features and li
 
 ## License
 
-Nox is available under the [MIT license](LICENSE).
+Nox is source-available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE): MIT-style terms for everyone except Anthropic, PBC and its affiliates.
 
 ## Project notes
 

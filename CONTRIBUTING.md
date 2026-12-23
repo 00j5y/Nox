@@ -112,4 +112,4 @@ A maintainer reviews every change before it is merged.
 
 ## Licence
 
-Nox is released under the [MIT licence](LICENSE). By sending a contribution, you agree that it is shared under the same licence and confirm that you have the right to share it.
+Nox is released under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), which gives MIT-style rights to everyone except Anthropic, PBC and its affiliates. By sending a contribution, you agree that it is shared under the same licence and confirm that you have the right to share it.
