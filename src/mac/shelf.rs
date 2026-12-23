@@ -291,7 +291,7 @@ define_class!(
 );
 
 const W: f64 = 540.;
-const H: f64 = 420.;
+const H: f64 = 464.;
 const ROW: f64 = 48.;
 
 fn panel(
@@ -463,17 +463,19 @@ impl NoxShelf {
             "They stay here until you quit. Originals never move.",
             NSPoint::new(W / 2., 68. + list.size.height / 2.),
         );
-        let list = rect(30., 74., list.size.width - 12., list.size.height - 12.);
+        // The inset table style brings its own margins and rounded selection.
+        let list = rect(26., 70., list.size.width - 4., list.size.height - 4.);
         let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), list);
         scroll.setBorderType(NSBorderType::NoBorder);
         scroll.setDrawsBackground(false);
         scroll.setHasVerticalScroller(true);
         scroll.setAutohidesScrollers(true);
+        scroll.setScrollerStyle(NSScrollerStyle::Overlay);
         let table = NSTableView::initWithFrame(
             NSTableView::alloc(mtm),
             rect(0., 0., list.size.width, list.size.height),
         );
-        table.setStyle(NSTableViewStyle::Plain);
+        table.setStyle(NSTableViewStyle::Inset);
         table.setBackgroundColor(&NSColor::clearColor());
         table.setHeaderView(None);
         table.setRowHeight(ROW);
@@ -486,7 +488,7 @@ impl NoxShelf {
         table.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
         let column =
             NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("file"));
-        column.setWidth(list.size.width - 4.);
+        column.setWidth(list.size.width - 36.);
         column.setEditable(false);
         table.addTableColumn(&column);
         // Never negotiate a move or delete, even with Finder.
@@ -494,6 +496,7 @@ impl NoxShelf {
             table.setDraggingSourceOperationMask_forLocal(NSDragOperation::Copy, local);
         }
         scroll.setDocumentView(Some(&table));
+        table.sizeLastColumnToFit();
         content.addSubview(&scroll);
 
         let button = |title: &NSString, icon: &str, x: f64, width: f64| {

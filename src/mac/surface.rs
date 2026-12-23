@@ -92,7 +92,7 @@ impl Tile {
             }
             (Paint::Level, Paint::Level) => {
                 self.layer.setFrame(rect_of(b));
-                self.layer.setCornerRadius(b.h / 2.);
+                level(&self.layer, b);
                 if let Some(tint) = &tint {
                     self.layer.setBackgroundColor(Some(tint));
                 }
@@ -105,6 +105,12 @@ impl Tile {
             _ => false,
         }
     }
+}
+
+/// An empty level shows nothing. A tiny one never rounds past its own width.
+fn level(layer: &CALayer, b: &scene::Box2) {
+    layer.setCornerRadius(b.h.min(b.w) / 2.);
+    layer.setHidden(b.w < 0.5);
 }
 
 use objc2_core_graphics::{CGMutablePath as Path, CGPath};
@@ -804,7 +810,8 @@ impl Surface {
             }
             Paint::Pill(r) => flat(*r),
             Paint::Level => {
-                let l = flat(b.h / 2.);
+                let l = flat(0.);
+                level(&l, b);
                 // Grow from the left edge. Setting the frame again keeps it there.
                 l.setAnchorPoint(NSPoint::new(0., 0.5));
                 l.setFrame(f);

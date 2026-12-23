@@ -369,7 +369,7 @@ pub(super) fn disable() {
     native::disable();
 }
 
-#[cfg(feature = "gallery")]
+#[cfg(all(target_os = "macos", feature = "gallery"))]
 pub(super) fn sample(mtm: objc2::MainThreadMarker) {
     native::sample(mtm);
 }
@@ -594,6 +594,7 @@ mod native {
     const REMOVE: isize = 40;
 
     struct Row {
+        line: Option<Retained<NSBox>>,
         icon: Retained<NSImageView>,
         label: Retained<NSTextField>,
         actions: [Retained<NSButton>; 3],
@@ -843,9 +844,6 @@ mod native {
                 ROW * PAGE as f64,
             );
             ui::group(&root, list);
-            for i in 1..PAGE {
-                ui::line(&root, 40., list.origin.y + ROW * i as f64, W - 80.);
-            }
             let empty = ui::empty(
                 &root,
                 "square.on.square.dashed",
@@ -859,6 +857,7 @@ mod native {
                     let y = list.origin.y + list.size.height - ROW * (i + 1) as f64;
                     let text = rect(72., y + 12., W - 48. - 48. - 128., 18.);
                     Row {
+                        line: (i > 0).then(|| ui::line(&root, 40., y + ROW, W - 80.)),
                         icon: ui::symbol(
                             &root,
                             "text.alignleft",
@@ -961,6 +960,9 @@ mod native {
             for row in &self.rows {
                 row.label.setStringValue(ns_string!(""));
                 row.icon.setHidden(true);
+                if let Some(line) = &row.line {
+                    line.setHidden(true);
+                }
                 row.id.set(0);
             }
         }
@@ -1201,6 +1203,9 @@ mod native {
                     action.setHidden(entry.is_none());
                 }
                 row.icon.setHidden(entry.is_none());
+                if let Some(line) = &row.line {
+                    line.setHidden(entry.is_none());
+                }
                 if let Some((id, pinned, icon, text)) = entry {
                     row.icon.setImage(ui::image(icon, 14.).as_deref());
                     row.id.set(*id);

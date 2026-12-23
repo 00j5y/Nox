@@ -78,8 +78,8 @@ fn white(alpha: f64) -> Retained<NSColor> {
 pub(super) fn group(view: &NSView, frame: NSRect) -> Retained<NSBox> {
     fill(view, frame, 12., &white(0.055), Some(&white(0.075)))
 }
-pub(super) fn line(view: &NSView, x: f64, y: f64, w: f64) {
-    fill(view, rect(x, y, w, 1.), 0., &white(0.07), None);
+pub(super) fn line(view: &NSView, x: f64, y: f64, w: f64) -> Retained<NSBox> {
+    fill(view, rect(x, y, w, 1.), 0., &white(0.07), None)
 }
 pub(super) fn text(
     view: &NSView,
@@ -189,9 +189,13 @@ pub(super) fn empty(
 pub(super) fn decorate(button: &NSButton, icon: &str, points: f64) {
     if let Some(image) = image(icon, points) {
         button.setImage(Some(&image));
-        button.setImagePosition(if button.title().length() == 0 {
+        let title = button.title().to_string();
+        button.setImagePosition(if title.is_empty() {
             NSCellImagePosition::ImageOnly
         } else {
+            // AppKit leaves no air between a symbol and its title.
+            let title = format!("\u{2009}{}", title.trim_start());
+            button.setTitle(&NSString::from_str(&title));
             NSCellImagePosition::ImageLeading
         });
         button.setImageHugsTitle(true);

@@ -544,7 +544,12 @@ fn alert(n: &mut Vec<Node>, width: f64, face: &Face) {
     let y = LANE - if level { 50. } else { 58. };
     n.push(shape(8., LANE - HUD, 150., HUD, Paint::Aura, shade(c)));
     n.push(shape(EDGE, y, 38., 38., Paint::Pill(12.), shade(c)));
-    n.push(icon(EDGE + 19., y + 19., 21., face.icon, c));
+    // A real product keeps its own white, and fills its tile.
+    let (side, tint) = match face.icon.symbol() {
+        Some(_) => (28., INK),
+        None => (21., c),
+    };
+    n.push(icon(EDGE + 19., y + 19., side, face.icon, tint));
     let x = EDGE + 50.;
     let rings = face.stats.len().min(3) as f64;
     let side = if level { 62. } else { rings * 42. };
@@ -620,13 +625,11 @@ fn clock(n: &mut Vec<Node>, width: f64, face: &Face) {
             h: d,
         };
         ring(n, &r, 4., b.ratio, b.color);
-        n.push(icon(
-            r.x + d / 2.,
-            r.y + d * 0.67,
-            d * 0.29,
-            b.icon,
-            b.color,
-        ));
+        let (side, tint) = match b.icon.symbol() {
+            Some(_) => (0.4, INK),
+            None => (0.29, b.color),
+        };
+        n.push(icon(r.x + d / 2., r.y + d * 0.67, d * side, b.icon, tint));
         n.push(text(
             r.x,
             r.y + d * 0.16,

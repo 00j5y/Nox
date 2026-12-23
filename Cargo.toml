@@ -18,7 +18,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSObject", "NSRunLoop", "NSString", "NSUserDefaults", "NSValue", "objc2-core-foundation"
 ] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
-  "std","NSTextFieldCell","NSTableHeaderView","NSBox","NSHapticFeedback","NSGraphicsContext","NSImageRep","NSFontDescriptor","NSImage","NSImageView","NSSwitch","NSVisualEffectView","NSDragging","NSScrollView","NSSharingService","NSTableColumn","NSTableView","NSUserInterfaceItemIdentification","NSParagraphStyle","NSAppearance", "NSOpenPanel","NSSavePanel","NSPasteboard", "NSPasteboardItem", "NSWindowRestoration", "NSAccessibilityProtocols","NSAccessibilityConstants","NSAccessibility", "NSApplication", "NSButton", "NSCell", "NSColor",
+  "std","NSTextFieldCell","NSTableHeaderView","NSBox","NSHapticFeedback","NSGraphicsContext","NSImageRep","NSFontDescriptor","NSImage","NSImageView","NSSwitch","NSVisualEffectView","NSDragging","NSScrollView","NSScroller","NSSharingService","NSTableColumn","NSTableView","NSUserInterfaceItemIdentification","NSParagraphStyle","NSAppearance", "NSOpenPanel","NSSavePanel","NSPasteboard", "NSPasteboardItem", "NSWindowRestoration", "NSAccessibilityProtocols","NSAccessibilityConstants","NSAccessibility", "NSApplication", "NSButton", "NSCell", "NSColor",
   "NSControl", "NSText","NSTextField", "NSFont", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSPanel",
   "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar",
   "NSStatusBarButton", "NSStatusItem", "NSTrackingArea", "NSView", "NSWindow",

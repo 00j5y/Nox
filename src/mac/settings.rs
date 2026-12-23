@@ -517,6 +517,8 @@ impl Delegate {
     }
     fn sidebar(&self, v: &NSView, index: usize) {
         ui::material(v, rect(0., 0., SIDE, H), NSVisualEffectMaterial::Sidebar);
+        let night = surface::color("17152C").colorWithAlphaComponent(0.55);
+        ui::fill(v, rect(0., 0., SIDE, H), 0., &night, None);
         ui::fill(
             v,
             rect(SIDE, 0., 1., H),
