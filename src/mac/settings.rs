@@ -70,6 +70,11 @@ const PANES: [(&str, &str, &str); 14] = [
     ("About & License", "Nox", "Less memory. More magic."),
 ];
 const OPTIONS: &[(usize, &str, &str)] = &[
+    (
+        4,
+        "LocalEvents",
+        "Accept local progress reports from other apps",
+    ),
     (0, "Login", "Open Nox at login"),
     (0, "SkipIntro", "Skip the welcome animation"),
     (0, "Instant", "Open immediately on hover"),
@@ -318,6 +323,9 @@ impl Delegate {
         self.ivars().deck.borrow_mut().prefer_music = on("MusicFirst");
         if matches!(*key, "PowerHUD" | "AudioHUD") {
             self.ivars().sources.borrow_mut().configure();
+        }
+        if *key == "LocalEvents" {
+            self.jobs();
         }
         if *key == "Artwork" {
             self.ivars().media.cover.take();

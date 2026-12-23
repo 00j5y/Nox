@@ -251,5 +251,6 @@ mod tests {
     }
 }
 pub mod agenda;
+pub mod jobs;
 pub mod media;
 pub mod signals;

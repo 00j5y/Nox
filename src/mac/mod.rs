@@ -12,6 +12,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 mod calendar;
 mod clipboard;
 mod controller;
+mod jobs;
 mod media;
 mod monitor;
 use nox::media::Player;
@@ -286,6 +287,7 @@ define_class!(
         fn launched(&self,_notification:&NSNotification){
             self.ivars().deck.borrow_mut().prefer_music=settings::on("MusicFirst");
             self.menu();
+            if settings::on("LocalEvents")&&!std::env::args_os().any(|a|a=="--baseline"){self.jobs()}
             if !std::env::args_os().any(|a|a=="--baseline"){self.ivars().sources.borrow_mut().configure();}
             self.rebuild(!settings::on("SkipIntro") && !std::env::args_os().any(|arg|arg=="--no-intro"));
             // SAFETY: both centers invoke a one-notification selector. Delegate
@@ -300,6 +302,8 @@ define_class!(
         }
     }
     impl Delegate{
+        #[unsafe(method(noxLocalProgress:))]
+        fn local_job(&self,n:&NSNotification){self.progress(n)}
         #[unsafe(method(noxMusicHint:))]
         fn hint(&self,_note:&NSNotification){
             unsafe{
@@ -485,6 +489,13 @@ impl Delegate {
     }
 }
 pub fn run() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--activity")
+    {
+        autoreleasepool(|_| jobs::post());
+        return;
+    }
     let mtm = MainThreadMarker::new().expect("main thread");
     let (app, delegate) = autoreleasepool(|_| {
         let app = NSApplication::sharedApplication(mtm);

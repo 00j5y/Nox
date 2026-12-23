@@ -87,6 +87,7 @@ impl Track {
 }
 #[derive(Debug)]
 pub struct Deck {
+    pub jobs: crate::jobs::Jobs,
     pub page: Page,
     pub focus: Clock,
     pub watch: Clock,
@@ -99,6 +100,7 @@ pub struct Deck {
 impl Default for Deck {
     fn default() -> Self {
         Self {
+            jobs: Default::default(),
             page: Page::Home,
             focus: Clock::default(),
             watch: Clock::default(),
@@ -191,6 +193,7 @@ impl Deck {
                 .running()
                 .then(|| now.saturating_add(self.remaining(now))),
             meeting,
+            self.jobs.deadline(now),
         ]
         .into_iter()
         .flatten()

@@ -77,6 +77,14 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
         return f;
     }
     match deck.page {
+        Home if let Some(j) = deck.jobs.visible(t) => Face::new(
+            Home,
+            j.title(),
+            &format!("Local event   ·   {}%", j.percent),
+            j.ratio(),
+            ["Stopwatch", "Focus 25m", "Music"],
+            MINT,
+        ),
         Home => Face::new(
             Home,
             &date(ns_string!("HH:mm")),
@@ -204,7 +212,10 @@ fn badge(deck: &Deck, t: u64) -> String {
         Some(Page::Watch) => duration(deck.watch.value(t)),
         Some(Page::Music) => "Playing".into(),
         Some(Page::Agenda) => "Soon".into(),
-        _ => String::new(),
+        _ => deck
+            .jobs
+            .visible(t)
+            .map_or_else(String::new, |j| format!("{}%", j.percent)),
     }
 }
 impl Delegate {
