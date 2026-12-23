@@ -191,7 +191,7 @@ impl Bead {
     }
     /// Turns towards `to` from the place on screen, at any moment. The panel
     /// covers the whole path and lets clicks through until the end.
-    fn go(&self, panel: &NSPanel, surface: &Surface, to: Pose) -> f64 {
+    fn go(&self, panel: &NSPanel, surface: &Surface, to: Pose) {
         let d = self.ivars();
         panel.setIgnoresMouseEvents(true);
         let time = media_time();
@@ -225,8 +225,7 @@ impl Bead {
             .map(|p| NSNumber::numberWithDouble(self.middle(at, *p)))
             .collect();
         let places: Vec<_> = places.iter().map(|n| (**n).as_ref()).collect();
-        run(&d.content, ns_string!("position.x"), &places);
-        motion.span()
+        run(&d.content, ns_string!("position.x"), &places)
     }
 }
 
@@ -242,7 +241,7 @@ pub(super) struct Beads {
 }
 impl Beads {
     /// Moves both bubbles towards `row`, or back into the notch without one.
-    /// Returns the length of a new movement, after which they must land.
+    /// After a new movement, returns the time until both may land.
     pub(super) fn show(
         &self,
         notch: &NSPanel,
@@ -254,7 +253,7 @@ impl Beads {
         let flank = surface.rest().w / 2.;
         // A new bubble leaves the side the notch had before this change.
         let before = self.flank.replace(Some(flank)).unwrap_or(flank);
-        let mut wait: Option<f64> = None;
+        let mut moved = false;
         for (slot, side) in self.slots.borrow_mut().iter_mut().zip(Side::BOTH) {
             let bubble = row.and_then(|r| r.bubbles[side as usize]);
             if slot.is_none()
@@ -286,8 +285,8 @@ impl Beads {
                 continue;
             }
             if !reduced {
-                let span = bead.go(panel, surface, to);
-                wait = Some(wait.map_or(span, |w| w.max(span)));
+                bead.go(panel, surface, to);
+                moved = true
             } else if bubble.is_some() {
                 motion.set(Motion::still(to));
                 bead.rest(panel)
@@ -301,7 +300,12 @@ impl Beads {
                 panel.orderWindow_relativeTo(NSWindowOrderingMode::Below, notch.windowNumber())
             }
         }
-        wait
+        // The other bubble may still be on its way, at another speed.
+        moved.then(|| {
+            let (slots, now) = (self.slots.borrow(), media_time());
+            let left = |s: &Slot| s.bead.ivars().motion.get().left(now);
+            slots.iter().flatten().map(left).fold(0., f64::max)
+        })
     }
     /// Every movement is over: hidden bubbles leave no panel behind.
     pub(super) fn land(&self) {

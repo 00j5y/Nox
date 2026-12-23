@@ -313,6 +313,10 @@ impl Motion {
     pub fn span(&self) -> f64 {
         SETTLED / self.rate
     }
+    /// Seconds still to go at `time`.
+    pub fn left(&self, time: f64) -> f64 {
+        (self.start + self.span() - time).max(0.)
+    }
     pub fn at(&self, time: f64) -> Pose {
         self.state(time).0
     }
@@ -796,5 +800,39 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn a_movement_turns_back_without_losing_its_speed() {
+        let home = Pose {
+            flank: 150.,
+            out: 0.,
+        };
+        let away = Pose {
+            flank: 190.,
+            out: 1.,
+        };
+        let h = 1e-5;
+        for (fast, then) in [(false, false), (false, true), (true, false), (true, true)] {
+            let go = Motion::still(home).turn(away, 10., fast);
+            for i in 1..=5 {
+                let time = 10. + go.span() * f64::from(i) / 10.;
+                let back = go.turn(home, time, then);
+                let (old, here, new) = (go.at(time - h), go.at(time), back.at(time + h));
+                let out = [(here.out - old.out) / h, (new.out - here.out) / h];
+                let flank = [(here.flank - old.flank) / h, (new.flank - here.flank) / h];
+                // Still on its way out: a stop here would show as a jolt.
+                assert!(out[0] > 1. && (out[1] - out[0]).abs() < 0.05);
+                assert!(flank[0] > 40. && (flank[1] - flank[0]).abs() < 2.);
+            }
+        }
+    }
+    #[test]
+    fn a_short_movement_does_not_end_a_longer_one() {
+        let at = |out| Pose { flank: 150., out };
+        let slow = Motion::still(at(0.)).turn(at(1.), 10., false);
+        let quick = Motion::still(at(0.)).turn(at(1.), 10.01, true);
+        assert!(slow.left(10.01) > quick.left(10.01));
+        assert_eq!(slow.at(10.01 + slow.left(10.01) + 1e-9), at(1.));
+        assert_eq!((slow.left(99.), Motion::still(at(1.)).left(10.)), (0., 0.));
     }
 }
