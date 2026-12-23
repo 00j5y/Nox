@@ -1,5 +1,7 @@
-//! One small panel per bubble. No window covers the gap beside the notch, so
-//! clicks there reach the menu bar. A panel lives only while its bubble shows.
+//! One small panel per bubble, which lives only while its bubble shows. No
+//! bubble panel covers the gap beside the notch, but the transparent corners of
+//! the notch panel do: they also cover a sliver of each bubble. So a bubble at
+//! rest stands in front of the notch, and behind it while it moves.
 use super::surface::{Tile, as_object, clear, frame, path_of, rect_of, sync};
 use super::*;
 use nox::bubble::{Bubble, Motion, Pose, Side, Spot, Zone, cover, outline, travel};
@@ -49,9 +51,10 @@ define_class!(
             let Some(window)=self.window() else{return};
             let d=self.ivars();
             let (o,p)=(window.frame().origin,event.locationInWindow());
-            let spot=Spot{flank:d.motion.get().target().flank,..d.spot};
-            // The corners around the disc open nothing.
-            let zone=spot.hit([true;2],o.x+p.x-d.layout.center,d.layout.top-o.y-p.y);
+            let pose=d.motion.get().target();
+            let spot=Spot{flank:pose.flank,..d.spot};
+            // The corners around the round ends open nothing.
+            let zone=spot.hit([Some(pose.width);2],o.x+p.x-d.layout.center,d.layout.top-o.y-p.y);
             if zone==Some(Zone::Bubble(d.side)){self.open();}
         }
     }
@@ -71,12 +74,12 @@ impl Bead {
         skin.setFillColor(Some(&NSColor::blackColor().CGColor()));
         host.addSublayer(&skin);
         let content = CALayer::layer();
-        content.setFrame(frame(0., 0., spot.size, spot.size));
+        content.setFrame(frame(0., 0., spot.height, spot.height));
         host.addSublayer(&content);
         let picture = CALayer::layer();
-        let place = cover(spot.size);
+        let (place, round) = cover(spot.height);
         picture.setFrame(rect_of(&place));
-        picture.setCornerRadius(place.w / 2.);
+        picture.setCornerRadius(round);
         picture.setMasksToBounds(true);
         picture.setZPosition(1.);
         content.addSublayer(&picture);
@@ -145,7 +148,7 @@ impl Bead {
             let name = format!("Nox · {}", bubble.live.name());
             self.setAccessibilityLabel(Some(&NSString::from_str(&name)));
         }
-        let nodes = bubble.draw(d.spot.size);
+        let nodes = bubble.draw(d.spot.height);
         sync(&d.content, &mut tiles, nodes, d.scale, reduced)
     }
     /// Fits the panel to a range of distances from the camera and returns
@@ -155,19 +158,20 @@ impl Bead {
         let place = |away: f64| d.layout.center + d.side.sign() * away;
         let (a, b) = (place(near), place(far));
         let (left, right) = (a.min(b).floor(), a.max(b).ceil());
-        let (middle, r) = (d.layout.top - d.spot.drop, d.spot.size / 2.);
-        let (bottom, top) = ((middle - r).floor(), (middle + r).ceil());
+        let (bottom, top) = (d.layout.top - d.spot.height, d.layout.top);
+        let (bottom, top) = (bottom.floor(), top.ceil());
         panel.setFrame_display(frame(left, bottom, right - left, top - bottom), true);
+        let middle = d.layout.top - d.spot.radius();
         NSPoint::new(d.layout.center - left, middle - bottom)
     }
     fn path(&self, at: NSPoint, pose: Pose) -> CFRetained<CGMutablePath> {
         let d = self.ivars();
         let place = |x: f64, y: f64| (at.x + d.side.sign() * (pose.flank + x), at.y + y);
-        path_of(outline(&d.spot, pose.out), place)
+        path_of(outline(&d.spot, pose), place)
     }
     fn middle(&self, at: NSPoint, pose: Pose) -> f64 {
         let d = self.ivars();
-        at.x + d.side.sign() * (pose.flank + travel(&d.spot, pose.out))
+        at.x + d.side.sign() * (pose.flank + travel(&d.spot, pose) + pose.width / 2.)
     }
     fn draw(&self, at: NSPoint, pose: Pose) {
         let d = self.ivars();
@@ -175,32 +179,34 @@ impl Bead {
         d.content
             .setPosition(NSPoint::new(self.middle(at, pose), at.y));
     }
-    /// At rest the panel is no larger than the disc and takes clicks.
-    fn rest(&self, panel: &NSPanel) {
+    /// At rest the panel is no larger than the bubble. It takes clicks, before
+    /// the transparent corner of the notch.
+    fn rest(&self, panel: &NSPanel, notch: &NSPanel) {
         let d = self.ivars();
         let pose = d.motion.get().target();
-        let (middle, r) = (pose.flank + travel(&d.spot, pose.out), d.spot.size / 2.);
+        let near = pose.flank + travel(&d.spot, pose);
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         d.skin.removeAllAnimations();
         d.content.removeAllAnimations();
-        let at = self.fit(panel, middle - r, middle + r);
+        let at = self.fit(panel, near, near + pose.width);
         self.draw(at, pose);
         CATransaction::commit();
+        panel.orderWindow_relativeTo(NSWindowOrderingMode::Above, notch.windowNumber());
         panel.setIgnoresMouseEvents(false)
     }
     /// Turns towards `to` from the place on screen, at any moment. The panel
     /// covers the whole path and lets clicks through until the end.
-    fn go(&self, panel: &NSPanel, surface: &Surface, to: Pose) {
+    fn go(&self, panel: &NSPanel, notch: &NSPanel, surface: &Surface, to: Pose) {
         let d = self.ivars();
         panel.setIgnoresMouseEvents(true);
         let time = media_time();
         let motion = d.motion.get().turn(to, time, settings::on("Fast"));
         d.motion.set(motion);
         let poses: Vec<Pose> = motion.poses().collect();
-        let (lip, r) = (d.spot.lip(), d.spot.size / 2.);
-        let near = poses.iter().map(|p| p.flank - lip - 2.);
-        let far = poses.iter().map(|p| p.flank + travel(&d.spot, p.out) + r);
+        let near = poses.iter().map(|p| p.flank - d.spot.lip() - 2.);
+        let far = |p: &Pose| p.flank + travel(&d.spot, *p) + p.width;
+        let far = poses.iter().map(far);
         let at = self.fit(
             panel,
             near.fold(f64::INFINITY, f64::min),
@@ -225,7 +231,9 @@ impl Bead {
             .map(|p| NSNumber::numberWithDouble(self.middle(at, *p)))
             .collect();
         let places: Vec<_> = places.iter().map(|n| (**n).as_ref()).collect();
-        run(&d.content, ns_string!("position.x"), &places)
+        run(&d.content, ns_string!("position.x"), &places);
+        // Behind the notch, so that a bubble really comes out of it.
+        panel.orderWindow_relativeTo(NSWindowOrderingMode::Below, notch.windowNumber());
     }
 }
 
@@ -256,13 +264,15 @@ impl Beads {
         let mut moved = false;
         for (slot, side) in self.slots.borrow_mut().iter_mut().zip(Side::BOTH) {
             let bubble = row.and_then(|r| r.bubbles[side as usize]);
+            let width = bubble.map(|b| b.width(surface.layout.closed.h));
             if slot.is_none()
-                && bubble.is_some()
+                && let Some(width) = width
                 && let Some(spot) = row.and_then(|r| r.spot)
             {
                 let mtm = notch.mtm();
                 let at = Pose {
                     flank: before,
+                    width,
                     out: 0.,
                 };
                 let bead = Bead::make(mtm, surface, side, spot, at);
@@ -276,28 +286,25 @@ impl Beads {
             if let Some(bubble) = bubble {
                 bead.dress(bubble, media, reduced)
             }
+            let motion = &bead.ivars().motion;
             let to = Pose {
                 flank,
+                // A bubble leaves with the shape it had.
+                width: width.unwrap_or(motion.get().target().width),
                 out: if bubble.is_some() { 1. } else { 0. },
             };
-            let motion = &bead.ivars().motion;
             if motion.get().target() == to {
                 continue;
             }
             if !reduced {
-                bead.go(panel, surface, to);
+                bead.go(panel, notch, surface, to);
                 moved = true
             } else if bubble.is_some() {
                 motion.set(Motion::still(to));
-                bead.rest(panel)
+                bead.rest(panel, notch)
             } else {
                 panel.orderOut(None);
-                *slot = None;
-                continue;
-            }
-            if !panel.isVisible() {
-                // Behind the notch, so that a bubble really comes out of it.
-                panel.orderWindow_relativeTo(NSWindowOrderingMode::Below, notch.windowNumber())
+                *slot = None
             }
         }
         // The other bubble may still be on its way, at another speed.
@@ -308,13 +315,13 @@ impl Beads {
         })
     }
     /// Every movement is over: hidden bubbles leave no panel behind.
-    pub(super) fn land(&self) {
+    pub(super) fn land(&self, notch: &NSPanel) {
         for slot in self.slots.borrow_mut().iter_mut() {
             let Some(Slot { panel, bead }) = slot else {
                 continue;
             };
             if bead.ivars().motion.get().target().out > 0. {
-                bead.rest(panel)
+                bead.rest(panel, notch)
             } else {
                 panel.orderOut(None);
                 *slot = None
@@ -353,12 +360,13 @@ pub(super) fn still(
         return Vec::new();
     };
     let open = surface.layout.open;
-    let at = NSPoint::new(open.w / 2., open.h - spot.drop);
+    let at = NSPoint::new(open.w / 2., open.h - spot.radius());
     let sides = Side::BOTH.into_iter().zip(row.bubbles);
     sides
         .filter_map(|(side, bubble)| {
             let pose = Pose {
                 flank: spot.flank,
+                width: bubble?.width(spot.height),
                 out,
             };
             let bead = Bead::make(mtm, surface, side, spot, pose);

@@ -1,10 +1,10 @@
 //! Offline design sheet. Uses the exact vector nodes and layout of the app.
 use nox::{
     Layout, Screen, Size,
-    bubble::{Side, outline, travel},
+    bubble::{Pose, Side, outline, travel},
     gallery::Detached,
     icon::Step,
-    scene::{self, Align, Face, Icon, Node, Paint, Type},
+    scene::{self, Align, DASH, DASHES, Face, Icon, Node, Paint, Type},
     wing::Wing,
 };
 use std::fmt::Write;
@@ -69,8 +69,8 @@ fn detached(index: usize, scene: &Detached) -> String {
     let radius = (h * 0.44).min(22.);
     let (l, r, b) = (lip, w - lip, h - radius);
     let mut s = format!(
-        r##"<svg viewBox="{} 0 450 90" xmlns="http://www.w3.org/2000/svg"><rect x="-200" width="900" height="{}" fill="#fff" opacity=".16"/>"##,
-        (w - 450.) / 2.,
+        r##"<svg viewBox="{} 0 480 90" xmlns="http://www.w3.org/2000/svg"><rect x="-200" width="900" height="{}" fill="#fff" opacity=".16"/>"##,
+        (w - 480.) / 2.,
         h - 4.,
     );
     let sides = Side::BOTH.into_iter().zip(&scene.row.bubbles);
@@ -79,9 +79,14 @@ fn detached(index: usize, scene: &Detached) -> String {
             continue;
         };
         let at = |x: f64| w / 2. + side.sign() * (spot.flank + x);
-        let y = |v: f64| spot.drop - v;
+        let y = |v: f64| spot.radius() - v;
+        let pose = Pose {
+            flank: spot.flank,
+            width: bubble.width(h),
+            out: scene.out,
+        };
         let mut d = String::new();
-        for step in outline(&spot, scene.out) {
+        for step in outline(&spot, pose) {
             match step {
                 Step::Move([a, b]) => write!(d, "M{} {}", at(a), y(b)),
                 Step::Line([a, b]) => write!(d, "L{} {}", at(a), y(b)),
@@ -94,15 +99,14 @@ fn detached(index: usize, scene: &Detached) -> String {
             }
             .unwrap();
         }
-        let left = at(travel(&spot, scene.out)) - spot.size / 2.;
-        let top = spot.drop - spot.size / 2.;
+        let left = at(travel(&spot, pose) + pose.width / 2.) - h / 2.;
         write!(
             s,
-            r##"<path d="{d}" fill="black"/><g transform="translate({left} {top})">"##
+            r##"<path d="{d}" fill="black"/><g transform="translate({left})">"##
         )
         .unwrap();
         let id = format!("b{index}{}", side as usize);
-        paint(&mut s, bubble.draw(spot.size), spot.size, &id);
+        paint(&mut s, bubble.draw(h), h, &id);
         s.push_str("</g>");
     }
     write!(
@@ -154,6 +158,24 @@ fn paint(s: &mut String, nodes: Vec<Node>, h: f64, index: &str) {
                 let r = (b.w - stroke) / 2.;
                 let (cx, cy) = (x + b.w / 2., y + b.h / 2.);
                 write!(s, r##"<circle class="ring" cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="#{tint}" stroke-width="{stroke}" stroke-linecap="round" pathLength="100" stroke-dasharray="{} 200" transform="rotate(-90 {cx} {cy})"/>"##, ratio * 100.).unwrap();
+            }
+            Paint::Dial(ratio, stroke) => {
+                let r = (b.w - stroke) / 2.;
+                let (cx, cy) = (x + b.w / 2., y + b.h / 2.);
+                let turn = 100. / DASHES as f64;
+                let space = turn * (1. - DASH);
+                let mut dashes = format!("0 {}", space / 2.);
+                for i in 0..DASHES {
+                    let start = turn * i as f64 + space / 2.;
+                    let long = (ratio * 100. - start).clamp(0., turn * DASH);
+                    // A short dash is the last one: nothing follows it.
+                    let after = if long < turn * DASH { 200. } else { space };
+                    write!(dashes, " {long} {after}").unwrap();
+                    if after > space {
+                        break;
+                    }
+                }
+                write!(s, r##"<circle class="dial" cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="#{tint}" stroke-width="{stroke}" pathLength="100" stroke-dasharray="{dashes}" transform="rotate(-90 {cx} {cy})"/>"##).unwrap();
             }
             Paint::Aura => {
                 write!(s, r##"<radialGradient id="{id}"><stop stop-color="#{tint}"/><stop offset="1" stop-color="#{tint}" stop-opacity="0"/></radialGradient><rect {area} fill="url(#{id})"/>"##).unwrap();

@@ -1,10 +1,11 @@
-//! Two small round bubbles beside the resting notch, one more activity in each.
+//! Two small bubbles beside the resting notch, one more activity in each.
 //! Horizontal distances start at the camera and grow outwards on both sides.
+//! Every size is a share of the height of the notch.
 use crate::{
     Layout,
     activity::{Deck, Lock, Page},
     icon::{Icon, Step},
-    scene::{Box2, GLOW, MINT, Node, PEACH, Paint, TRACK, icon, shape},
+    scene::{Box2, GLOW, MINT, Node, PEACH, Paint, icon, shape},
     wing::{self, Mark, Wing},
 };
 use std::f64::consts::PI;
@@ -101,7 +102,22 @@ fn split(list: &[Live]) -> [Option<Live>; 2] {
     sides
 }
 
-/// One sign on a black disc.
+/// Width of a bubble with an album cover. The other ones are discs.
+const WIDE: f64 = 1.23;
+/// Free space on the centre line, between the visible sides.
+const GAP: f64 = 0.164;
+const COVER: f64 = 0.6;
+/// Corners of the cover, as a share of its side.
+const ROUND: f64 = 0.23;
+const DIAL: f64 = 0.355;
+/// At least one point, or the light part fades out on a screen without Retina.
+const STROKE: f64 = 0.04;
+/// The calendar fills most of its box: about 0.37 of the height is visible.
+const CALENDAR: f64 = 0.455;
+/// Smallest distance to the side of the screen, in points.
+const MARGIN: f64 = 2.;
+
+/// One sign on a black shape as tall as the notch.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bubble {
     pub live: Live,
@@ -122,99 +138,117 @@ impl Bubble {
         };
         Self { live, mark, color }
     }
-    /// Boxes from the lower left corner of the square around the disc.
+    /// The sign decides, not the side.
+    pub fn width(&self, height: f64) -> f64 {
+        match self.mark {
+            Mark::Cover => height * WIDE,
+            _ => height,
+        }
+    }
+    /// Boxes from the lower left corner of a square as tall as the bubble, with
+    /// the same centre. A ring has no icon: its colour and its name tell it.
     pub fn draw(&self, size: f64) -> Vec<Node> {
         let (middle, c) = (size / 2., self.color);
         match self.mark {
-            Mark::Ring(sign, ratio) => {
-                let edge = (size * 0.15).round();
-                let w = size - 2. * edge;
-                let ring = |paint, tint| shape(edge, edge, w, w, paint, tint);
-                let stroke = w * 0.12;
-                vec![
-                    ring(Paint::Ring(1., stroke), TRACK),
-                    ring(Paint::Ring(ratio.clamp(0., 1.), stroke), c),
-                    icon(middle, middle, w * 0.53, sign, c),
-                ]
+            Mark::Ring(_, ratio) => {
+                let (b, stroke) = (centred(size, size * DIAL), (size * STROKE).max(1.));
+                let dial =
+                    |ratio, tint| shape(b.x, b.y, b.w, b.h, Paint::Dial(ratio, stroke), tint);
+                vec![dial(1., faint(c)), dial(ratio.clamp(0., 1.), c)]
             }
             Mark::Cover => {
-                let b = cover(size);
+                let (b, round) = cover(size);
                 vec![
-                    shape(
-                        b.x,
-                        b.y,
-                        b.w,
-                        b.h,
-                        Paint::Blend(b.w / 2., "0F2622"),
-                        "2C6A5B",
-                    ),
+                    shape(b.x, b.y, b.w, b.h, Paint::Blend(round, "0F2622"), "2C6A5B"),
                     icon(middle, middle, b.w * 0.6, Icon::Note, c),
                 ]
             }
-            Mark::Icon(sign) => vec![icon(middle, middle, size * 0.54, sign, c)],
+            Mark::Icon(sign) => vec![icon(middle, middle, size * CALENDAR, sign, c)],
             Mark::None | Mark::Lock(_) => Vec::new(),
         }
     }
 }
-/// Where the app draws the round album picture.
-pub fn cover(size: f64) -> Box2 {
-    let edge = (size * 0.12).round();
+/// The part of a ring still to come, dark but easy to see on black.
+fn faint(color: &str) -> &'static str {
+    match color {
+        GLOW => "5F567A",
+        PEACH => "7A5843",
+        _ => "3D7061",
+    }
+}
+fn centred(size: f64, side: f64) -> Box2 {
+    let edge = (size - side) / 2.;
     Box2 {
         x: edge,
         y: edge,
-        w: size - 2. * edge,
-        h: size - 2. * edge,
+        w: side,
+        h: side,
     }
 }
-
-/// Free space between the notch and a bubble. No window covers it at rest.
-const GAP: f64 = 8.;
-/// Smallest distance to the side of the screen.
-const MARGIN: f64 = 2.;
+/// Where the app draws the album picture, and the radius of its corners.
+pub fn cover(size: f64) -> (Box2, f64) {
+    let side = size * COVER;
+    (centred(size, side), side * ROUND)
+}
 
 /// Place of both bubbles around a notch of a given width.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
-    /// From the camera to the side of the notch.
+    /// From the camera to the side of the notch, concave corners included.
     pub flank: f64,
-    /// Diameter.
-    pub size: f64,
-    /// From the top of the notch to the centre line.
-    pub drop: f64,
-    /// Height of the notch.
+    /// Height of the notch and of a bubble. Both share a centre line.
     pub height: f64,
 }
 impl Spot {
-    /// `side` is the width of a wing. Nothing when the screen is too narrow.
-    pub fn new(layout: &Layout, side: f64) -> Option<Self> {
+    /// `side` is the width of a wing, `widest` the one of the largest bubble.
+    /// Nothing when the screen is too narrow.
+    pub fn new(layout: &Layout, side: f64, widest: f64) -> Option<Self> {
         let closed = layout.closed;
         let spot = Self {
             flank: closed.w / 2. + side,
-            size: f64::min(if layout.physical { 26. } else { 20. }, closed.h - 2.),
-            drop: closed.h - (closed.h / 2.).round(),
             height: closed.h,
         };
-        let fits = spot.flank * 2. <= layout.open.w
-            && spot.flank + GAP + spot.size + MARGIN <= layout.reach;
-        (fits && spot.size > 0.).then_some(spot)
+        let fits =
+            spot.flank * 2. <= layout.open.w && spot.near() + widest + MARGIN <= layout.reach;
+        (fits && spot.height > 0.).then_some(spot)
     }
-    /// From the camera to the centre of a detached bubble.
-    pub fn center(&self) -> f64 {
-        self.flank + GAP + self.size / 2.
+    pub fn radius(&self) -> f64 {
+        self.height / 2.
     }
     /// Concave corners at the top make the visible body a little narrower.
     pub fn lip(&self) -> f64 {
         (self.height * 0.18).min(7.)
     }
+    /// Between the visible side of the notch and a detached bubble. It is
+    /// narrower than the concave corner, which ends far above the bubble's
+    /// nearest point.
+    pub fn gap(&self) -> f64 {
+        self.height * GAP
+    }
+    /// From the camera to the nearest point of a detached bubble.
+    pub fn near(&self) -> f64 {
+        self.flank - self.lip() + self.gap()
+    }
     /// What a point touches: `x` from the camera, `y` down from the top.
-    pub fn hit(&self, shown: [bool; 2], x: f64, y: f64) -> Option<Zone> {
-        if x.abs() <= self.flank && (0. ..=self.height).contains(&y) {
-            return Some(Zone::Notch);
+    /// `shown` holds the width of each visible bubble. The square window of the
+    /// notch covers the gap and a sliver of a bubble, so the bubble goes first.
+    pub fn hit(&self, shown: [Option<f64>; 2], x: f64, y: f64) -> Option<Zone> {
+        let r = self.radius();
+        let bubble = Side::BOTH.into_iter().find(|&side| {
+            shown[side as usize].is_some_and(|width| {
+                let first = self.near() + r;
+                let away = side.sign() * x;
+                let middle = away.clamp(first, first + (width - self.height).max(0.));
+                (away - middle).hypot(y - r) <= r
+            })
+        });
+        if let Some(side) = bubble {
+            return Some(Zone::Bubble(side));
         }
-        Side::BOTH.into_iter().find_map(|side| {
-            let away = (x - side.sign() * self.center()).hypot(y - self.drop);
-            (shown[side as usize] && away <= self.size / 2.).then_some(Zone::Bubble(side))
-        })
+        let lip = self.lip();
+        let ear = lip * (1. - (y / lip).clamp(0., 1.).sqrt()).powi(2);
+        let notch = (0. ..=self.height).contains(&y) && x.abs() <= self.flank - lip + ear;
+        notch.then_some(Zone::Notch)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,12 +284,14 @@ impl Row {
         let news = deck.banner.as_ref().and_then(wing::glance);
         let wing = news.or_else(|| wing::activity(deck, now, false));
         let side = wing.as_ref().map_or(0., Wing::side);
-        let Some(spot) = Spot::new(layout, side) else {
+        let bubbles = sides.map(|s| s.map(|live| Bubble::new(live, deck, now)));
+        let widths = bubbles.iter().flatten().map(|b| b.width(layout.closed.h));
+        let Some(spot) = Spot::new(layout, side, widths.fold(0., f64::max)) else {
             return alone();
         };
         Self {
             wing,
-            bubbles: sides.map(|s| s.map(|live| Bubble::new(live, deck, now))),
+            bubbles,
             spot: Some(spot),
         }
     }
@@ -265,9 +301,11 @@ impl Row {
 }
 
 /// `out` goes from 0, inside the notch, to 1, detached.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pose {
     pub flank: f64,
+    /// Width of the bubble. A new sign can change it, on the far side only.
+    pub width: f64,
     pub out: f64,
 }
 /// A critically damped movement: it can turn back at any time from the place
@@ -290,7 +328,7 @@ impl Motion {
         Self {
             from: at,
             to: at,
-            speed: Pose { flank: 0., out: 0. },
+            speed: Pose::default(),
             start: 0.,
             rate: RATES[0],
         }
@@ -323,7 +361,7 @@ impl Motion {
     fn state(&self, time: f64) -> (Pose, Pose) {
         let t = (time - self.start).max(0.);
         if t >= self.span() {
-            return (self.to, Pose { flank: 0., out: 0. });
+            return (self.to, Pose::default());
         }
         let fade = (-self.rate * t).exp();
         let axis = |from: f64, to: f64, speed: f64| {
@@ -334,8 +372,14 @@ impl Motion {
             )
         };
         let (flank, a) = axis(self.from.flank, self.to.flank, self.speed.flank);
-        let (out, b) = axis(self.from.out, self.to.out, self.speed.out);
-        (Pose { flank, out }, Pose { flank: a, out: b })
+        let (width, b) = axis(self.from.width, self.to.width, self.speed.width);
+        let (out, c) = axis(self.from.out, self.to.out, self.speed.out);
+        let speed = Pose {
+            flank: a,
+            width: b,
+            out: c,
+        };
+        (Pose { flank, width, out }, speed)
     }
     /// Evenly spaced poses for a key frame animation, first and last included.
     pub fn poses(&self) -> impl Iterator<Item = Pose> {
@@ -343,23 +387,23 @@ impl Motion {
     }
 }
 
-/// Centre of the disc from the side of the notch.
-pub fn travel(spot: &Spot, out: f64) -> f64 {
-    let r = spot.size / 2.;
-    let hidden = -spot.lip() - r;
-    hidden + (GAP + r - hidden) * out.clamp(0., 1.)
+/// Nearest point of a bubble, from the side of the notch.
+pub fn travel(spot: &Spot, pose: Pose) -> f64 {
+    let way = spot.gap() + pose.width;
+    way * pose.out.clamp(0., 1.) - spot.lip() - pose.width
 }
 /// Black shape of a bubble that leaves the side of the notch, y up from the
 /// centre line. Two pieces share a neck that thins out, breaks, then each one
-/// takes back its half. The number and order of steps never change.
-pub fn outline(spot: &Spot, out: f64) -> [Step; 13] {
+/// takes back its half. The number and order of steps never change: a disc is
+/// a capsule with no length between its round ends.
+pub fn outline(spot: &Spot, pose: Pose) -> [Step; 16] {
     let mix = |a: f64, b: f64, t: f64| a + (b - a) * t;
-    let r = spot.size / 2.;
+    let r = spot.radius();
     let wall = -spot.lip();
-    let c = travel(spot, out);
-    let near = c - r;
+    let near = travel(spot, pose);
+    let long = (pose.width - spot.height).max(0.);
     let reach = near - wall;
-    let full = GAP + spot.lip();
+    let full = spot.gap();
     let snap = full * 0.6;
     // Thickness of the neck, then return of its two halves.
     let thin = 1. - (reach / snap).clamp(0., 1.);
@@ -369,36 +413,37 @@ pub fn outline(spot: &Spot, out: f64) -> [Step; 13] {
     // A hair of overlap hides the seam while both halves touch.
     let seam = if neck > 0. { 0.4 } else { 0. };
 
-    // The disc, open towards the notch by an angle that the neck fills.
+    // The near end, open towards the notch by an angle that the neck fills.
     let open = PI / 3.;
-    let on = |angle: f64| [c + r * angle.cos(), r * angle.sin()];
+    let on = |angle: f64| [near + r + r * angle.cos(), r * angle.sin()];
     let bend = |sweep: f64| 4. / 3. * (sweep / 4.).tan() * r;
     let tip = mix(middle - seam, near, back);
-    let stretch = (c - r * open.cos() - tip).max(0.);
     let [ax, ay] = on(PI - open);
+    let stretch = (ax - tip).max(0.);
     let pull = mix(stretch * 0.45, bend(open), back);
     let (hx, hy) = (ax - pull * open.sin(), ay - pull * open.cos());
     let (tx, ty) = (
         mix(tip + stretch * 0.4, near, back),
         mix(neck, bend(open), back),
     );
-    let arc = |from: f64, sweep: f64| {
+    // `far` moves an arc to the other end of the capsule.
+    let arc = |from: f64, sweep: f64, far: f64| {
         let to = from + sweep;
         let (k, [x, y], [u, v]) = (bend(sweep), on(from), on(to));
         Step::Cubic([
-            x - k * from.sin(),
+            x - k * from.sin() + far,
             y + k * from.cos(),
-            u + k * to.sin(),
+            u + k * to.sin() + far,
             v - k * to.cos(),
-            u,
+            u + far,
             v,
         ])
     };
-    let sweep = (2. * PI - 2. * open) / 3.;
-    let start = PI + open;
+    let (side, quarter) = (PI / 2. - open, PI / 2.);
 
-    // The other half stays on the notch and sinks into it.
-    let root = wall - 1.;
+    // The other half stays on the notch and sinks into it, deep enough to clear
+    // its round corner.
+    let root = wall - r * 0.3;
     let end = mix(middle + seam, root, back);
     let foot = (neck + r * 0.22) * (1. - back);
     let hook = mix(root, end, 0.35);
@@ -407,9 +452,12 @@ pub fn outline(spot: &Spot, out: f64) -> [Step; 13] {
         Step::Cubic([hx, hy, tx, ty, tip, neck]),
         Step::Line([tip, -neck]),
         Step::Cubic([tx, -ty, hx, -hy, ax, -ay]),
-        arc(start, sweep),
-        arc(start + sweep, sweep),
-        arc(start + 2. * sweep, sweep),
+        arc(PI + open, side, 0.),
+        Step::Line([near + r + long, -r]),
+        arc(PI + quarter, quarter, long),
+        arc(0., quarter, long),
+        Step::Line([near + r, r]),
+        arc(quarter, side, 0.),
         Step::Close,
         Step::Move([root, -foot]),
         Step::Cubic([root, -mix(foot, neck, 0.6), hook, -neck, end, -neck]),
@@ -426,6 +474,7 @@ mod tests {
         Screen, Size,
         activity::{Action, Track},
         jobs::Job,
+        scene::{DASH, DASHES},
     };
     const NOW: u64 = 508_000;
     const ALL: [Live; 5] = [
@@ -605,11 +654,14 @@ mod tests {
     fn a_bubble_shows_one_sign_and_no_word() {
         for bits in 0..64 {
             for bubble in row(&deck(bits)).bubbles.into_iter().flatten() {
-                for size in [20., 26.] {
+                for size in [22., 37., 43.] {
                     let nodes = bubble.draw(size);
                     let signs = nodes.iter().filter(|n| matches!(n.paint, Paint::Icon(_)));
-                    assert_eq!(signs.count(), 1);
+                    // A ring is a sign of its own.
+                    let ring = matches!(bubble.mark, Mark::Ring(..));
+                    assert_eq!(signs.count(), !ring as usize);
                     for n in &nodes {
+                        assert_eq!(matches!(n.paint, Paint::Dial(..)), ring);
                         assert!(!matches!(n.paint, Paint::Text(..)));
                         let b = &n.frame;
                         assert!(b.x > 0. && b.y > 0. && b.x + b.w < size && b.y + b.h < size);
@@ -621,18 +673,92 @@ mod tests {
             }
         }
     }
+    /// Shares of the height of the notch, measured on the reference.
+    #[test]
+    fn a_bubble_keeps_its_proportions_on_every_notch() {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        for l in layouts() {
+            let h = l.closed.h;
+            for bits in 0..64 {
+                let row = Row::new(&deck(bits), NOW, &l, true, true);
+                for b in row.bubbles.into_iter().flatten() {
+                    let wide = b.live == Live::Music;
+                    assert!(near(b.width(h), if wide { 1.23 * h } else { h }));
+                    // From the visible side, not from the concave corner.
+                    let (s, n) = (row.spot.unwrap(), b.draw(h));
+                    assert!(near(s.near() - (s.flank - s.lip()), 0.164 * h));
+                    assert!(near(s.radius() * 2., h));
+                    let f = &n[0].frame;
+                    match b.mark {
+                        Mark::Cover => {
+                            assert!(near(f.w, 0.6 * h) && f.w == f.h);
+                            let Paint::Blend(round, _) = n[0].paint else {
+                                panic!()
+                            };
+                            assert!(near(round, 0.23 * f.w));
+                            let (place, corner) = cover(h);
+                            assert!(*f == place && round == corner);
+                        }
+                        Mark::Ring(_, ratio) => {
+                            assert_eq!(n.len(), 2);
+                            assert!(near(f.w, 0.355 * h) && f.w == f.h);
+                            assert_eq!(f, &n[1].frame);
+                            let stroke = (0.04 * h).max(1.);
+                            assert_eq!(n[0].paint, Paint::Dial(1., stroke));
+                            assert_eq!(n[1].paint, Paint::Dial(ratio, stroke));
+                            assert_eq!(n[1].color, b.color);
+                        }
+                        _ => unreachable!("a meeting always keeps the notch"),
+                    }
+                }
+            }
+            let meeting = Bubble::new(Live::Meeting, &deck(1), NOW).draw(h);
+            assert_eq!(meeting.len(), 1);
+            // The calendar covers 85 % of its box.
+            let seen = meeting[0].frame.w * 0.85 / h;
+            assert!((0.36..=0.4).contains(&seen));
+        }
+        assert_eq!((DASHES, DASH), (8, 0.8));
+    }
+    #[test]
+    fn both_parts_of_a_ring_show_on_black() {
+        let light = |hex: &str| {
+            let c = u32::from_str_radix(hex, 16).unwrap();
+            let part = |shift: u32| {
+                let v = f64::from((c >> shift) & 255) / 255.;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0) + 0.05
+        };
+        for color in [GLOW, PEACH, MINT] {
+            let dark = light(faint(color));
+            assert!(dark / 0.05 >= 3., "{color}");
+            assert!(light(color) / dark >= 2.5, "{color}");
+        }
+    }
     #[test]
     fn bubbles_clear_the_notch_and_the_screen() {
         for l in layouts() {
+            let widest = l.closed.h * WIDE;
             // 86 is the widest wing.
             for side in [0., 30., 60., 86.] {
-                let s = Spot::new(&l, side).unwrap();
-                let r = s.size / 2.;
-                assert!(s.size.is_finite() && s.size > 0.);
-                assert!(s.center() - r >= s.flank + 6.);
-                assert!(s.center() + r <= l.reach);
-                assert!(s.drop - r >= 1. && s.drop + r <= l.closed.h);
-                assert!((s.drop - l.closed.h / 2.).abs() <= 0.5);
+                let s = Spot::new(&l, side, widest).unwrap();
+                let r = s.radius();
+                assert!(r.is_finite() && r > 0.);
+                assert!(s.near() + widest + MARGIN <= l.reach);
+                // The round end stays away from the whole side of the notch,
+                // concave corner included.
+                for i in 0..=400 {
+                    let y = s.height * f64::from(i) / 400.;
+                    let ear = s.lip() * (1. - (y / s.lip()).min(1.).sqrt()).powi(2);
+                    let notch = s.flank - s.lip() + ear;
+                    let bubble = s.near() + r - (r * r - (r - y) * (r - y)).max(0.).sqrt();
+                    assert!(bubble - notch >= s.gap() - 1e-9, "{y}");
+                }
             }
         }
         // The notch stays centred: the nearest side of the screen decides.
@@ -644,9 +770,9 @@ mod tests {
                 ..wide()
             };
             let l = screen.layout(true).unwrap();
-            assert_eq!(Spot::new(&l, 60.).is_some(), wings, "{w}");
-            if let Some(s) = Spot::new(&l, 60.) {
-                assert!(s.center() + s.size / 2. <= w / 2.);
+            assert_eq!(Spot::new(&l, 60., 22. * WIDE).is_some(), wings, "{w}");
+            if let Some(s) = Spot::new(&l, 60., 22. * WIDE) {
+                assert!(s.near() + 22. * WIDE <= w / 2.);
             }
         }
     }
@@ -664,6 +790,22 @@ mod tests {
         assert_eq!((row.bubbles, row.spot), ([None; 2], None));
     }
     #[test]
+    fn the_widest_news_leaves_room_for_both_bubbles() {
+        for l in layouts() {
+            for title in [
+                "Volume",
+                "Bluetooth audio available",
+                "File transfer",
+                "Low battery",
+            ] {
+                let mut d = deck(14);
+                d.notice(NOW, title.into(), "A long device name".into(), 1., 1000);
+                let row = Row::new(&d, NOW, &l, true, true);
+                assert_eq!(row.lives().count(), 2, "{title}");
+            }
+        }
+    }
+    #[test]
     fn short_news_pushes_the_bubbles_without_hiding_them() {
         let mut d = deck(14);
         let before = row(&d);
@@ -676,27 +818,41 @@ mod tests {
     #[test]
     fn clicks_between_the_notch_and_a_bubble_touch_nothing() {
         for l in layouts() {
-            let s = Spot::new(&l, 60.).unwrap();
-            let both = [true; 2];
-            assert_eq!(s.hit(both, 0., 5.), Some(Zone::Notch));
-            for side in Side::BOTH {
-                let x = |away: f64| side.sign() * away;
-                let bubble = Some(Zone::Bubble(side));
-                assert_eq!(s.hit(both, x(s.center()), s.drop), bubble);
-                for step in 1..8 {
-                    let gap = x(s.flank + f64::from(step));
-                    for y in [0., s.drop, s.height] {
-                        assert_eq!(s.hit(both, gap, y), None);
+            let h = l.closed.h;
+            for width in [h, h * WIDE] {
+                let s = Spot::new(&l, 60., width).unwrap();
+                let (both, r) = ([Some(width); 2], s.radius());
+                assert_eq!(s.hit(both, 0., 5.), Some(Zone::Notch));
+                for side in Side::BOTH {
+                    let x = |away: f64| side.sign() * away;
+                    let bubble = Some(Zone::Bubble(side));
+                    let body = s.flank - s.lip();
+                    assert_eq!(s.hit(both, x(body - 0.1), r), Some(Zone::Notch));
+                    for step in 1..20 {
+                        let gap = x(body + s.gap() * f64::from(step) / 20.);
+                        assert_eq!(s.hit(both, gap, r), None);
                     }
+                    // Both round ends and all that lies between them, even
+                    // under the transparent corner of the notch.
+                    for away in [0.1, r, width / 2., width - r, width - 0.1] {
+                        assert_eq!(s.hit(both, x(s.near() + away), r), bubble);
+                    }
+                    for y in [0.1, h - 0.1] {
+                        assert_eq!(s.hit(both, x(s.near() + width / 2.), y), bubble);
+                    }
+                    assert_eq!(s.hit(both, x(s.near() + width + 0.1), r), None);
+                    // Corners of the square window around the bubble. The first
+                    // one at the top can touch the concave corner of the notch.
+                    for y in [0.5, h - 0.5] {
+                        assert_eq!(s.hit(both, x(s.near() + width - 0.5), y), None);
+                    }
+                    assert_eq!(s.hit(both, x(s.near() + 0.5), h - 0.5), None);
+                    // The visible part of the concave corner is the notch.
+                    assert_eq!(s.hit(both, x(s.flank - 0.1), 0.), Some(Zone::Notch));
+                    let mut shown = both;
+                    shown[side as usize] = None;
+                    assert_eq!(s.hit(shown, x(s.near() + r), r), None);
                 }
-                let r = s.size / 2.;
-                assert_eq!(s.hit(both, x(s.center() + r + 0.1), s.drop), None);
-                // Corners of the square window around the disc.
-                let corner = x(s.center() + r - 0.5);
-                assert_eq!(s.hit(both, corner, s.drop + r - 0.5), None);
-                let mut shown = both;
-                shown[side as usize] = false;
-                assert_eq!(s.hit(shown, x(s.center()), s.drop), None);
             }
         }
     }
@@ -712,51 +868,123 @@ mod tests {
             })
             .collect()
     }
+    /// Points on the curves, not only their handles.
+    fn trace(steps: &[Step]) -> Vec<[f64; 2]> {
+        let (mut list, mut at) = (Vec::new(), [0.; 2]);
+        for step in steps {
+            match *step {
+                Step::Move(p) => at = p,
+                Step::Line(p) => {
+                    list.extend((0..=20).map(|i| {
+                        let t = f64::from(i) / 20.;
+                        [0, 1].map(|k| at[k] + (p[k] - at[k]) * t)
+                    }));
+                    at = p
+                }
+                Step::Cubic([a, b, c, d, e, f]) => {
+                    let p = [at, [a, b], [c, d], [e, f]];
+                    list.extend((0..=40).map(|i| {
+                        let t = f64::from(i) / 40.;
+                        let u = 1. - t;
+                        let k = [u * u * u, 3. * u * u * t, 3. * u * t * t, t * t * t];
+                        [0, 1].map(|j| (0..4).map(|i| k[i] * p[i][j]).sum())
+                    }));
+                    at = [e, f]
+                }
+                Step::Quad(_) => panic!("only cubic curves here"),
+                Step::Close => {}
+            }
+        }
+        list
+    }
     #[test]
     fn the_neck_stretches_breaks_and_keeps_its_steps() {
         let kinds = |s: &[Step]| s.iter().map(std::mem::discriminant).collect::<Vec<_>>();
         for l in layouts() {
-            let s = Spot::new(&l, 60.).unwrap();
-            let (r, wall) = (s.size / 2., -s.lip());
-            let reference = kinds(&outline(&s, 0.));
-            let mut last = f64::MAX;
-            let mut broken = false;
-            for i in 0..=500 {
-                let out = f64::from(i) / 500.;
-                let shape = outline(&s, out);
-                assert_eq!(kinds(&shape), reference);
-                let all = points(&shape);
-                assert!(all.iter().flatten().all(|v| v.is_finite()));
-                // It stays inside the strip that the app gives to it.
-                assert!(all.iter().all(|p| p[1].abs() <= r * 1.2), "{out}");
-                assert!(all.iter().all(|p| p[0] <= GAP + s.size * 1.1));
-                let (Step::Line([x, y]), Step::Line([u, v])) = (shape[2], shape[10]) else {
-                    panic!()
-                };
-                assert_eq!(v, -y);
-                assert!(v <= last + 1e-9, "the neck only gets thinner");
-                last = v;
-                if travel(&s, out) - r > wall {
-                    // One piece until the neck has no width left, then two.
-                    assert_eq!(v > 0., u > x, "{out}");
-                    broken |= v == 0.;
-                    assert!(!broken || v == 0.);
+            let h = l.closed.h;
+            let s = Spot::new(&l, 60., h * WIDE).unwrap();
+            let (r, wall) = (s.radius(), -s.lip());
+            let pose = |width, out| Pose {
+                flank: s.flank,
+                width,
+                out,
+            };
+            // A disc and a capsule share their steps, to turn into each other.
+            let reference = kinds(&outline(&s, pose(h, 0.)));
+            for width in [h, h * 1.1, h * WIDE] {
+                let mut last = f64::MAX;
+                let mut broken = false;
+                for i in 0..=500 {
+                    let out = f64::from(i) / 500.;
+                    let shape = outline(&s, pose(width, out));
+                    assert_eq!(kinds(&shape), reference);
+                    let all = points(&shape);
+                    assert!(all.iter().flatten().all(|v| v.is_finite()));
+                    // It stays inside the strip that the app gives to it.
+                    let near = travel(&s, pose(width, out));
+                    for p in trace(&shape) {
+                        assert!(p[1].abs() <= r + 1e-3, "{out}");
+                        assert!(p[0] <= near + width + 1e-3, "{out}");
+                    }
+                    let (Step::Line([x, y]), Step::Line([u, v])) = (shape[2], shape[13]) else {
+                        panic!()
+                    };
+                    assert_eq!(v, -y);
+                    assert!(v <= last + 1e-9, "the neck only gets thinner");
+                    last = v;
+                    if near > wall {
+                        // One piece until the neck has no width left, then two.
+                        assert_eq!(v > 0., u > x, "{out}");
+                        broken |= v == 0.;
+                        assert!(!broken || v == 0.);
+                    }
+                }
+                assert!(broken);
+                // Out of sight at 0, behind the body and its round corners.
+                let round = (h * 0.44).min(22.);
+                for [x, y] in trace(&outline(&s, pose(width, 0.))) {
+                    assert!(x <= wall + 1e-9);
+                    // Quadratic corner: across, then up from the bottom.
+                    let across = ((wall - x) / round).clamp(0., 1.);
+                    let floor = round * (1. - across.sqrt()).powi(2);
+                    assert!(r + y >= floor - 0.05, "{x} {y} {floor}");
+                }
+                // Apart at 1: a plain capsule, and nothing left beyond the notch.
+                let end = outline(&s, pose(width, 1.));
+                for p in points(&end[11..]) {
+                    assert!(p[0] <= wall);
+                }
+                let near = travel(&s, pose(width, 1.));
+                assert!((s.flank + near - s.near()).abs() < 1e-9);
+                assert!((near - wall - 0.164 * h).abs() < 1e-9);
+                for [x, y] in trace(&end[..11]) {
+                    let middle = x.clamp(near + r, near + width - r);
+                    let away = (x - middle).hypot(y);
+                    assert!((away - r).abs() < r * 0.003, "{away}");
                 }
             }
-            assert!(broken);
-            // Inside at 0, out of sight behind the body of the notch.
-            assert!(travel(&s, 0.) + r <= wall + 1e-9);
-            // Apart at 1: a plain disc, and nothing left beyond the notch.
-            let end = outline(&s, 1.);
-            for p in points(&end[8..]) {
-                assert!(p[0] <= wall);
-            }
-            let center = travel(&s, 1.);
-            assert!((s.flank + center - s.center()).abs() < 1e-9);
-            for p in points(&end[..8]) {
-                assert!(p[0] >= GAP - 1e-9);
-                let away = (p[0] - center).hypot(p[1]);
-                assert!((r - 1e-9..r * 1.2).contains(&away), "{away}");
+        }
+    }
+    #[test]
+    fn a_new_sign_keeps_the_near_side_in_place() {
+        for l in layouts() {
+            let h = l.closed.h;
+            let s = Spot::new(&l, 60., h * WIDE).unwrap();
+            let at = |width| Pose {
+                flank: s.flank,
+                width,
+                out: 1.,
+            };
+            for (from, to) in [(h, h * WIDE), (h * WIDE, h)] {
+                let go = Motion::still(at(from)).turn(at(to), 10., false);
+                let mut last = from;
+                for p in go.poses() {
+                    assert!((p.flank + travel(&s, p) - s.near()).abs() < 1e-9);
+                    assert!((p.width - last).abs() < h * 0.05, "no jump");
+                    assert!((h..=h * WIDE).contains(&p.width));
+                    last = p.width;
+                }
+                assert_eq!(last, to);
             }
         }
     }
@@ -765,10 +993,12 @@ mod tests {
         let (home, away) = (
             Pose {
                 flank: 150.,
+                width: 37.,
                 out: 0.,
             },
             Pose {
                 flank: 150.,
+                width: 37.,
                 out: 1.,
             },
         );
@@ -786,6 +1016,7 @@ mod tests {
                 let time = 10. + go.span() * f64::from(i) / 20.;
                 let wider = Pose {
                     flank: 190.,
+                    width: 45.,
                     out: 0.,
                 };
                 let back = go.turn(wider, time, fast);
@@ -797,6 +1028,7 @@ mod tests {
                 for p in back.poses() {
                     assert!(p.out.is_finite() && (-0.1..=1.1).contains(&p.out));
                     assert!((150. ..=190.).contains(&p.flank));
+                    assert!((37. ..=45.).contains(&p.width));
                 }
             }
         }
@@ -805,10 +1037,12 @@ mod tests {
     fn a_movement_turns_back_without_losing_its_speed() {
         let home = Pose {
             flank: 150.,
+            width: 37.,
             out: 0.,
         };
         let away = Pose {
             flank: 190.,
+            width: 45.,
             out: 1.,
         };
         let h = 1e-5;
@@ -828,7 +1062,11 @@ mod tests {
     }
     #[test]
     fn a_short_movement_does_not_end_a_longer_one() {
-        let at = |out| Pose { flank: 150., out };
+        let at = |out| Pose {
+            flank: 150.,
+            width: 37.,
+            out,
+        };
         let slow = Motion::still(at(0.)).turn(at(1.), 10., false);
         let quick = Motion::still(at(0.)).turn(at(1.), 10.01, true);
         assert!(slow.left(10.01) > quick.left(10.01));

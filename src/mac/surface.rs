@@ -67,6 +67,7 @@ impl Tile {
                 true
             }
             (Paint::Ring(from, was), Paint::Ring(to, stroke))
+            | (Paint::Dial(from, was), Paint::Dial(to, stroke))
                 if was == stroke && old.frame == *b =>
             {
                 let Some(shape) = self.layer.downcast_ref::<CAShapeLayer>() else {
@@ -899,6 +900,20 @@ fn build(node: &Node, i: usize, scale: f64, reduced: bool) -> Retained<CALayer> 
             l.setFrame(f);
             l.into_super()
         }
+        Paint::Dial(ratio, stroke) => {
+            let l = ring(b, *ratio, *stroke, node.color);
+            let turn = std::f64::consts::PI * (b.w - stroke) / scene::DASHES as f64;
+            let (dash, space) = (turn * scene::DASH, turn * (1. - scene::DASH));
+            let pattern = [dash, space].map(NSNumber::numberWithDouble);
+            // SAFETY: constant supplied by QuartzCore. Round ends would close
+            // the space between dashes.
+            unsafe { l.setLineCap(kCALineCapButt) };
+            l.setLineDashPattern(Some(&NSArray::from_retained_slice(&pattern)));
+            // The top is in the middle of a space.
+            l.setLineDashPhase(dash + space / 2.);
+            l.setFrame(f);
+            l.into_super()
+        }
         Paint::Aura => {
             let tint = color(node.color);
             let l = gradient(&tint, &tint.colorWithAlphaComponent(0.), true);
@@ -1098,9 +1113,12 @@ pub(super) fn render_gallery() -> Option<()> {
         export(&surface, &[], &format!("wing-{:02}", i + 1))?;
     }
     for (i, scene) in nox::gallery::bubbles().into_iter().enumerate() {
-        let open = scene.layout.open;
+        // Bubbles reach further than an open card: the canvas is larger here.
+        let mut layout = scene.layout;
+        layout.open.w = 480.;
+        let open = layout.open;
         let view = NSView::initWithFrame(NSView::alloc(mtm), frame(0., 0., open.w, open.h));
-        let surface = Surface::new(&view, scene.layout, 2.);
+        let surface = Surface::new(&view, layout, 2.);
         let media = media::Transport::default();
         CATransaction::begin();
         CATransaction::setDisableActions(true);
