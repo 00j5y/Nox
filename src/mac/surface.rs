@@ -485,7 +485,38 @@ pub(super) fn render_gallery() -> Option<()> {
             )
         }?;
         CGContext::scale_ctm(Some(&ctx), 2., 2.);
+        CGContext::clear_rect(Some(&ctx), frame(0., 0., w, h));
+        for tile in surface.tiles.borrow().iter() {
+            tile.layer.displayIfNeeded()
+        }
         surface.body.renderInContext(&ctx);
+        // Validate the active pixels before encoding, excluding row padding.
+        let stride = CGBitmapContextGetBytesPerRow(Some(&ctx));
+        let height = CGBitmapContextGetHeight(Some(&ctx));
+        let ptr = CGBitmapContextGetData(Some(&ctx));
+        if ptr.is_null() || stride < (w as usize) * 8 || height == 0 {
+            return None;
+        }
+        // SAFETY: CGContext owns the bitmap until this iteration ends. No
+        // changes to the context occur while reading the initialized rows.
+        let visible = (0..height)
+            .map(|row| {
+                let pixels = unsafe {
+                    std::slice::from_raw_parts(ptr.cast::<u8>().add(row * stride), w as usize * 8)
+                };
+                pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| p[1] > 100 && p[2] > 100)
+                    .count()
+            })
+            .sum::<usize>();
+        if visible < 50 {
+            eprintln!("Empty scene {}", i + 1);
+            return None;
+        }
+
         let image = CGBitmapContextCreateImage(Some(&ctx))?;
         let path = CFURL::from_file_path(dir.join(format!("{:02}.png", i + 1)))?;
         // SAFETY: single PNG image, no options dictionary.

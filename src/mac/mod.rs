@@ -273,6 +273,8 @@ impl Island {
 
 #[derive(Default)]
 struct AppData {
+    #[cfg(feature = "gallery")]
+    smoke_stage: Cell<u8>,
     hidden_displays: RefCell<std::collections::BTreeSet<u32>>,
     pane: Cell<usize>,
     #[cfg(feature = "distribution")]
@@ -304,6 +306,12 @@ define_class!(
         fn launched(&self,_notification:&NSNotification){
             self.ivars().deck.borrow_mut().prefer_music=settings::on("MusicFirst");
             self.menu();
+            #[cfg(feature="gallery")]
+            if std::env::args_os().nth(1).is_some_and(|s|s=="--smoke"){
+                self.rebuild(true);
+                self.exercise_panel();
+                return
+            }
             if settings::on("LocalEvents")&&!std::env::args_os().any(|a|a=="--baseline"){self.jobs()}
             if !std::env::args_os().any(|a|a=="--baseline"){self.ivars().sources.borrow_mut().configure();}
             self.rebuild(!settings::on("SkipIntro") && !std::env::args_os().any(|arg|arg=="--no-intro"));
@@ -319,6 +327,11 @@ define_class!(
         }
     }
     impl Delegate{
+        #[cfg(feature="gallery")]
+        #[unsafe(method(noxSmoke:))]
+        fn smoke(&self,_sender:Option<&AnyObject>){
+            self.exercise_panel()
+        }
         #[unsafe(method(noxDisplay:))]
         fn display(&self,b:&NSButton){
             let mut hidden=self.ivars().hidden_displays.borrow_mut();
@@ -573,4 +586,61 @@ pub fn run() {
     controller::register(delegate.clone());
     app.run();
     drop(delegate);
+}
+
+#[cfg(feature = "gallery")]
+impl Delegate {
+    /// On a clean Mac runner only. No simulated global input or system settings.
+    fn exercise_panel(&self) {
+        let data = self.ivars();
+        let stage = data.smoke_stage.get();
+        let island = data
+            .islands
+            .borrow()
+            .first()
+            .cloned()
+            .expect("requires one visible display");
+        let d = island.ivars();
+        match stage {
+            0 => assert!(data.status.get().is_some()),
+            1 => {
+                island.send(Event::Open);
+                self.act(Action::Start(15));
+                assert!(d.state.get().expanded() && data.deck.borrow().focus.running());
+                assert_eq!(d.panel.frame().size.width, d.layout.open.w);
+            }
+            2 => {
+                self.act(Action::Main);
+                assert!(!data.deck.borrow().focus.running());
+                island.send(Event::Exit);
+                island.send(Event::Timeout);
+                island.send(Event::Open);
+                self.act(Action::Select(Page::Watch));
+            }
+            3 => {
+                island.send(Event::DragEnter);
+                self.pump();
+                assert_eq!(d.state.get(), State::Dragging);
+                island.send(Event::DragExit);
+                island.send(Event::Timeout);
+                self.rebuild(false);
+                assert!(d.retired.get());
+            }
+            _ => {
+                assert!(!d.retired.get());
+                println!("NOX_SMOKE_OK");
+                NSApplication::sharedApplication(self.mtm()).terminate(None);
+                return;
+            }
+        }
+        data.smoke_stage.set(stage + 1);
+        // SAFETY: this gallery-only selector has one nullable object parameter.
+        unsafe {
+            self.performSelector_withObject_afterDelay(
+                sel!(noxSmoke:),
+                None,
+                if stage == 0 { 1.5 } else { 0.45 },
+            )
+        };
+    }
 }

@@ -34,6 +34,15 @@ jobs:
           cargo run --locked --features gallery -- --render-gallery
           test "$(find nox-gallery -name '*.png' | wc -l)" -eq 10
           for f in nox-gallery/*.png; do sips -g pixelWidth -g pixelHeight "$f"; done
+      - name: Exercise panel lifecycle with a deadline
+        run: |
+          python3 - <<'PYTHON'
+          import subprocess
+          proc = subprocess.run(["target/debug/nox", "--smoke"], stdout=subprocess.PIPE,
+                                text=True, timeout=20, check=True)
+          if "NOX_SMOKE_OK" not in proc.stdout:
+              raise SystemExit("The panel did not finish its lifecycle")
+          PYTHON
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Nox-macOS-arm64-local
