@@ -170,7 +170,7 @@ jobs:
           path: report
           retention-days: 14
           if-no-files-found: error
-  # Keeps the latest result on the "builds" branch. No release is made.
+  # Keeps the latest result on the "builds" branch. A version tag publishes it, see release.yml.
   deliver:
     needs: mac
     if: ${{ !cancelled() }}

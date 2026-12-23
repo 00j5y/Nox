@@ -14,6 +14,8 @@ Native from end to end: Rust, AppKit and Core Animation. No web view, no account
 <img alt="Development preview" src="https://img.shields.io/badge/Status-0.1%20preview-c6b2ff?style=flat-square">
 </p>
 
+<p><a href="https://github.com/20ch/Nox/releases/latest/download/Nox.dmg"><b>Download Nox.dmg</b></a></p>
+
 <p><a href="#install">Install</a> · <a href="#beside-the-camera">Notch</a> · <a href="#six-cards-one-notch">Cards</a> · <a href="#light-by-design">Footprint</a> · <a href="#privacy">Privacy</a> · <a href="#build-it-yourself">Build</a> · <a href="#status">Status</a></p>
 
 <img src="docs/assets/nox.gif" alt="Nox launches, opens under the pointer, starts a focus session and closes with the countdown still visible" width="700">
@@ -96,12 +98,12 @@ Hover to open. Swipe, click a page marker or click the title to move between car
 
 Nox needs **macOS 14 or newer**. One app covers Apple silicon and Intel.
 
-1. Open `Nox.dmg` and drag **Nox** to **Applications**. With `Nox.zip`, unzip it first.
+1. [Download `Nox.dmg`](https://github.com/20ch/Nox/releases/latest/download/Nox.dmg), open it and drag **Nox** to **Applications**.
 2. Open Nox. macOS blocks this first launch because the preview is not notarized by Apple.
 3. Go to **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
 4. Move the pointer to the top center of the screen.
 
-You only do this once per version. Leave Gatekeeper on, and only open a copy you received from the project.
+You only do this once per version. Leave Gatekeeper on, and only open a copy from the [releases page](https://github.com/20ch/Nox/releases).
 
 Nox has no Dock icon. Look for **Nox** in the menu bar to open Settings or quit.
 
@@ -173,7 +175,7 @@ cargo run --locked --features gallery -- --render-gallery
 cargo run --locked --features gallery -- --smoke
 ```
 
-The [macOS workflow](.github/workflows/mac.yml) runs by hand or on a `build-*` tag, never on an ordinary push. It tests, builds, measures and films the app, then saves the result to the `builds` branch.
+The [macOS workflow](.github/workflows/mac.yml) runs by hand or on a `build-*` tag, never on an ordinary push. It tests, builds, measures and films the app, then saves the result to the `builds` branch. A `v*` tag [publishes that build](.github/workflows/release.yml) as a release, with the notes in `docs/releases`.
 
 </details>
 
