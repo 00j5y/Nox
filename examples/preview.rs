@@ -1,6 +1,9 @@
 //! Offline design sheet. Uses the exact vector nodes and layout of the app.
 use nox::{
     Layout, Screen, Size,
+    bubble::{Side, outline, travel},
+    gallery::Detached,
+    icon::Step,
     scene::{self, Align, Face, Icon, Node, Paint, Type},
     wing::Wing,
 };
@@ -54,6 +57,65 @@ fn rest(index: usize, wing: &Wing) -> String {
         r - 15.,
     );
     paint(&mut s, wing.draw(closed), h, &format!("w{index}"));
+    s.push_str("</g></g></svg>");
+    s
+}
+/// The notch at rest between its two bubbles, at any point of their movement.
+fn detached(index: usize, scene: &Detached) -> String {
+    let closed = scene.layout.closed;
+    let side = scene.row.wing.as_ref().map_or(0., Wing::side);
+    let (w, h) = (closed.w + 2. * side, closed.h);
+    let lip = (h * 0.18).min(7.);
+    let radius = (h * 0.44).min(22.);
+    let (l, r, b) = (lip, w - lip, h - radius);
+    let mut s = format!(
+        r##"<svg viewBox="{} 0 450 90" xmlns="http://www.w3.org/2000/svg"><rect x="-200" width="900" height="{}" fill="#fff" opacity=".16"/>"##,
+        (w - 450.) / 2.,
+        h - 4.,
+    );
+    let sides = Side::BOTH.into_iter().zip(&scene.row.bubbles);
+    for (side, bubble) in sides {
+        let (Some(bubble), Some(spot)) = (bubble, scene.row.spot) else {
+            continue;
+        };
+        let at = |x: f64| w / 2. + side.sign() * (spot.flank + x);
+        let y = |v: f64| spot.drop - v;
+        let mut d = String::new();
+        for step in outline(&spot, scene.out) {
+            match step {
+                Step::Move([a, b]) => write!(d, "M{} {}", at(a), y(b)),
+                Step::Line([a, b]) => write!(d, "L{} {}", at(a), y(b)),
+                Step::Quad([a, b, c, e]) => write!(d, "Q{} {} {} {}", at(a), y(b), at(c), y(e)),
+                Step::Cubic([a, b, c, e, f, g]) => {
+                    let (a, c, f) = (at(a), at(c), at(f));
+                    write!(d, "C{a} {} {c} {} {f} {}", y(b), y(e), y(g))
+                }
+                Step::Close => write!(d, "Z"),
+            }
+            .unwrap();
+        }
+        let left = at(travel(&spot, scene.out)) - spot.size / 2.;
+        let top = spot.drop - spot.size / 2.;
+        write!(
+            s,
+            r##"<path d="{d}" fill="black"/><g transform="translate({left} {top})">"##
+        )
+        .unwrap();
+        let id = format!("b{index}{}", side as usize);
+        paint(&mut s, bubble.draw(spot.size), spot.size, &id);
+        s.push_str("</g>");
+    }
+    write!(
+        s,
+        r##"<g class="island" style="transform-origin:{}px 0"><path d="M0 0Q{l} 0 {l} {lip}V{b}Q{l} {h} {} {h}H{}Q{r} {h} {r} {b}V{lip}Q{r} 0 {w} 0Z" fill="black"/><g class="body">"##,
+        w / 2.,
+        l + radius,
+        r - radius,
+    )
+    .unwrap();
+    if let Some(wing) = &scene.row.wing {
+        paint(&mut s, wing.draw(closed), h, &format!("d{index}"))
+    }
     s.push_str("</g></g></svg>");
     s
 }
@@ -135,9 +197,15 @@ fn main() {
     for (i, (name, wing)) in nox::gallery::wings().iter().enumerate() {
         write!(wings,r#"<button aria-label="Rejouer {name}"><span>{name}</span><div class="wall w{}">{}</div></button>"#,i%4,rest(i, wing)).unwrap();
     }
+    let mut bubbles = String::new();
+    for (i, scene) in nox::gallery::bubbles().iter().enumerate() {
+        let (name, drawing) = (scene.name, detached(i, scene));
+        write!(bubbles,r#"<button aria-label="Rejouer {name}"><span>{name}</span><div class="wall w{}">{drawing}</div></button>"#,i%4).unwrap();
+    }
     println!(
         "{}",
         include_str!("preview.html")
+            .replace("<!--bubbles-->", &bubbles)
             .replace("<!--wings-->", &wings)
             .replace("<!--cards-->", &cards)
             .replace("<!--orb-->", include_str!("orb.txt").trim())

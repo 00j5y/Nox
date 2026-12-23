@@ -1,6 +1,8 @@
 //! Synthetic fixtures for design checks. No system data.
 use crate::{
+    Layout, Screen, Size,
     activity::{Action, Deck, Page, Track},
+    bubble::Row,
     pods::Pods,
     scene::{Face, GLOW, Icon, MINT, PEACH, Stat},
     wing::{self, Wing},
@@ -63,6 +65,69 @@ pub fn wings() -> Vec<(&'static str, Wing)> {
         notice(d, "Power", "18% · Battery", 0.18)
     });
     list
+}
+/// A resting notch with its bubbles, all with invented content.
+pub struct Detached {
+    pub name: &'static str,
+    pub layout: Layout,
+    pub row: Row,
+    /// 1 once the bubbles stand still, less while they leave the notch.
+    pub out: f64,
+}
+pub fn bubbles() -> Vec<Detached> {
+    let screen = |inset, gap| {
+        let size = Size { w: 1512., h: 982. };
+        let screen = Screen {
+            x: 0.,
+            top: 982.,
+            size,
+            inset,
+            gap,
+            scale: 2.,
+        };
+        screen.layout(true)
+    };
+    let real = screen(32., Some((664., 848.)));
+    let plain = screen(0., None);
+    let now = 508_000;
+    let make = |name, layout: Option<Layout>, out, set: &dyn Fn(&mut Deck)| {
+        let mut deck = Deck::default();
+        set(&mut deck);
+        let layout = layout?;
+        Some(Detached {
+            name,
+            layout,
+            row: Row::new(&deck, now, &layout, true, true),
+            out,
+        })
+    };
+    let clocks = |d: &mut Deck| {
+        d.apply(Action::Start(25), 0);
+        d.apply(Action::Select(Page::Watch), 0);
+        d.apply(Action::Main, 460_000)
+    };
+    let three = |d: &mut Deck| {
+        clocks(d);
+        d.track = Some(Track {
+            playing: true,
+            ..Track::default()
+        })
+    };
+    let louder = |d: &mut Deck| {
+        three(d);
+        d.notice(now, "Volume".into(), "Speakers".into(), 0.68, 1000)
+    };
+    [
+        make("Une bulle", real, 1., &clocks),
+        make("Deux bulles", real, 1., &three),
+        make("Deux bulles, encoche virtuelle", plain, 1., &three),
+        make("Volume, les bulles suivent", real, 1., &louder),
+        make("La bulle s’étire", real, 0.62, &three),
+        make("Le col s’amincit", real, 0.84, &three),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 pub fn scenes() -> Vec<(&'static str, Face)> {
     let with = |mut f: Face, a: &str, b: &str| {

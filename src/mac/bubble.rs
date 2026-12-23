@@ -336,3 +336,31 @@ impl Beads {
         slots.iter().flatten().filter(out).count()
     }
 }
+
+/// Offscreen layers of both bubbles, in a panel with the size of an open notch.
+#[cfg(feature = "gallery")]
+pub(super) fn still(
+    mtm: MainThreadMarker,
+    surface: &Surface,
+    row: &Row,
+    out: f64,
+) -> Vec<Retained<CALayer>> {
+    let Some(spot) = row.spot else {
+        return Vec::new();
+    };
+    let open = surface.layout.open;
+    let at = NSPoint::new(open.w / 2., open.h - spot.drop);
+    let sides = Side::BOTH.into_iter().zip(row.bubbles);
+    sides
+        .filter_map(|(side, bubble)| {
+            let pose = Pose {
+                flank: spot.flank,
+                out,
+            };
+            let bead = Bead::make(mtm, surface, side, spot, pose);
+            bead.dress(bubble?, &media::Transport::default(), true);
+            bead.draw(at, pose);
+            bead.layer()
+        })
+        .collect()
+}

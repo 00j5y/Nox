@@ -979,7 +979,8 @@ pub(super) fn render_gallery() -> Option<()> {
     let w = layout.open.w;
     let h = layout.open.h;
     let scenes = nox::gallery::scenes();
-    let export = |surface: &Surface, name: &str| -> Option<()> {
+    let export = |surface: &Surface, beads: &[Retained<CALayer>], name: &str| -> Option<()> {
+        let Size { w, h } = surface.layout.open;
         // SAFETY: CoreGraphics allocates its own data. RGBA 8 bits per channel.
         let ctx = unsafe {
             CGBitmapContextCreate(
@@ -1001,6 +1002,10 @@ pub(super) fn render_gallery() -> Option<()> {
             .chain(surface.marks.borrow().iter())
         {
             tile.layer.displayIfNeeded()
+        }
+        // The notch covers the root of a bubble that leaves it.
+        for bead in beads {
+            bead.renderInContext(&ctx)
         }
         surface.body.renderInContext(&ctx);
         // Validate the active pixels before encoding, excluding row padding.
@@ -1078,7 +1083,7 @@ pub(super) fn render_gallery() -> Option<()> {
             surface.paint(face, true);
         }
         CATransaction::commit();
-        export(&surface, &format!("{:02}", i + 1))?;
+        export(&surface, &[], &format!("{:02}", i + 1))?;
     }
     for (i, (name, wing)) in nox::gallery::wings().into_iter().enumerate() {
         let view = NSView::initWithFrame(NSView::alloc(mtm), frame(0., 0., w, h));
@@ -1090,7 +1095,22 @@ pub(super) fn render_gallery() -> Option<()> {
         surface.transition(false, true, false);
         CATransaction::commit();
         println!("wing {:02} {name}", i + 1);
-        export(&surface, &format!("wing-{:02}", i + 1))?;
+        export(&surface, &[], &format!("wing-{:02}", i + 1))?;
+    }
+    for (i, scene) in nox::gallery::bubbles().into_iter().enumerate() {
+        let open = scene.layout.open;
+        let view = NSView::initWithFrame(NSView::alloc(mtm), frame(0., 0., open.w, open.h));
+        let surface = Surface::new(&view, scene.layout, 2.);
+        let media = media::Transport::default();
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        surface.wings(scene.row.wing.clone(), false, &media, true, true);
+        surface.place(open);
+        surface.transition(false, true, false);
+        let beads = bubble::still(mtm, &surface, &scene.row, scene.out);
+        CATransaction::commit();
+        println!("bubble {:02} {}", i + 1, scene.name);
+        export(&surface, &beads, &format!("bubble-{:02}", i + 1))?;
     }
     Some(())
 }
