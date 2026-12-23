@@ -12,7 +12,7 @@
 | Orion, macOS | Avis reçu, cohérent avec les sources objc2 et Blood du chapitre 01 | Avis terminé. Focus, Spaces, plein écran et écrans mixtes à tester sur Mac |
 | Vector, performances | Avis reçu, comparatif Glance relu, protocole 03 complété | Avis terminé. Coût des auxiliaires et du compositeur à mesurer |
 | Fondateur | Feu vert pour démarrer | Rust, AppKit et Core Animation, macOS 14+ et Apple Silicon en premier |
-| Atlas, phase 1 | En cours | Premier panneau et tests de géométrie. Compilation et interactions à valider sur Mac |
+| Atlas, phase 1 | Prototype écrit, huit tests du cœur réussis | Lier le bundle et suivre la fiche 05 sur Mac |
 
 **Risque le plus tôt vérifiable** · Une fenêtre au niveau de la barre des menus peut perturber les clics et le plein écran. Abandonner une superposition intrusive au profit d’une cible plus petite sous la barre si nécessaire. Mesurer aussi le socle AppKit avant de financer l’optimisation de fonctionnalités secondaires.
 
