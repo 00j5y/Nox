@@ -14,11 +14,11 @@ panic = "abort"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
-  "std","NSCalendar","NSBundle","NSError","NSURL","NSOperation","block2", "NSData", "NSArray", "NSDate", "NSDateFormatter", "NSDictionary", "NSGeometry", "NSNotification",
+  "std","NSIndexSet","NSCalendar","NSBundle","NSError","NSURL","NSOperation","block2", "NSData", "NSArray", "NSDate", "NSDateFormatter", "NSDictionary", "NSGeometry", "NSNotification",
   "NSObject", "NSRunLoop", "NSString", "NSUserDefaults", "NSValue", "objc2-core-foundation"
 ] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
-  "std","NSParagraphStyle","NSAppearance", "NSPasteboard", "NSPasteboardItem", "NSWindowRestoration", "NSAccessibility", "NSApplication", "NSButton", "NSCell", "NSColor",
+  "std","NSDragging","NSScrollView","NSSharingService","NSTableColumn","NSTableView","NSUserInterfaceItemIdentification","NSParagraphStyle","NSAppearance", "NSPasteboard", "NSPasteboardItem", "NSWindowRestoration", "NSAccessibility", "NSApplication", "NSButton", "NSCell", "NSColor",
   "NSControl", "NSTextField", "NSFont", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSPanel",
   "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar",
   "NSStatusBarButton", "NSStatusItem", "NSTrackingArea", "NSView", "NSWindow",

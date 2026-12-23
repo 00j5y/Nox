@@ -1,6 +1,7 @@
 //! Platform-independent layout in global AppKit points and interaction policy.
 #![forbid(unsafe_code)]
 pub mod activity;
+pub mod files;
 pub mod scene;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size {
@@ -85,6 +86,7 @@ pub enum State {
     Closed,
     Intro,
     Hud,
+    Dragging,
     Hover,
     Expanded,
     Leaving,
@@ -93,6 +95,8 @@ pub enum State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Launch,
+    DragEnter,
+    DragExit,
     ShowHud,
     ClearHud,
     Open,
@@ -107,6 +111,8 @@ impl State {
         use Event::*;
         use State::*;
         match (self, event) {
+            (_, DragEnter) => Dragging,
+            (Dragging, DragExit) => Leaving,
             (Closed, Launch) => Intro,
             (Closed | Hover | Intro, ShowHud) => Hud,
             (Hud, ClearHud) => Closed,
@@ -131,7 +137,7 @@ impl State {
     pub fn expanded(self) -> bool {
         matches!(
             self,
-            Self::Intro | Self::Hud | Self::Expanded | Self::Leaving
+            Self::Dragging | Self::Intro | Self::Hud | Self::Expanded | Self::Leaving
         )
     }
 }
@@ -141,6 +147,15 @@ mod tests {
     use super::*;
     use Event::*;
     use State::*;
+    #[test]
+    fn drop_stays_open_until_exit() {
+        assert_eq!(
+            Hover.next(DragEnter).next(Exit).next(Timeout).next(ShowHud),
+            Dragging
+        );
+        assert!(Dragging.expanded());
+        assert_eq!(Dragging.next(DragExit).next(Timeout), Closed);
+    }
     #[test]
     fn hud_never_interrupts_pointer() {
         assert_eq!(Closed.next(ShowHud).next(ClearHud), Closed);

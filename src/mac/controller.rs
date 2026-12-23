@@ -258,6 +258,18 @@ impl Delegate {
                     let card = regular.get_or_insert_with(|| face(&deck, t, false));
                     surface.paint(Some(card), reduced);
                 }
+                State::Dragging => {
+                    let mut target = Face::new(
+                        Page::Home,
+                        "Drop on File Shelf",
+                        "Keep a reference · Originals stay in place",
+                        1.,
+                        [""; 3],
+                        GLOW,
+                    );
+                    target.banner = true;
+                    surface.paint(Some(&target), reduced)
+                }
                 State::Hud => surface.paint(Some(&face(&deck, t, true)), reduced),
                 _ => surface.paint(None, reduced),
             }

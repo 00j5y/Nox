@@ -1,4 +1,3 @@
-
 pub struct Event {
     pub start: u64,
     pub end: u64,

@@ -14,6 +14,7 @@ mod clipboard;
 mod controller;
 mod monitor;
 mod settings;
+mod shelf;
 mod signals;
 mod surface;
 use nox::activity::{Action, Deck, Page};
@@ -119,15 +120,23 @@ impl Island {
                 | NSWindowCollectionBehavior::FullScreenAuxiliary
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
-        let view =
-            controller::Canvas::make(mtm, NSRect::new(NSPoint::default(), panel.frame().size));
-        panel.setContentView(Some(&view));
+        let view = panel.contentView().expect("content view");
         let surface = if baseline {
             panel.setBackgroundColor(Some(&NSColor::blackColor()));
             panel.setIgnoresMouseEvents(true);
             None
         } else {
-            Some(Surface::new(&view, layout, scale))
+            let canvas = controller::Canvas::make(mtm, view.bounds());
+            canvas.setAutoresizingMask(
+                NSAutoresizingMaskOptions::ViewWidthSizable
+                    | NSAutoresizingMaskOptions::ViewHeightSizable,
+            );
+            view.addSubview(&canvas);
+            let surface = Surface::new(&canvas, layout, scale);
+            if !settings::on("NoDrop") {
+                shelf::install(&view);
+            }
+            Some(surface)
         };
         let this = Self::alloc(mtm).set_ivars(IslandData {
             panel,
@@ -280,6 +289,7 @@ define_class!(
                 1 => clipboard::disable(),
                 2 => calendar::show(self.mtm()),
                 3 => calendar::disable(),
+                4=>shelf::show(self.mtm()),
                 _=>{}
             }
         }
@@ -391,6 +401,7 @@ impl Delegate {
             }
             menu.addItem(&NSMenuItem::separatorItem(mtm));
             for (tag, title) in [
+                (4, "File Shelf…"),
                 (0, "Clipboard…"),
                 (1, "Clear & disable clipboard"),
                 (2, "Calendar…"),
