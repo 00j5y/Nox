@@ -52,7 +52,7 @@ fn svg(face: Option<&Face>) -> String {
             }
         }
     } else {
-        s.push_str(r##"<g transform="translate(84 106) scale(1 -1)"><path class="moon" fill="#C9BAFF" d="M19 34C-4 34 -4 2 18 2C26 2 32 7 34 15C19 7 6 24 19 34Z M27 34L28.5 29.5 33 28 28.5 26.5 27 22 25.5 26.5 21 28 25.5 29.5Z"/></g><text x="130" y="88" fill="white" font-size="19" font-weight="600">Nox</text><text x="130" y="105" fill="#bababa" font-size="11">Less memory. More magic.</text>"##);
+        s.push_str(r##"<g transform="translate(84 106) scale(1 -1)"><path class="orb" fill="#21212B" stroke="#EDEDF7" stroke-width="1.4" d="M11.4 31.57Q12.8 32.1 13.1 30.6Q13.4 29 15 29H21Q22.6 29 22.9 30.6Q23.2 32.1 24.6 31.57A16 16 0 1 0 11.4 31.57Z"/></g><text x="130" y="88" fill="white" font-size="19" font-weight="600">Nox</text><text x="130" y="105" fill="#bababa" font-size="11">Less memory. More magic.</text>"##);
     }
     s.push_str("</g></g></svg>");
     s

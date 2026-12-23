@@ -47,7 +47,7 @@ pub(super) struct Surface {
     body: Retained<CALayer>,
     mask: Retained<CAShapeLayer>,
     lockup: Retained<CALayer>,
-    moon: Retained<CAShapeLayer>,
+    orb: Retained<CAShapeLayer>,
     card: Retained<CALayer>,
     art: Retained<CALayer>,
     tiles: RefCell<Vec<Tile>>,
@@ -90,37 +90,31 @@ fn outline(mask: &CAShapeLayer, full: Size, size: Size) {
 }
 
 fn mark(scale: f64) -> Retained<CAShapeLayer> {
-    let moon = CAShapeLayer::layer();
-    moon.setContentsScale(scale);
-    moon.setFrame(frame(0., 3., 36., 36.));
+    let orb = CAShapeLayer::layer();
+    orb.setContentsScale(scale);
+    orb.setFrame(frame(0., 3., 36., 36.));
+    // The brand orb. A disc with the camera notch cut into its top edge.
     let path = Path::new();
     let p = Some(&*path);
+    let shoulder = 14.57_f64.atan2(6.6);
     // SAFETY: only local path construction, no pointers escape.
     unsafe {
-        Path::move_to_point(p, null(), 19., 34.);
-        Path::add_curve_to_point(p, null(), -4., 34., -4., 2., 18., 2.);
-        Path::add_curve_to_point(p, null(), 26., 2., 32., 7., 34., 15.);
-        Path::add_curve_to_point(p, null(), 19., 7., 6., 24., 19., 34.);
-        Path::close_subpath(p);
-        Path::move_to_point(p, null(), 27., 34.);
-        for (x, y) in [
-            (28.5, 29.5),
-            (33., 28.),
-            (28.5, 26.5),
-            (27., 22.),
-            (25.5, 26.5),
-            (21., 28.),
-            (25.5, 29.5),
-        ] {
-            Path::add_line_to_point(p, null(), x, y);
-        }
+        Path::move_to_point(p, null(), 11.4, 31.57);
+        Path::add_quad_curve_to_point(p, null(), 12.8, 32.1, 13.1, 30.6);
+        Path::add_quad_curve_to_point(p, null(), 13.4, 29., 15., 29.);
+        Path::add_line_to_point(p, null(), 21., 29.);
+        Path::add_quad_curve_to_point(p, null(), 22.6, 29., 22.9, 30.6);
+        Path::add_quad_curve_to_point(p, null(), 23.2, 32.1, 24.6, 31.57);
+        let end = std::f64::consts::PI - shoulder;
+        Path::add_arc(p, null(), 18., 17., 16., shoulder, end, true);
     }
     Path::close_subpath(p);
-    moon.setPath(Some(&path));
-    moon.setFillColor(Some(
-        &NSColor::colorWithSRGBRed_green_blue_alpha(0.79, 0.73, 1., 1.).CGColor(),
-    ));
-    moon
+    orb.setPath(Some(&path));
+    let ink = |r, g, b| NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.).CGColor();
+    orb.setFillColor(Some(&ink(0.13, 0.13, 0.17)));
+    orb.setStrokeColor(Some(&ink(0.93, 0.93, 0.97)));
+    orb.setLineWidth(1.4);
+    orb
 }
 
 fn label(value: &NSString, scale: f64, size: f64, rect: NSRect) -> Retained<CATextLayer> {
@@ -194,8 +188,8 @@ impl Surface {
             42.,
         ));
         lockup.setOpacity(0.);
-        let moon = mark(scale);
-        lockup.addSublayer(&moon);
+        let orb = mark(scale);
+        lockup.addSublayer(&orb);
         lockup.addSublayer(&label(
             ns_string!("Nox"),
             scale,
@@ -246,7 +240,7 @@ impl Surface {
             body,
             mask,
             lockup,
-            moon,
+            orb,
         };
         s.place(layout.closed);
         CATransaction::commit();
@@ -427,7 +421,7 @@ impl Surface {
         if reduced {
             self.mask.removeAllAnimations();
             self.lockup.removeAllAnimations();
-            self.moon.removeAllAnimations();
+            self.orb.removeAllAnimations();
             return 0.;
         }
         if !open && !self.card.isHidden() {
@@ -461,7 +455,7 @@ impl Surface {
             if open { 0.26 } else { 0.09 },
         );
         if intro {
-            number_animation(&self.moon, ns_string!("transform.scale"), 0.48, 1., 0.38);
+            number_animation(&self.orb, ns_string!("transform.scale"), 0.48, 1., 0.38);
         }
         a.duration()
     }
