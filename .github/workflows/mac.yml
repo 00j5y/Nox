@@ -27,6 +27,8 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
           scripts/build-mac.sh
+          xcrun clang -Wall -Wextra -Werror -O2 benchmarks/sample.c -o target/nox-sample
+          target/nox-sample "$$" 1 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Nox-macOS-arm64-local

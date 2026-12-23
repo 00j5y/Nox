@@ -12,3 +12,19 @@
 6. Comparer les séries avec et sans intro, sur le même appareil, en suivant S00, S01 et S04 du protocole 03. Archiver le pic pendant l’intro, l’empreinte au repos stabilisé, les réveils et le coût de WindowServer. Comparer également à une version minimale sans habillage avant de conclure sur le budget du socle. Le mode sans intro garde les calques initialisés et ne remplace pas ce témoin.
 
 **Arrêt avant ajout de modules** · Corriger toute perte de focus, rétention de panneau ou animation au repos. Investiguer toute empreinte physique du socle supérieure à 15 Mo. Ni la taille du fichier objet ni une compilation sur serveur ne constituent un résultat de performance.
+
+## Mesure externe du socle
+
+Le lancement avec `--baseline` conserve le menu et un panneau noir par écran admissible, sans dessin personnalisé, suivi de souris ou animation. Comparer ce témoin, le lancement `--no-intro` et le lancement normal. Quitter entre essais. Ne pas utiliser le témoin pour le chiffre produit.
+
+Sur le Mac de test, compiler la sonde séparément depuis la racine du dépôt. Exemple pour un seul processus Nox déjà lancé, après stabilisation de cinq minutes, écran allumé et veille désactivée pour ce passage uniquement.
+
+```sh
+mkdir -p target
+xcrun clang -Wall -Wextra -Werror -O2 benchmarks/sample.c -o target/nox-sample
+target/nox-sample "$(pgrep -x Nox)" 180 5 > "target/nox-$(date +%s).csv"
+```
+
+La première ligne de données donne la référence mémoire. Les 180 suivantes contiennent les compteurs par intervalle. Calculer le CPU moyen par la somme des temps utilisateur et système divisée par le dernier temps écoulé, multipliée par 100. Les réveils correspondent uniquement aux sorties d’inactivité du processeur attribuées au processus. Ne pas interpréter ce compteur comme un nombre total de minuteurs. Contrôler les unités avec Instruments sur la machine. Si le processus s’arrête ou que macOS refuse la lecture, invalider la série, sans élévation de privilèges. Une seule sonde ne couvre ni les auxiliaires ni les coûts du compositeur. Cette première mesure n’est donc pas un comparatif complet.
+
+Interfaces consultées dans les sources Apple [resource.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/resource.h), [libproc.h](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.h) et [mach_time.h](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/mach_time.h). Compilation et exécution de la sonde à vérifier sur macOS.

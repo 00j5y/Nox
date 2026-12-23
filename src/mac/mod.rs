@@ -37,7 +37,7 @@ fn geometry(screen: &NSScreen, virtual_notch: bool) -> Option<Layout> {
 
 struct IslandData {
     panel: Retained<NSPanel>,
-    surface: Surface,
+    surface: Option<Surface>,
     layout: Layout,
     state: Cell<State>,
     retired: Cell<bool>,
@@ -81,12 +81,14 @@ impl IslandData {
             self.layout.closed
         };
         self.panel.setFrame_display(rect(self.layout, size), true);
-        self.surface.place(size);
+        if let Some(surface) = &self.surface {
+            surface.place(size);
+        }
     }
 }
 
 impl Island {
-    fn new(mtm: MainThreadMarker, layout: Layout, scale: f64) -> Retained<Self> {
+    fn new(mtm: MainThreadMarker, layout: Layout, scale: f64, baseline: bool) -> Retained<Self> {
         let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
             NSPanel::alloc(mtm),
             rect(layout, layout.closed),
@@ -109,7 +111,13 @@ impl Island {
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
         let view = panel.contentView().expect("panel content view");
-        let surface = Surface::new(&view, layout, scale);
+        let surface = if baseline {
+            panel.setBackgroundColor(Some(&NSColor::blackColor()));
+            panel.setIgnoresMouseEvents(true);
+            None
+        } else {
+            Some(Surface::new(&view, layout, scale))
+        };
         let this = Self::alloc(mtm).set_ivars(IslandData {
             panel,
             surface,
@@ -121,20 +129,22 @@ impl Island {
         // SAFETY: NSObject init, then owner implements both mouse selectors and
         // outlives the tracking area, removed explicitly on teardown.
         let obj: Retained<Self> = unsafe { msg_send![super(this), init] };
-        let options = NSTrackingAreaOptions::MouseEnteredAndExited
-            | NSTrackingAreaOptions::ActiveAlways
-            | NSTrackingAreaOptions::InVisibleRect;
-        let area = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                NSRect::default(),
-                options,
-                Some(&obj),
-                None,
-            )
-        };
-        view.addTrackingArea(&area);
-        let _ = obj.ivars().area.set(area);
+        if !baseline {
+            let options = NSTrackingAreaOptions::MouseEnteredAndExited
+                | NSTrackingAreaOptions::ActiveAlways
+                | NSTrackingAreaOptions::InVisibleRect;
+            let area = unsafe {
+                NSTrackingArea::initWithRect_options_owner_userInfo(
+                    NSTrackingArea::alloc(),
+                    NSRect::default(),
+                    options,
+                    Some(&obj),
+                    None,
+                )
+            };
+            view.addTrackingArea(&area);
+            let _ = obj.ivars().area.set(area);
+        }
         obj.ivars().panel.orderFrontRegardless();
         obj
     }
@@ -143,6 +153,7 @@ impl Island {
         if d.retired.get() {
             return;
         }
+        let Some(surface) = &d.surface else { return };
         let old = d.state.get();
         let new = old.next(event);
         if old == new {
@@ -182,7 +193,7 @@ impl Island {
         if open {
             d.resize(true)
         }
-        let duration = d.surface.transition(open, reduced, new == State::Intro);
+        let duration = surface.transition(open, reduced, new == State::Intro);
         CATransaction::commit();
         if !open {
             if reduced {
@@ -269,11 +280,12 @@ impl Delegate {
         let screens = NSScreen::screens(mtm);
         let mut next = Vec::new();
         let show_virtual = virtual_enabled();
+        let baseline = std::env::args_os().any(|arg| arg == "--baseline");
         for i in 0..screens.count() {
             let screen = screens.objectAtIndex(i);
             if let Some(layout) = geometry(&screen, show_virtual) {
-                let island = Island::new(mtm, layout, screen.backingScaleFactor());
-                if intro && !motion_reduced() {
+                let island = Island::new(mtm, layout, screen.backingScaleFactor(), baseline);
+                if !baseline && intro && !motion_reduced() {
                     island.send(Event::Launch)
                 }
                 next.push(island);
