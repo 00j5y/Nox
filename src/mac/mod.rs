@@ -489,6 +489,14 @@ impl Delegate {
     }
 }
 pub fn run() {
+    #[cfg(feature = "gallery")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--render-gallery")
+    {
+        autoreleasepool(|_| surface::render_gallery().expect("export native layers"));
+        return;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|s| s == "--activity")

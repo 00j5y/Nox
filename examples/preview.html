@@ -1,0 +1,21 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nox · Étude de mouvement</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;background:#0b0b10;color:#f5f4fb;font-family:-apple-system,BlinkMacSystemFont,"Liberation Sans",sans-serif;max-width:1120px;padding:34px 32px 28px;-webkit-font-smoothing:antialiased}
+header,footer,span{display:flex;align-items:center;justify-content:space-between}header{margin:0 0 23px}h1{font-size:38px;letter-spacing:-1.6px;line-height:1;margin:0;font-weight:600;display:flex;align-items:center;gap:12px}h1 svg{width:37px}header aside{font-size:12px;line-height:1.55;text-align:right;color:#b9b5c8}aside b{color:#d2c8f8;letter-spacing:.1em;font-size:10px;text-transform:uppercase}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 24px}button{border:0;cursor:pointer;display:flex;flex-direction:column-reverse;gap:11px;width:100%;padding:0;background:transparent;color:inherit;text-align:left;font:inherit;touch-action:manipulation}button:focus-visible{outline:2px solid #c6b2ff;outline-offset:5px;border-radius:20px}span{font-size:15px;justify-content:start;padding-left:4px;gap:11px}small{font-variant-numeric:tabular-nums;color:#a49abb;font-size:11px}
+.wall{position:relative;overflow:hidden;border-radius:19px;width:100%;background:radial-gradient(ellipse at 30% 135%,var(--a) 0%,transparent 68%),radial-gradient(ellipse at 93% 20%,var(--b),transparent 74%),linear-gradient(130deg,var(--c),#181629)}
+.w0{--a:#f7b19c;--b:#c8afff;--c:#7968da}.w1{--a:#158a91;--b:#a5edd2;--c:#345c97}.w2{--a:#8175fb;--b:#ffbfd6;--c:#a864ae}.w3{--a:#dd5f6b;--b:#ffc491;--c:#763885}
+.wall:before,.wall:after{content:"";position:absolute;inset:40% -55% -160% -15%;border-radius:50%;background:linear-gradient(170deg,#fff3,transparent 20%,#05062770);transform:rotate(-18deg);box-shadow:0 -4px 24px #fff2,inset 0 2px 6px #fff4}
+.wall:after{inset:60% -30% -180% -40%;transform:rotate(15deg);background:linear-gradient(188deg,#10063355,transparent 35%);box-shadow:0 -1px 5px #fff3,inset 0 3px 4px #18082e22}
+.wall svg{position:relative;display:block;width:100%;z-index:2;filter:drop-shadow(0 6px 12px #10072130)}
+.pulse,.moon{transform-origin:center;transform-box:fill-box}.pulse{animation:eq var(--d) ease-in-out infinite alternate}.island{transform-origin:184px 0}.play .island{animation:open .72s both}.play .body{animation:fade .34s .085s both}.play .moon{animation:moon .55s .06s both}
+@keyframes open{0%{transform:scale(.53,.18)}55%{transform:scale(1.012,1.023)}80%{transform:scale(.999,.998)}100%{transform:scale(1)}}@keyframes fade{from{opacity:0}to{opacity:1}}@keyframes moon{from{transform:scale(.48)}to{transform:scale(1)}}@keyframes eq{from{transform:scaleY(.35)}to{transform:scaleY(1)}}
+footer{padding-top:27px;font-size:12px;line-height:1.5;color:#bbb6cb}footer b{color:#d3c3ff}
+@media(max-width:700px){body{padding:24px 13px}main{grid-template-columns:1fr}h1{font-size:30px}header aside{font-size:10px}.wall{border-radius:15px}footer{display:block}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<header><h1><svg viewBox="0 0 36 36"><path fill="#C9BAFF" transform="translate(0 36) scale(1 -1)" d="M19 34C-4 34 -4 2 18 2C26 2 32 7 34 15C19 7 6 24 19 34Z M27 34L28.5 29.5 33 28 28.5 26.5 27 22 25.5 26.5 21 28 25.5 29.5Z"/></svg>Nox</h1><aside><b>Aperçu du design</b><br>Toucher une vue pour rejouer l’ouverture</aside></header>
+<main><!--cards--></main>
+<footer><div><b>Less memory. More magic.</b><br>Scènes Rust illustrées avec des données fictives. Animation indicative, sans mesure macOS.</div></footer>
+<script>for(const el of document.querySelectorAll("button"))el.onclick=()=>{el.classList.remove("play");void el.offsetWidth;el.classList.add("play")};</script>
+</html>

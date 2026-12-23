@@ -20,6 +20,7 @@ pub(super) struct Surface {
     art: Retained<CALayer>,
     tiles: RefCell<Vec<Tile>>,
     scale: f64,
+    refresh: f32,
     badge: Retained<CATextLayer>,
     dot: Retained<CALayer>,
     compact: Cell<bool>,
@@ -94,6 +95,14 @@ fn label(value: &NSString, scale: f64, size: f64, rect: NSRect) -> Retained<CATe
     let layer = CATextLayer::layer();
     layer.setFrame(rect);
     layer.setContentsScale(scale);
+    let font = if size >= 15. {
+        NSFont::boldSystemFontOfSize(size)
+    } else {
+        NSFont::systemFontOfSize(size)
+    };
+    let name = objc2_core_foundation::CFString::from_str(&font.fontName().to_string());
+    // SAFETY: CATextLayer accepts a PostScript font name as CFString.
+    unsafe { layer.setFont(Some(name.as_ref())) }
     layer.setFontSize(size);
     layer.setForegroundColor(Some(&NSColor::whiteColor().CGColor()));
     // SAFETY: CATextLayer copies an NSString or attributed string.
@@ -191,6 +200,10 @@ impl Surface {
         body.addSublayer(&dot);
         let s = Self {
             scale,
+            refresh: view
+                .window()
+                .and_then(|w| w.screen())
+                .map_or(60., |s| s.maximumFramesPerSecond().clamp(1, 120) as f32),
             card,
             art,
             tiles: RefCell::new(Vec::new()),
@@ -367,6 +380,13 @@ impl Surface {
             return 0.;
         }
         let a = spring(ns_string!("path"));
+        if self.refresh > 60. && !settings::on("SavePower") {
+            a.setPreferredFrameRateRange(CAFrameRateRange {
+                minimum: 60.,
+                maximum: self.refresh,
+                preferred: self.refresh,
+            });
+        }
         if let (Some(from), Some(to)) = (prior, self.mask.path()) {
             // SAFETY: Core Animation takes CGPath objects for CAShapeLayer.path.
             // These are retained CF objects of the same type and path topology.
@@ -398,4 +418,68 @@ fn color(hex: &str) -> Retained<NSColor> {
     let c = u32::from_str_radix(hex, 16).unwrap_or(0xffffff);
     let channel = |shift: u32| f64::from((c >> shift) & 255) / 255.;
     NSColor::colorWithSRGBRed_green_blue_alpha(channel(16), channel(8), channel(0), 1.)
+}
+
+/// Dedicated build only. Draw Nox layers offscreen, never the user's desktop.
+#[cfg(feature = "gallery")]
+pub(super) fn render_gallery() -> Option<()> {
+    use objc2_core_foundation::{CFString, CFURL};
+    use objc2_core_graphics::*;
+    use objc2_image_io::CGImageDestination;
+    let mtm = MainThreadMarker::new()?;
+    let _app = NSApplication::sharedApplication(mtm);
+    let layout = Screen {
+        x: 0.,
+        top: 982.,
+        size: Size { w: 1512., h: 982. },
+        inset: 32.,
+        gap: Some((664., 848.)),
+        scale: 2.,
+    }
+    .layout(true)?;
+    let dir = std::env::current_dir().ok()?.join("nox-gallery");
+    std::fs::create_dir(&dir).ok()?;
+    let space = CGColorSpace::new_device_rgb()?;
+    let w = layout.open.w;
+    let h = layout.open.h;
+    let scenes = nox::gallery::scenes();
+    for (i, face) in std::iter::once(None)
+        .chain(scenes.iter().map(|(_, f)| Some(f)))
+        .enumerate()
+    {
+        let view = NSView::initWithFrame(NSView::alloc(mtm), frame(0., 0., w, h));
+        let surface = Surface::new(&view, layout, 2.);
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        surface.place(layout.open);
+        surface.transition(true, true, face.is_none());
+        surface.paint(face, true);
+        CATransaction::commit();
+        // SAFETY: CoreGraphics allocates its own data. RGBA 8 bits per channel.
+        let ctx = unsafe {
+            CGBitmapContextCreate(
+                std::ptr::null_mut(),
+                w as usize * 2,
+                h as usize * 2,
+                8,
+                0,
+                Some(&space),
+                CGImageAlphaInfo::PremultipliedLast.0,
+            )
+        }?;
+        CGContext::scale_ctm(Some(&ctx), 2., 2.);
+        surface.body.renderInContext(&ctx);
+        let image = CGBitmapContextCreateImage(Some(&ctx))?;
+        let path = CFURL::from_file_path(dir.join(format!("{:02}.png", i + 1)))?;
+        // SAFETY: single PNG image, no options dictionary.
+        unsafe {
+            let out =
+                CGImageDestination::with_url(&path, &CFString::from_str("public.png"), 1, None)?;
+            out.add_image(&image, None);
+            if !out.finalize() {
+                return None;
+            }
+        }
+    }
+    Some(())
 }
