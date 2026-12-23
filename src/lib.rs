@@ -1,5 +1,6 @@
 //! Platform-independent layout in global AppKit points and interaction policy.
 #![forbid(unsafe_code)]
+pub mod activity;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size {
     pub w: f64,

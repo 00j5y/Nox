@@ -1,0 +1,320 @@
+//! All inputs are snapshots. Timestamps are injected milliseconds, never ticks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Home,
+    Focus,
+    Watch,
+    Music,
+    System,
+    Agenda,
+}
+impl Page {
+    pub const ALL: [Self; 6] = [
+        Self::Home,
+        Self::Focus,
+        Self::Watch,
+        Self::Music,
+        Self::System,
+        Self::Agenda,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Home => "Today",
+            Self::Focus => "Focus",
+            Self::Watch => "Stopwatch",
+            Self::Music => "Music",
+            Self::System => "System",
+            Self::Agenda => "Calendar",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Prev,
+    Main,
+    Next,
+    Cycle,
+    Seek(u8),
+    Select(Page),
+    Start(u64),
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Clock {
+    elapsed: u64,
+    since: Option<u64>,
+}
+impl Clock {
+    pub fn value(self, now: u64) -> u64 {
+        self.elapsed
+            .saturating_add(self.since.map_or(0, |t| now.saturating_sub(t)))
+    }
+    pub fn running(self) -> bool {
+        self.since.is_some()
+    }
+    pub fn toggle(&mut self, now: u64) {
+        self.elapsed = self.value(now);
+        self.since = if self.running() { None } else { Some(now) };
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Banner {
+    pub title: String,
+    pub detail: String,
+    pub ratio: f64,
+    pub until: u64,
+}
+#[derive(Default, Debug, Clone)]
+pub struct Track {
+    pub name: String,
+    pub artist: String,
+    pub app: String,
+    pub playing: bool,
+    pub duration: u64,
+    pub position: u64,
+    pub sampled: u64,
+}
+impl Track {
+    pub fn at(&self, now: u64) -> u64 {
+        let delta = if self.playing {
+            now.saturating_sub(self.sampled)
+        } else {
+            0
+        };
+        self.position.saturating_add(delta).min(self.duration)
+    }
+}
+#[derive(Debug)]
+pub struct Deck {
+    pub page: Page,
+    pub focus: Clock,
+    pub watch: Clock,
+    pub length: u64,
+    pub banner: Option<Banner>,
+    pub track: Option<Track>,
+    pub prefer_music: bool,
+    pub meeting: Option<(String, u64)>,
+}
+impl Default for Deck {
+    fn default() -> Self {
+        Self {
+            page: Page::Home,
+            focus: Clock::default(),
+            watch: Clock::default(),
+            length: 25 * 60_000,
+            banner: None,
+            track: None,
+            prefer_music: false,
+            meeting: None,
+        }
+    }
+}
+pub fn duration(ms: u64) -> String {
+    let t = ms / 1000;
+    if t < 3600 {
+        format!("{:02}:{:02}", t / 60, t % 60)
+    } else {
+        format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60)
+    }
+}
+pub fn fraction(n: u64, d: u64) -> f64 {
+    if d == 0 {
+        0.
+    } else {
+        (n.min(d) as f64) / (d as f64)
+    }
+}
+
+impl Deck {
+    pub fn remaining(&self, now: u64) -> u64 {
+        self.length.saturating_sub(self.focus.value(now))
+    }
+    pub fn notice(&mut self, now: u64, title: String, detail: String, ratio: f64, ms: u64) {
+        self.banner = Some(Banner {
+            title,
+            detail,
+            ratio: ratio.clamp(0., 1.),
+            until: now.saturating_add(ms),
+        });
+    }
+    pub fn advance(&mut self, now: u64) {
+        if self.banner.as_ref().is_some_and(|b| b.until <= now) {
+            self.banner = None;
+        }
+        if self.focus.running() && self.remaining(now) == 0 {
+            self.focus = Clock::default();
+            self.notice(
+                now,
+                "Time’s up".into(),
+                "Take a moment to breathe.".into(),
+                1.,
+                4200,
+            );
+        }
+    }
+    pub fn compact(&self, now: u64) -> Option<Page> {
+        let music = self.track.as_ref().is_some_and(|t| t.playing);
+        if self
+            .meeting
+            .as_ref()
+            .is_some_and(|(_, t)| *t > now && *t - now <= 300_000)
+        {
+            return Some(Page::Agenda);
+        }
+        if self.prefer_music && music {
+            return Some(Page::Music);
+        }
+        if self.focus.running() {
+            Some(Page::Focus)
+        } else if self.watch.running() {
+            Some(Page::Watch)
+        } else if music {
+            Some(Page::Music)
+        } else {
+            None
+        }
+    }
+    pub fn deadline(&self, now: u64) -> Option<u64> {
+        let meeting = self.meeting.as_ref().and_then(|(_, t)| {
+            if *t > now.saturating_add(300_000) {
+                Some(*t - 300_000)
+            } else if *t > now {
+                Some(*t)
+            } else {
+                None
+            }
+        });
+        [
+            self.banner.as_ref().map(|b| b.until),
+            self.focus
+                .running()
+                .then(|| now.saturating_add(self.remaining(now))),
+            meeting,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+    pub fn apply(&mut self, action: Action, now: u64) {
+        self.advance(now);
+        self.banner = None;
+        use Action::*;
+        use Page::*;
+        match (self.page, action) {
+            (_, Select(p)) => self.page = p,
+            (_, Cycle) => {
+                self.page = Page::ALL
+                    .iter()
+                    .copied()
+                    .cycle()
+                    .skip_while(|p| *p != self.page)
+                    .nth(1)
+                    .unwrap_or_default()
+            }
+            (_, Start(minutes)) => {
+                self.length = minutes.clamp(1, 180) * 60_000;
+                self.focus = Clock::default();
+                self.focus.toggle(now);
+                self.page = Focus;
+            }
+            (Home, Main) => self.apply(Start(25), now),
+            (Home, Prev) => self.page = Watch,
+            (Home, Next) => self.page = Music,
+            (Focus, Main) => self.focus.toggle(now),
+            (Focus, Prev) => self.focus = Clock::default(),
+            (Focus, Next) => self.length = (self.length + 60_000).min(180 * 60_000),
+            (Watch, Prev) => self.watch = Clock::default(),
+            (Watch, Main) => self.watch.toggle(now),
+            (Watch, Next) => self.page = Focus,
+            (_, Prev) => self.page = Home,
+            (_, Next) => self.page = Focus,
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Action::*;
+    #[test]
+    fn suspend_and_resume() {
+        let mut d = Deck::default();
+        d.apply(Start(5), 40);
+        d.apply(Main, 5040);
+        assert_eq!(d.remaining(90_000), 295_000);
+        d.apply(Main, 90_000);
+        assert_eq!(d.deadline(95_000), Some(385_000));
+        d.advance(390_000);
+        assert!(!d.focus.running());
+        assert!(d.banner.is_some());
+        d.advance(400_000);
+        assert!(d.deadline(400_000).is_none());
+    }
+    #[test]
+    fn simultaneous() {
+        let mut d = Deck::default();
+        d.apply(Select(Page::Watch), 0);
+        d.apply(Main, 0);
+        d.apply(Start(1), 1000);
+        assert_eq!(d.compact(2000), Some(Page::Focus));
+        d.advance(70_000);
+        assert_eq!(d.compact(70_000), Some(Page::Watch));
+        assert_eq!(d.watch.value(70_000), 70_000);
+    }
+    #[test]
+    fn notices_coalesce() {
+        let mut d = Deck::default();
+        for n in 0..100 {
+            d.notice(n, "Volume".into(), n.to_string(), 2., 1200);
+        }
+        d.advance(1200);
+        assert_eq!(d.banner.as_ref().unwrap().detail, "99");
+        assert_eq!(d.deadline(1200), Some(1299));
+        d.advance(1299);
+        assert!(d.banner.is_none());
+    }
+    #[test]
+    fn music_priority_and_seek() {
+        let mut d = Deck::default();
+        d.apply(Start(10), 100);
+        d.track = Some(Track {
+            playing: true,
+            duration: 10_000,
+            sampled: 100,
+            position: 500,
+            ..Default::default()
+        });
+        assert_eq!(d.compact(101), Some(Page::Focus));
+        d.prefer_music = true;
+        assert_eq!(d.compact(101), Some(Page::Music));
+        let t = d.track.unwrap();
+        assert_eq!(t.at(101), 501);
+        assert_eq!(t.at(40_000), 10_000);
+        assert_eq!(fraction(4, 0), 0.);
+    }
+    #[test]
+    fn calendar_wakeup() {
+        let d = Deck {
+            meeting: Some(("Lunch".into(), 400_000)),
+            ..Default::default()
+        };
+        assert_eq!(d.deadline(0), Some(100_000));
+        assert_eq!(d.compact(100_000), Some(Page::Agenda));
+        assert_eq!(d.deadline(105_000), Some(400_000));
+        assert_eq!(d.deadline(400_000), None);
+    }
+    #[test]
+    fn wrap_and_bounds() {
+        let mut d = Deck::default();
+        for _ in Page::ALL {
+            d.apply(Cycle, 0);
+        }
+        assert_eq!(d.page, Page::Home);
+        d.apply(Start(u64::MAX), 0);
+        d.apply(Next, 1);
+        assert_eq!(d.length, 10_800_000);
+        assert_eq!(duration(d.length), "3:00:00");
+    }
+}
