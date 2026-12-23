@@ -193,6 +193,10 @@ Nox 0.1 is a development preview.
 
 Nox is not notarized and does not update itself. Details are in [features and limits](docs/06-etat.md).
 
+## License
+
+Nox is available under the [MIT license](LICENSE).
+
 ## Project notes
 
 [Contributing](CONTRIBUTING.md) · [Product brief](docs/brief.txt) · [Technical decision](docs/01-decision.md) · [Architecture](docs/02-architecture.md) · [Measurement plan](docs/03-validation.md) · [Report guide](benchmarks/ANALYZE.md) · [Decision log](docs/04-suivi.md) · [Mac checklist](docs/05-mac.md) · [Distribution](docs/07-distribution.md)

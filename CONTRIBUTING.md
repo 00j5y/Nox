@@ -112,4 +112,4 @@ A maintainer reviews every change before it is merged.
 
 ## Licence
 
-No licence has been chosen for Nox yet, so the usual copyright rules apply: being able to read the code does not grant the right to reuse or redistribute it. If that matters for your contribution, ask in an issue before you start.
+Nox is released under the [MIT licence](LICENSE). By sending a contribution, you agree that it is shared under the same licence and confirm that you have the right to share it.
