@@ -105,3 +105,26 @@ mod tests {
         assert_eq!(a.change(&b).unwrap().0, "Audio output");
     }
 }
+
+/// Only report changes observed in Core Audio. No inference about pairing.
+pub fn bluetooth_change(old: &[(u32, String)], current: &[(u32, String)]) -> Option<Signal> {
+    for (from, to, label, value) in [
+        (old, current, "Bluetooth audio available", 1.),
+        (current, old, "Bluetooth audio removed", 0.),
+    ] {
+        if let Some((_, name)) = to.iter().find(|(id, _)| !from.iter().any(|(i, _)| id == i)) {
+            return Some((label.into(), name.clone(), value));
+        }
+    }
+    None
+}
+#[test]
+fn audio_accessories_are_keyed_by_device_id() {
+    let a = (100, "Pods".into());
+    let b = (101, "Pods".into());
+    let all = [a.clone(), b.clone()];
+    assert_eq!(bluetooth_change(&all, &[b, a.clone()]), None);
+    let one = std::slice::from_ref(&a);
+    assert_eq!(bluetooth_change(one, &all).unwrap().2, 1.);
+    assert_eq!(bluetooth_change(&all, one).unwrap().2, 0.);
+}

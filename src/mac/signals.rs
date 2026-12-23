@@ -97,7 +97,75 @@ fn battery() -> Option<Power> {
     }
     None
 }
-unsafe extern "C-unwind" fn changed(_: u32, _: u32, _: NonNull<Address>, _: *mut c_void) -> i32 {
+fn devices() -> Address {
+    address(kAudioHardwarePropertyDevices, GLOBAL, 0)
+}
+fn bluetooth() -> Option<Vec<(u32, String)>> {
+    let mut prop = devices();
+    let mut size = 0u32;
+    // SAFETY: this selector returns an array of AudioObjectIDs (UInt32).
+    // Pass exactly the allocated capacity and discard raced snapshots.
+    unsafe {
+        if AudioObjectGetPropertyDataSize(
+            SYSTEM,
+            NonNull::from(&mut prop),
+            0,
+            ptr::null(),
+            NonNull::from(&mut size),
+        ) != 0
+            || size > 1024
+            || !size.is_multiple_of(4)
+        {
+            return None;
+        }
+        if size == 0 {
+            return Some(Vec::new());
+        }
+        let mut ids = vec![0u32; size as usize / 4];
+        if AudioObjectGetPropertyData(
+            SYSTEM,
+            NonNull::from(&mut prop),
+            0,
+            ptr::null(),
+            NonNull::from(&mut size),
+            NonNull::new(ids.as_mut_ptr().cast())?,
+        ) != 0
+            || size as usize != ids.len() * 4
+        {
+            return None;
+        }
+        let mut active = Vec::new();
+        for id in ids {
+            let Some(t) = get::<u32>(id, address(kAudioDevicePropertyTransportType, GLOBAL, 0))
+            else {
+                continue;
+            };
+            if (t == kAudioDeviceTransportTypeBluetooth
+                || t == kAudioDeviceTransportTypeBluetoothLE)
+                && get::<u32>(id, address(kAudioDevicePropertyDeviceIsAlive, GLOBAL, 0)) == Some(1)
+            {
+                let name = get::<*mut CFString>(id, address(kAudioObjectPropertyName, GLOBAL, 0))
+                    .and_then(NonNull::new)
+                    .map(|p| {
+                        CFRetained::from_raw(p)
+                            .to_string()
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(80)
+                            .collect()
+                    })
+                    .unwrap_or_else(|| "Audio device".into());
+                active.push((id, name));
+            }
+        }
+        Some(active)
+    }
+}
+static DEVICES_CHANGED: AtomicBool = AtomicBool::new(false);
+unsafe extern "C-unwind" fn changed(id: u32, _: u32, _: NonNull<Address>, _: *mut c_void) -> i32 {
+    if id == SYSTEM {
+        DEVICES_CHANGED.store(true, Ordering::Relaxed)
+    }
     static PENDING: AtomicBool = AtomicBool::new(false);
     if !PENDING.swap(true, Ordering::Relaxed) {
         dispatch2::DispatchQueue::main().exec_async(|| {
@@ -132,6 +200,8 @@ fn device(id: u32, add: bool) {
 pub(super) struct Sources {
     source: Option<CFRetained<CFRunLoopSource>>,
     watching: bool,
+    watching_devices: bool,
+    bluetooth: Option<Vec<(u32, String)>>,
     audio: Option<Audio>,
     power: Option<Power>,
 }
@@ -139,6 +209,11 @@ impl Sources {
     pub(super) fn configure(&mut self) {
         if let Some(s) = self.source.take() {
             s.invalidate()
+        }
+        if self.watching_devices {
+            listen(SYSTEM, devices(), false);
+            self.watching_devices = false;
+            self.bluetooth = None;
         }
         if self.watching {
             listen(SYSTEM, route(), false);
@@ -159,6 +234,12 @@ impl Sources {
                     main.add_source(Some(s), kCFRunLoopDefaultMode);
                     self.power = battery();
                 }
+            }
+        }
+        if settings::on("BluetoothHUD") {
+            self.watching_devices = listen(SYSTEM, devices(), true);
+            if self.watching_devices {
+                self.bluetooth = bluetooth()
             }
         }
         if settings::on("AudioHUD") {
@@ -191,7 +272,23 @@ impl Sources {
 }
 impl Delegate {
     fn signals(&self, power: bool) {
-        let change = self.ivars().sources.borrow_mut().refresh(power);
+        let change = {
+            let mut sources = self.ivars().sources.borrow_mut();
+            let audio = sources.refresh(power);
+            let mut accessory = None;
+            if !power
+                && DEVICES_CHANGED.swap(false, Ordering::Relaxed)
+                && sources.watching_devices
+                && let Some(next) = bluetooth()
+            {
+                accessory = sources
+                    .bluetooth
+                    .as_ref()
+                    .and_then(|old| nox::signals::bluetooth_change(old, &next));
+                sources.bluetooth = Some(next);
+            }
+            audio.or(accessory)
+        };
         if let Some((title, name, value)) = change {
             self.ivars().deck.borrow_mut().notice(
                 controller::now(),

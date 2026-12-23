@@ -172,6 +172,14 @@ impl Deck {
         });
     }
     pub fn advance(&mut self, now: u64) {
+        if let Some(track) = &mut self.track
+            && track.playing
+            && track.duration > 0
+            && track.at(now) >= track.duration
+        {
+            track.playing = false;
+            track.position = track.duration;
+        }
         if self.banner.as_ref().is_some_and(|b| b.until <= now) {
             self.banner = None;
         }
@@ -225,6 +233,13 @@ impl Deck {
                 .then(|| now.saturating_add(self.remaining(now))),
             meeting,
             self.jobs.deadline(now),
+            self.track
+                .as_ref()
+                .filter(|tr| tr.playing && tr.duration > 0)
+                .map(|tr| {
+                    tr.sampled
+                        .saturating_add(tr.duration.saturating_sub(tr.position))
+                }),
         ]
         .into_iter()
         .flatten()
@@ -342,6 +357,24 @@ mod tests {
         assert_eq!(t.at(101), 501);
         assert_eq!(t.at(40_000), 10_000);
         assert_eq!(fraction(4, 0), 0.);
+    }
+    #[test]
+    fn stop_stale_playback_without_polling() {
+        let mut d = Deck {
+            track: Some(Track {
+                playing: true,
+                duration: 5000,
+                position: 4500,
+                sampled: 3000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(d.deadline(3000), Some(3500));
+        d.advance(3500);
+        assert_eq!(d.deadline(3500), None);
+        assert_eq!(d.compact(3500), None);
+        assert_eq!(d.track.unwrap().at(5000), 5000);
     }
     #[test]
     fn calendar_wakeup() {

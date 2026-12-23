@@ -94,6 +94,11 @@ const OPTIONS: &[(usize, &str, &str)] = &[
     (4, "MusicFirst", "Prioritize music over timers"),
     (4, "Quiet", "Hide session completion banners"),
     (5, "PowerHUD", "Charging and low battery alerts"),
+    (
+        5,
+        "BluetoothHUD",
+        "Bluetooth audio devices, including AirPods",
+    ),
     (5, "AudioHUD", "Volume, mute and output changes"),
     (6, "NoDrop", "Disable dropping onto the island"),
     (9, "MainOnly", "Use only the primary display"),
@@ -395,7 +400,7 @@ impl Delegate {
         }
         NSUserDefaults::standardUserDefaults().setBool_forKey(set, &NSString::from_str(key));
         self.ivars().deck.borrow_mut().prefer_music = on("MusicFirst");
-        if matches!(*key, "PowerHUD" | "AudioHUD") {
+        if matches!(*key, "PowerHUD" | "AudioHUD" | "BluetoothHUD") {
             self.ivars().sources.borrow_mut().configure();
         }
         if *key == "LocalEvents" {
