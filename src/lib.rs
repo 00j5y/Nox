@@ -249,4 +249,5 @@ mod tests {
     }
 }
 pub mod agenda;
+pub mod media;
 pub mod signals;

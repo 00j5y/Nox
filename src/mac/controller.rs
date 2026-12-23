@@ -43,7 +43,14 @@ define_class!(
         fn click(&self,event:&NSEvent){
             let point=event.locationInWindow();
             let size=self.frame().size;
-            if size.height<scene::LANE{return}
+            if size.height<scene::LANE{
+                with_owner(|d|{
+                    if let Some(window)=self.window(){
+                        let list=d.ivars().islands.borrow().clone();
+                        for i in list{if i.ivars().panel.windowNumber()==window.windowNumber(){i.send(Event::Open)}}
+                    }
+                });return
+            }
             if let Some(action)=scene::hit(size.width,point.x,point.y){with_owner(|d|d.act(action));}
         }
     }
@@ -62,7 +69,7 @@ fn date(fmt: &NSString) -> String {
     formatter.stringFromDate(&NSDate::date()).to_string()
 }
 
-fn face(deck: &Deck, t: u64, notice: bool) -> Face {
+fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
     use Page::*;
     if notice && let Some(b) = &deck.banner {
         let mut f = Face::new(Home, &b.title, &b.detail, b.ratio, [""; 3], MINT);
@@ -133,9 +140,13 @@ fn face(deck: &Deck, t: u64, notice: bool) -> Face {
                 Face::new(
                     Music,
                     "Nothing playing",
-                    &signals::audio_label().unwrap_or_else(|| "No output detected".into()),
+                    if media.status.get().is_empty() {
+                        "Choose a player in the Nox menu"
+                    } else {
+                        media.status.get()
+                    },
                     0.,
-                    ["Today", "Focus", "Timer"],
+                    ["Today", "Connect", "Focus"],
                     MINT,
                 )
             }
@@ -183,7 +194,7 @@ fn badge(deck: &Deck, t: u64) -> String {
     match deck.compact(t) {
         Some(Page::Focus) => duration(deck.remaining(t).div_ceil(1000) * 1000),
         Some(Page::Watch) => duration(deck.watch.value(t)),
-        Some(Page::Music) => "♫  Play".into(),
+        Some(Page::Music) => "Playing".into(),
         Some(Page::Agenda) => "Soon".into(),
         _ => String::new(),
     }
@@ -198,16 +209,36 @@ impl Delegate {
             calendar::show(self.mtm());
             return;
         }
+        if deck.page == Page::Music {
+            if deck.track.is_some()
+                && matches!(
+                    a,
+                    Action::Prev | Action::Main | Action::Next | Action::Seek(_)
+                )
+            {
+                drop(deck);
+                self.transport(Some(a));
+                return;
+            }
+            if a == Action::Main {
+                drop(deck);
+                self.preferences();
+                return;
+            }
+        }
         if matches!(a, Action::Seek(_)) {
             return;
         }
         let a = match (deck.page, a) {
-            (Page::Music, Action::Main) if deck.track.is_none() => Action::Select(Page::Focus),
             (Page::System, Action::Main) => Action::Select(Page::Watch),
             _ => a,
         };
         deck.apply(a, t);
+        let sync = deck.page == Page::Music;
         drop(deck);
+        if sync {
+            self.transport(None)
+        }
         self.pump();
     }
     pub(super) fn schedule(&self, seconds: f64) {
@@ -255,8 +286,9 @@ impl Delegate {
             match state {
                 State::Expanded | State::Leaving => {
                     active = true;
-                    let card = regular.get_or_insert_with(|| face(&deck, t, false));
+                    let card = regular.get_or_insert_with(|| face(&deck, t, false, &data.media));
                     surface.paint(Some(card), reduced);
+                    surface.cover(card, &data.media, reduced);
                 }
                 State::Dragging => {
                     let mut target = Face::new(
@@ -270,7 +302,7 @@ impl Delegate {
                     target.banner = true;
                     surface.paint(Some(&target), reduced)
                 }
-                State::Hud => surface.paint(Some(&face(&deck, t, true)), reduced),
+                State::Hud => surface.paint(Some(&face(&deck, t, true, &data.media)), reduced),
                 _ => surface.paint(None, reduced),
             }
             CATransaction::commit();

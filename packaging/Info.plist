@@ -10,6 +10,7 @@
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Nox reads your events to show your schedule and meeting countdowns. They stay on this Mac.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Nox reads the current song and controls playback only for the player you connect.</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

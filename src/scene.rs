@@ -53,6 +53,7 @@ impl Box2 {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Paint {
     Pill(f64),
+    Wave(bool),
     Text(String, f64, bool),
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -144,24 +145,36 @@ pub fn draw(width: f64, face: &Face) -> Vec<Node> {
             ));
         }
     }
+    let music = face.page == Page::Music && !banner && width >= 300.;
+    let dx = if music { 51. } else { 0. };
+    if music {
+        let mut backing = pill(26., 69., 42., 42., "15302B");
+        backing.paint = Paint::Pill(10.);
+        n.push(backing);
+        for (i, h) in [9., 19., 25., 14., 8.].into_iter().enumerate() {
+            let mut bar = pill(33.5 + i as f64 * 6., 90. - h / 2., 3., h, MINT);
+            bar.paint = Paint::Wave(face.buttons[1] == "Pause");
+            n.push(bar);
+        }
+    }
     let big = if matches!(face.page, Page::Focus | Page::Watch | Page::Home) && !banner {
         21.
     } else {
         18.
     };
     n.push(text(
-        25.,
+        25. + dx,
         85. + dy,
-        width - 50.,
+        width - 50. - dx,
         &face.title,
         big,
         false,
         INK,
     ));
     n.push(text(
-        26.,
-        71. + dy,
-        width - 52.,
+        26. + dx,
+        69. + dy,
+        width - 52. - dx,
         &face.detail,
         12.,
         false,

@@ -17,6 +17,7 @@ pub(super) struct Surface {
     lockup: Retained<CALayer>,
     moon: Retained<CAShapeLayer>,
     card: Retained<CALayer>,
+    art: Retained<CALayer>,
     tiles: RefCell<Vec<Tile>>,
     scale: f64,
     badge: Retained<CATextLayer>,
@@ -174,6 +175,12 @@ impl Surface {
         let card = CALayer::layer();
         card.setFrame(frame(0., 0., open.w, scene::LANE));
         body.addSublayer(&card);
+        let art = CALayer::layer();
+        art.setFrame(frame(26., 69., 42., 42.));
+        art.setCornerRadius(10.);
+        art.setMasksToBounds(true);
+        art.setZPosition(1.);
+        card.addSublayer(&art);
         let badge = label(ns_string!(""), scale, 11., frame(0., 0., 57., 16.));
         let dot = CALayer::layer();
         dot.setCornerRadius(3.);
@@ -185,6 +192,7 @@ impl Surface {
         let s = Self {
             scale,
             card,
+            art,
             tiles: RefCell::new(Vec::new()),
             badge,
             dot,
@@ -227,7 +235,29 @@ impl Surface {
         }
         changed
     }
+    pub(super) fn cover(&self, face: &Face, m: &media::Transport, reduced: bool) {
+        if face.page != Page::Music || self.layout.open.w < 300. {
+            return;
+        }
+        let image = m.cover.borrow();
+        let image = image.as_deref().map(|img| img.as_ref() as &AnyObject);
+        if unsafe { self.art.contents() }
+            .as_deref()
+            .map(std::ptr::from_ref)
+            == image.map(std::ptr::from_ref)
+        {
+            return;
+        }
+        // SAFETY: only a retained CGImage is used as layer content.
+        unsafe { self.art.setContents(image) }
+        if !reduced && image.is_some() {
+            number_animation(&self.art, ns_string!("opacity"), 0., 1., 0.22)
+        }
+    }
     pub(super) fn paint(&self, face: Option<&Face>, reduced: bool) {
+        if face.is_none_or(|f| f.banner || f.page != Page::Music) {
+            unsafe { self.art.setContents(None) }
+        }
         let Some(face) = face else {
             self.card.setHidden(true);
             for tile in self.tiles.borrow_mut().drain(..) {
@@ -265,6 +295,26 @@ impl Surface {
                         }
                     }
                     l.into_super()
+                }
+                Paint::Wave(playing) => {
+                    let l = CALayer::layer();
+                    l.setFrame(f);
+                    l.setCornerRadius(1.5);
+                    l.setBackgroundColor(Some(&tint));
+                    if *playing && !reduced && !settings::on("SavePower") {
+                        let a = CABasicAnimation::animationWithKeyPath(Some(ns_string!(
+                            "transform.scale.y"
+                        )));
+                        unsafe {
+                            a.setFromValue(Some(&NSNumber::numberWithFloat(0.35)));
+                            a.setToValue(Some(&NSNumber::numberWithFloat(1.)))
+                        }
+                        a.setDuration(0.26 + 0.047 * ((i * 7) % 5) as f64);
+                        a.setAutoreverses(true);
+                        a.setRepeatCount(f32::MAX);
+                        l.addAnimation_forKey(&a, Some(ns_string!("wave")));
+                    }
+                    l
                 }
                 Paint::Pill(r) => {
                     let l = CALayer::layer();

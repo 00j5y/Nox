@@ -12,6 +12,7 @@ const OPTIONS: &[(&str, &str)] = &[
     ("Instant", "Open immediately on hover"),
     ("Still", "Reduce motion in Nox"),
     ("MusicFirst", "Prioritize music over timers"),
+    ("Artwork", "Local artwork from Apple Music"),
     ("SavePower", "Energy saver · fewer live updates"),
 ];
 pub(super) fn on(key: &str) -> bool {
@@ -85,12 +86,15 @@ impl Delegate {
             b.setFrame(bounds(28., y, 410., 24.));
             b.setState(on(key) as isize);
             v.addSubview(&b);
-            y -= 23.;
+            y -= 21.;
         }
         label(&v, "Privacy", 68., 14.);
         label(
             &v,
-            "No telemetry. Optional tools are in the Nox menu.",
+            &format!(
+                "Audio output  ·  {}",
+                signals::audio_label().unwrap_or_else(|| "Unavailable".into())
+            ),
             47.,
             12.,
         );
@@ -133,6 +137,10 @@ impl Delegate {
         self.ivars().deck.borrow_mut().prefer_music = on("MusicFirst");
         if matches!(*key, "PowerHUD" | "AudioHUD") {
             self.ivars().sources.borrow_mut().configure();
+        }
+        if *key == "Artwork" {
+            self.ivars().media.cover.take();
+            self.transport(None);
         }
         self.rebuild(false);
     }

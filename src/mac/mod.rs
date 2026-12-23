@@ -12,7 +12,9 @@ use std::cell::{Cell, OnceCell, RefCell};
 mod calendar;
 mod clipboard;
 mod controller;
+mod media;
 mod monitor;
+use nox::media::Player;
 mod settings;
 mod shelf;
 mod signals;
@@ -180,6 +182,13 @@ impl Island {
             return;
         }
         d.state.set(new);
+        if new == State::Expanded && old != State::Leaving {
+            controller::with_owner(|owner| {
+                if owner.ivars().deck.borrow().page == Page::Music {
+                    owner.transport(None)
+                }
+            })
+        }
         controller::repaint();
         // SAFETY: Both one-shot selectors take one nullable object and return void.
         unsafe {
@@ -249,6 +258,7 @@ impl Island {
 
 #[derive(Default)]
 struct AppData {
+    media: media::Transport,
     sources: RefCell<signals::Sources>,
     settings: OnceCell<Retained<NSWindow>>,
     deck: RefCell<Deck>,
@@ -282,6 +292,15 @@ define_class!(
         }
     }
     impl Delegate{
+        #[unsafe(method(noxMusicHint:))]
+        fn hint(&self,_note:&NSNotification){
+            unsafe{
+                NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(self,sel!(noxMusicRead:),None);
+                self.performSelector_withObject_afterDelay(sel!(noxMusicRead:),None,0.28);
+            }
+        }
+        #[unsafe(method(noxMusicRead:))]
+        fn read_music(&self,_sender:Option<&AnyObject>){self.transport(None)}
         #[unsafe(method(noxTool:))]
         fn tool(&self,item:&NSMenuItem){
             match item.tag(){
@@ -290,6 +309,7 @@ define_class!(
                 2 => calendar::show(self.mtm()),
                 3 => calendar::disable(),
                 4=>shelf::show(self.mtm()),
+                5=>self.player(Some(Player::Music)),6=>self.player(Some(Player::Spotify)),7=>self.player(None),
                 _=>{}
             }
         }
@@ -401,6 +421,9 @@ impl Delegate {
             }
             menu.addItem(&NSMenuItem::separatorItem(mtm));
             for (tag, title) in [
+                (5, "Connect Apple Music…"),
+                (6, "Connect Spotify…"),
+                (7, "Disconnect player"),
                 (4, "File Shelf…"),
                 (0, "Clipboard…"),
                 (1, "Clear & disable clipboard"),
