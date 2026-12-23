@@ -387,6 +387,42 @@ impl Motion {
     }
 }
 
+/// Nearest and farthest points of the black shape in all these poses, from the
+/// camera. The shape itself decides, not the notch that hides a part of it: the
+/// notch has round corners at the bottom and a spring of its own.
+pub fn strip(spot: &Spot, poses: &[Pose]) -> (f64, f64) {
+    let mut ends = (f64::INFINITY, f64::NEG_INFINITY);
+    for pose in poses {
+        for step in outline(spot, *pose) {
+            // A curve never leaves the space between its handles.
+            let list = match step {
+                Step::Move([x, _]) | Step::Line([x, _]) => [x; 3],
+                Step::Quad([a, _, b, _]) => [a, b, b],
+                Step::Cubic([a, _, b, _, c, _]) => [a, b, c],
+                Step::Close => continue,
+            };
+            for x in list.map(|x| pose.flank + x) {
+                ends = (ends.0.min(x), ends.1.max(x))
+            }
+        }
+    }
+    ends
+}
+/// Frame of a panel that shows a bubble between two distances from the camera,
+/// in whole points of the screen, y up.
+pub fn window(layout: &Layout, side: Side, (near, far): (f64, f64)) -> Box2 {
+    let place = |away: f64| layout.center + side.sign() * away;
+    let (a, b) = (place(near), place(far));
+    let (left, right) = (a.min(b).floor(), a.max(b).ceil());
+    let (bottom, top) = ((layout.top - layout.closed.h).floor(), layout.top.ceil());
+    Box2 {
+        x: left,
+        y: bottom,
+        w: right - left,
+        h: top - bottom,
+    }
+}
+
 /// Nearest point of a bubble, from the side of the notch.
 pub fn travel(spot: &Spot, pose: Pose) -> f64 {
     let way = spot.gap() + pose.width;
@@ -922,9 +958,12 @@ mod tests {
                     assert!(all.iter().flatten().all(|v| v.is_finite()));
                     // It stays inside the strip that the app gives to it.
                     let near = travel(&s, pose(width, out));
+                    let (first, end) = strip(&s, &[pose(width, out)]);
+                    assert!((end - s.flank - near - width).abs() < 1e-9);
                     for p in trace(&shape) {
                         assert!(p[1].abs() <= r + 1e-3, "{out}");
                         assert!(p[0] <= near + width + 1e-3, "{out}");
+                        assert!(s.flank + p[0] >= first - 1e-9, "{out}");
                     }
                     let (Step::Line([x, y]), Step::Line([u, v])) = (shape[2], shape[13]) else {
                         panic!()
@@ -963,6 +1002,55 @@ mod tests {
                     assert!((away - r).abs() < r * 0.003, "{away}");
                 }
             }
+        }
+    }
+    /// The notch hides a bubble behind its body, not under its round corners.
+    #[test]
+    fn a_moving_bubble_is_never_cut_by_its_panel() {
+        for l in layouts() {
+            let h = l.closed.h;
+            let s = Spot::new(&l, 60., h * WIDE).unwrap();
+            let (wall, round) = (-s.lip(), (h * 0.44).min(22.));
+            let hidden = |x: f64, y: f64| {
+                let across = ((wall - x) / round).clamp(0., 1.);
+                x <= wall && s.radius() + y >= round * (1. - across.sqrt()).powi(2) - 0.05
+            };
+            let mut deep = 0;
+            let mut check = |go: &Motion| {
+                let poses: Vec<_> = go.poses().collect();
+                let ends = strip(&s, &poses);
+                let panels = Side::BOTH.map(|side| (side, window(&l, side, ends)));
+                for pose in &poses {
+                    for [x, y] in trace(&outline(&s, *pose)) {
+                        let seen = !hidden(x, y);
+                        deep += (seen && x < wall - 2.) as usize;
+                        for (side, panel) in &panels {
+                            let away = l.center + side.sign() * (pose.flank + x);
+                            let up = l.top - s.radius() + y;
+                            let inside = (panel.x..=panel.x + panel.w).contains(&away)
+                                && (panel.y - 1e-3..=panel.y + panel.h + 1e-3).contains(&up);
+                            assert!(inside || !seen, "cut in sight: {side:?} {pose:?} {x} {y}");
+                            // The notch can be late after a turn and show more.
+                            assert!(inside, "cut: {side:?} {pose:?} {x} {y}");
+                        }
+                    }
+                }
+            };
+            for (from, to) in [(h, h), (h * WIDE, h * WIDE), (h, h * WIDE), (h * WIDE, h)] {
+                for wider in [0., 30.] {
+                    let at = |width, flank, out| Pose { flank, width, out };
+                    let home = at(from, s.flank, 0.);
+                    let away = at(to, s.flank + wider, 1.);
+                    for (home, away) in [(home, away), (away, home)] {
+                        let go = Motion::still(home).turn(away, 10., false);
+                        check(&go);
+                        for part in [0.1, 0.25, 0.5] {
+                            check(&go.turn(home, 10. + go.span() * part, true));
+                        }
+                    }
+                }
+            }
+            assert!(deep > 0, "a bubble shows under the round corner");
         }
     }
     #[test]

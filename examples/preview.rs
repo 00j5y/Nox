@@ -1,7 +1,7 @@
 //! Offline design sheet. Uses the exact vector nodes and layout of the app.
 use nox::{
     Layout, Screen, Size,
-    bubble::{Pose, Side, outline, travel},
+    bubble::{Motion, Pose, Side, outline, strip, travel, window},
     gallery::Detached,
     icon::Step,
     scene::{self, Align, DASH, DASHES, Face, Icon, Node, Paint, Type},
@@ -99,15 +99,30 @@ fn detached(index: usize, scene: &Detached) -> String {
             }
             .unwrap();
         }
+        // The same frame as the panel of the app, at rest or during a movement.
+        let near = pose.flank + travel(&spot, pose);
+        let ends = if pose.out == 1. {
+            (near, near + pose.width)
+        } else {
+            let go =
+                Motion::still(Pose { out: 0., ..pose }).turn(Pose { out: 1., ..pose }, 0., false);
+            strip(&spot, &go.poses().collect::<Vec<_>>())
+        };
+        let panel = window(&scene.layout, side, ends);
+        let (x, y) = (
+            panel.x - scene.layout.center + w / 2.,
+            scene.layout.top - panel.y - panel.h,
+        );
         let left = at(travel(&spot, pose) + pose.width / 2.) - h / 2.;
+        let id = format!("b{index}{}", side as usize);
         write!(
             s,
-            r##"<path d="{d}" fill="black"/><g transform="translate({left})">"##
+            r##"<clipPath id="p{id}"><rect x="{x}" y="{y}" width="{}" height="{}"/></clipPath><g clip-path="url(#p{id})"><path d="{d}" fill="black"/><g transform="translate({left})">"##,
+            panel.w, panel.h,
         )
         .unwrap();
-        let id = format!("b{index}{}", side as usize);
         paint(&mut s, bubble.draw(h), h, &id);
-        s.push_str("</g>");
+        s.push_str("</g></g>");
     }
     write!(
         s,

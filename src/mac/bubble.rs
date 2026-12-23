@@ -1,10 +1,11 @@
-//! One small panel per bubble, which lives only while its bubble shows. No
-//! bubble panel covers the gap beside the notch, but the transparent corners of
-//! the notch panel do: they also cover a sliver of each bubble. So a bubble at
-//! rest stands in front of the notch, and behind it while it moves.
+//! One small panel per bubble, which lives only while its bubble shows. At
+//! rest it covers less than one point of the gap beside the notch, from whole
+//! points, but the transparent corners of the notch panel cover the gap: they
+//! also cover a sliver of each bubble. So a bubble at rest stands in front of
+//! the notch, and behind it while it moves.
 use super::surface::{Tile, as_object, clear, frame, path_of, rect_of, sync};
 use super::*;
-use nox::bubble::{Bubble, Motion, Pose, Side, Spot, Zone, cover, outline, travel};
+use nox::bubble::{Bubble, Motion, Pose, Side, Spot, Zone, cover, outline, strip, travel, window};
 use nox::wing::Mark;
 use objc2::Message;
 use objc2_core_foundation::CFRetained;
@@ -153,16 +154,12 @@ impl Bead {
     }
     /// Fits the panel to a range of distances from the camera and returns
     /// where the camera and the centre line are inside it.
-    fn fit(&self, panel: &NSPanel, near: f64, far: f64) -> NSPoint {
+    fn fit(&self, panel: &NSPanel, ends: (f64, f64)) -> NSPoint {
         let d = self.ivars();
-        let place = |away: f64| d.layout.center + d.side.sign() * away;
-        let (a, b) = (place(near), place(far));
-        let (left, right) = (a.min(b).floor(), a.max(b).ceil());
-        let (bottom, top) = (d.layout.top - d.spot.height, d.layout.top);
-        let (bottom, top) = (bottom.floor(), top.ceil());
-        panel.setFrame_display(frame(left, bottom, right - left, top - bottom), true);
+        let place = window(&d.layout, d.side, ends);
+        panel.setFrame_display(rect_of(&place), true);
         let middle = d.layout.top - d.spot.radius();
-        NSPoint::new(d.layout.center - left, middle - bottom)
+        NSPoint::new(d.layout.center - place.x, middle - place.y)
     }
     fn path(&self, at: NSPoint, pose: Pose) -> CFRetained<CGMutablePath> {
         let d = self.ivars();
@@ -189,14 +186,15 @@ impl Bead {
         CATransaction::setDisableActions(true);
         d.skin.removeAllAnimations();
         d.content.removeAllAnimations();
-        let at = self.fit(panel, near, near + pose.width);
+        let at = self.fit(panel, (near, near + pose.width));
         self.draw(at, pose);
         CATransaction::commit();
         panel.orderWindow_relativeTo(NSWindowOrderingMode::Above, notch.windowNumber());
         panel.setIgnoresMouseEvents(false)
     }
     /// Turns towards `to` from the place on screen, at any moment. The panel
-    /// covers the whole path and lets clicks through until the end.
+    /// covers the whole path, even the part behind the notch, and lets clicks
+    /// through until the end.
     fn go(&self, panel: &NSPanel, notch: &NSPanel, surface: &Surface, to: Pose) {
         let d = self.ivars();
         panel.setIgnoresMouseEvents(true);
@@ -204,14 +202,7 @@ impl Bead {
         let motion = d.motion.get().turn(to, time, settings::on("Fast"));
         d.motion.set(motion);
         let poses: Vec<Pose> = motion.poses().collect();
-        let near = poses.iter().map(|p| p.flank - d.spot.lip() - 2.);
-        let far = |p: &Pose| p.flank + travel(&d.spot, *p) + p.width;
-        let far = poses.iter().map(far);
-        let at = self.fit(
-            panel,
-            near.fold(f64::INFINITY, f64::min),
-            far.fold(f64::NEG_INFINITY, f64::max),
-        );
+        let at = self.fit(panel, strip(&d.spot, &poses));
         self.draw(at, to);
         let run = |layer: &CALayer, key: &NSString, values: &[&AnyObject]| {
             let a = CAKeyframeAnimation::animationWithKeyPath(Some(key));
