@@ -51,6 +51,7 @@ fn geometry(screen: &NSScreen, virtual_notch: bool) -> Option<Layout> {
 struct IslandData {
     panel: Retained<NSPanel>,
     closing: Cell<bool>,
+    swipe: Cell<nox::scene::Swipe>,
     canvas: Option<Retained<controller::Canvas>>,
     surface: Option<Surface>,
     layout: Layout,
@@ -150,6 +151,7 @@ impl Island {
         let this = Self::alloc(mtm).set_ivars(IslandData {
             panel,
             closing: Cell::new(false),
+            swipe: Cell::default(),
             canvas: canvas_ref,
             surface,
             layout,

@@ -61,6 +61,26 @@ define_class!(
             with_owner(|d|d.peek());
             true
         }
+        #[unsafe(method(scrollWheel:))]
+        fn scroll(&self,event:&NSEvent){
+            if event.momentumPhase()!=NSEventPhase::None||!event.hasPreciseScrollingDeltas(){return}
+            let Some(window)=self.window() else{return};
+            let phase=event.phase();
+            with_owner(|d|{
+                let list=d.ivars().islands.borrow().clone();
+                let Some(i)=list.iter().find(|i|i.ivars().panel.windowNumber()==window.windowNumber())else{return};
+                let data=i.ivars();
+                if phase.intersects(NSEventPhase::Began|NSEventPhase::Ended|NSEventPhase::Cancelled){
+                    data.swipe.set(Default::default())
+                }
+                if !phase.intersects(NSEventPhase::Began|NSEventPhase::Changed)||!matches!(data.state.get(),State::Expanded|State::Leaving){return}
+                let mut swipe=data.swipe.get();
+                let page=d.ivars().deck.borrow().page;
+                let action=swipe.update(page,event.scrollingDeltaX(),event.scrollingDeltaY());
+                data.swipe.set(swipe);
+                if let Some(a)=action{d.act(a)}
+            });
+        }
         #[unsafe(method(mouseDown:))]
         fn click(&self,event:&NSEvent){
             let Some(window)=self.window() else{return};

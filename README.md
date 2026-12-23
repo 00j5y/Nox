@@ -25,7 +25,7 @@ Open Nox.app at the printed path. Each build creates a new folder under dist wit
 
 ## Use Nox
 
-- Hover over the island. Click its title to cycle through Today, Focus, Stopwatch, Music, System and Agenda. The Nox menu offers the same three contextual controls as the active card.
+- Hover over the island. Click a page marker to jump directly to a card, swipe horizontally on the trackpad or click the title to cycle through Today, Focus, Stopwatch, Music, System and Agenda. The Nox menu offers the same three contextual controls as the active card.
 - Open a player and select Connect Apple Music or Connect Spotify. Automation access may be required. The selected player is remembered for this session only.
 - Drop local files on the island. Use File Shelf to drag them back out, preview, share or forget them.
 - Open Clipboard, enable history and use Capture for each entry. Calendar requests access from Connect. These tools can be cleared and disabled in Settings.
