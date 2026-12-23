@@ -1,6 +1,12 @@
 //! Static layer tree. Core Animation owns interpolation, including the intro.
 //! No display link, frame callback, bitmaps or window-sized captured textures.
 use super::*;
+use nox::scene::{self, Face, Node, Paint};
+struct Tile {
+    node: Node,
+    layer: Retained<CALayer>,
+}
+
 use objc2_core_graphics::{CGMutablePath as Path, CGPath};
 use std::ptr::null;
 
@@ -10,6 +16,12 @@ pub(super) struct Surface {
     mask: Retained<CAShapeLayer>,
     lockup: Retained<CALayer>,
     moon: Retained<CAShapeLayer>,
+    card: Retained<CALayer>,
+    tiles: RefCell<Vec<Tile>>,
+    scale: f64,
+    badge: Retained<CATextLayer>,
+    dot: Retained<CALayer>,
+    compact: Cell<bool>,
 }
 
 fn frame(x: f64, y: f64, w: f64, h: f64) -> NSRect {
@@ -155,7 +167,24 @@ impl Surface {
             lockup.addSublayer(&tag);
         }
         body.addSublayer(&lockup);
+        let card = CALayer::layer();
+        card.setFrame(frame(0., 0., open.w, scene::LANE));
+        body.addSublayer(&card);
+        let badge = label(ns_string!(""), scale, 11., frame(0., 0., 57., 16.));
+        let dot = CALayer::layer();
+        dot.setCornerRadius(3.);
+        dot.setBackgroundColor(Some(&color(scene::MINT).CGColor()));
+        badge.setHidden(true);
+        dot.setHidden(true);
+        body.addSublayer(&badge);
+        body.addSublayer(&dot);
         let s = Self {
+            scale,
+            card,
+            tiles: RefCell::new(Vec::new()),
+            badge,
+            dot,
+            compact: Cell::new(false),
             layout,
             body,
             mask,
@@ -165,6 +194,93 @@ impl Surface {
         s.place(layout.closed);
         CATransaction::commit();
         s
+    }
+    pub(super) fn rest(&self) -> Size {
+        let mut size = self.layout.closed;
+        if self.compact.get() {
+            size.w = (size.w + 132.).min(self.layout.open.w)
+        }
+        size
+    }
+    pub(super) fn compact(&self, badge: &str, open: bool) -> bool {
+        let on = !badge.is_empty() && self.layout.open.w - self.layout.closed.w >= 126.;
+        let changed = self.compact.replace(on) != on;
+        let size = self.rest();
+        let mid = self.layout.open.w / 2.;
+        let y = self.layout.open.h - size.h * 0.5;
+        self.badge.setHidden(!on);
+        self.dot.setHidden(!on);
+        if on {
+            self.badge
+                .setFrame(frame(mid + size.w / 2. - 62., y - 8., 57., 16.));
+            self.dot
+                .setFrame(frame(mid - size.w / 2. + 24., y - 3., 6., 6.));
+            // SAFETY: CATextLayer copies the NSString.
+            unsafe { self.badge.setString(Some(&NSString::from_str(badge))) };
+        }
+        if changed && !open {
+            outline(&self.mask, self.layout.open, size);
+        }
+        changed
+    }
+    pub(super) fn paint(&self, face: Option<&Face>, reduced: bool) {
+        let Some(face) = face else {
+            self.card.setHidden(true);
+            for tile in self.tiles.borrow_mut().drain(..) {
+                tile.layer.removeFromSuperlayer()
+            }
+            return;
+        };
+        self.lockup.removeAllAnimations();
+        self.lockup.setOpacity(0.);
+        self.card.setHidden(false);
+        let mut tiles = self.tiles.borrow_mut();
+        let nodes = scene::draw(self.layout.open.w, face);
+        let refresh = tiles.is_empty() || tiles.first().map(|t| &t.node) != nodes.first();
+        while tiles.len() > nodes.len() {
+            if let Some(tile) = tiles.pop() {
+                tile.layer.removeFromSuperlayer()
+            }
+        }
+        for (i, node) in nodes.into_iter().enumerate() {
+            if tiles.get(i).is_some_and(|t| t.node == node) {
+                continue;
+            }
+            let b = &node.frame;
+            let f = frame(b.x, b.y, b.w, b.h);
+            let tint = color(node.color).CGColor();
+            let layer = match &node.paint {
+                Paint::Text(t, size, center) => {
+                    let l = label(&NSString::from_str(t), self.scale, *size, f);
+                    l.setForegroundColor(Some(&tint));
+                    // SAFETY: constants supplied by QuartzCore.
+                    unsafe {
+                        l.setTruncationMode(kCATruncationEnd);
+                        if *center {
+                            l.setAlignmentMode(kCAAlignmentCenter);
+                        }
+                    }
+                    l.into_super()
+                }
+                Paint::Pill(r) => {
+                    let l = CALayer::layer();
+                    l.setFrame(f);
+                    l.setCornerRadius(*r);
+                    l.setBackgroundColor(Some(&tint));
+                    l
+                }
+            };
+            self.card.addSublayer(&layer);
+            if i < tiles.len() {
+                tiles[i].layer.removeFromSuperlayer();
+                tiles[i] = Tile { node, layer }
+            } else {
+                tiles.push(Tile { node, layer })
+            }
+        }
+        if refresh && !reduced {
+            number_animation(&self.card, ns_string!("opacity"), 0., 1., 0.19)
+        }
     }
     pub(super) fn place(&self, size: Size) {
         let open = self.layout.open;
@@ -186,13 +302,9 @@ impl Surface {
             .or_else(|| self.mask.path());
         let alpha = unsafe { self.lockup.presentationLayer() }
             .map_or(self.lockup.opacity(), |l| l.opacity());
-        let target = if open {
-            self.layout.open
-        } else {
-            self.layout.closed
-        };
+        let target = if open { self.layout.open } else { self.rest() };
         outline(&self.mask, self.layout.open, target);
-        let end = if open { 1. } else { 0. };
+        let end = if intro { 1. } else { 0. };
         self.lockup.setOpacity(end);
         if reduced {
             self.mask.removeAllAnimations();
@@ -226,4 +338,10 @@ impl Surface {
 
 fn as_object(path: &CGPath) -> &AnyObject {
     path.as_ref()
+}
+
+fn color(hex: &str) -> Retained<NSColor> {
+    let c = u32::from_str_radix(hex, 16).unwrap_or(0xffffff);
+    let channel = |shift: u32| f64::from((c >> shift) & 255) / 255.;
+    NSColor::colorWithSRGBRed_green_blue_alpha(channel(16), channel(8), channel(0), 1.)
 }

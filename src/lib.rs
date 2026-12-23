@@ -1,6 +1,7 @@
 //! Platform-independent layout in global AppKit points and interaction policy.
 #![forbid(unsafe_code)]
 pub mod activity;
+pub mod scene;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size {
     pub w: f64,
@@ -65,8 +66,8 @@ impl Screen {
             return None;
         }
         let open = Size {
-            w: (closed.w + 96.).max(304.).min(limit),
-            h: (closed.h + 76.).min(h - (self.top - top)),
+            w: (closed.w + 96.).max(368.).min(limit),
+            h: (closed.h + scene::LANE).min(h - (self.top - top)),
         };
         Some(Layout {
             center,
@@ -83,6 +84,7 @@ pub enum State {
     #[default]
     Closed,
     Intro,
+    Hud,
     Hover,
     Expanded,
     Leaving,
@@ -91,6 +93,9 @@ pub enum State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Launch,
+    ShowHud,
+    ClearHud,
+    Open,
     Enter,
     Exit,
     Timeout,
@@ -103,6 +108,9 @@ impl State {
         use State::*;
         match (self, event) {
             (Closed, Launch) => Intro,
+            (Closed | Hover | Intro, ShowHud) => Hud,
+            (Hud, ClearHud) => Closed,
+            (_, Open) | (Hud, Enter) => Expanded,
             (Closed, Enter) => Hover,
             (Intro | Leaving, Enter) | (Hover, Timeout) => Expanded,
             (Expanded, Exit) => Leaving,
@@ -121,7 +129,10 @@ impl State {
         }
     }
     pub fn expanded(self) -> bool {
-        matches!(self, Self::Intro | Self::Expanded | Self::Leaving)
+        matches!(
+            self,
+            Self::Intro | Self::Hud | Self::Expanded | Self::Leaving
+        )
     }
 }
 
@@ -130,6 +141,12 @@ mod tests {
     use super::*;
     use Event::*;
     use State::*;
+    #[test]
+    fn hud_never_interrupts_pointer() {
+        assert_eq!(Closed.next(ShowHud).next(ClearHud), Closed);
+        assert_eq!(Closed.next(ShowHud).next(Enter).next(ClearHud), Expanded);
+        assert_eq!(Expanded.next(ShowHud), Expanded);
+    }
     fn screen() -> Screen {
         Screen {
             x: -1728.,

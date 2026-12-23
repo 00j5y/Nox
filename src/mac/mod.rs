@@ -9,7 +9,9 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_quartz_core::*;
 use std::cell::{Cell, OnceCell, RefCell};
+mod controller;
 mod surface;
+use nox::activity::{Action, Deck, Page};
 use surface::Surface;
 
 fn motion_reduced() -> bool {
@@ -78,7 +80,9 @@ impl IslandData {
         let size = if open {
             self.layout.open
         } else {
-            self.layout.closed
+            self.surface
+                .as_ref()
+                .map_or(self.layout.closed, Surface::rest)
         };
         self.panel.setFrame_display(rect(self.layout, size), true);
         if let Some(surface) = &self.surface {
@@ -110,7 +114,9 @@ impl Island {
                 | NSWindowCollectionBehavior::FullScreenAuxiliary
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
-        let view = panel.contentView().expect("panel content view");
+        let view =
+            controller::Canvas::make(mtm, NSRect::new(NSPoint::default(), panel.frame().size));
+        panel.setContentView(Some(&view));
         let surface = if baseline {
             panel.setBackgroundColor(Some(&NSColor::blackColor()));
             panel.setIgnoresMouseEvents(true);
@@ -160,6 +166,7 @@ impl Island {
             return;
         }
         d.state.set(new);
+        controller::repaint();
         // SAFETY: Both one-shot selectors take one nullable object and return void.
         unsafe {
             NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(
@@ -224,6 +231,7 @@ impl Island {
 
 #[derive(Default)]
 struct AppData {
+    deck: RefCell<Deck>,
     islands: RefCell<Vec<Retained<Island>>>,
     status: OnceCell<Retained<NSStatusItem>>,
 }
@@ -252,6 +260,22 @@ define_class!(
         }
     }
     impl Delegate{
+        #[unsafe(method(noxPump:))]
+        fn tick(&self,_sender:Option<&AnyObject>){self.pump()}
+        #[unsafe(method(noxAction:))]
+        fn menu_action(&self,item:&NSMenuItem){
+            let a=match item.tag(){
+                0..=5=>Action::Select(Page::ALL[item.tag() as usize]),
+                6=>Action::Prev,7=>Action::Main,8=>Action::Next,
+                n=>Action::Start(n as u64)
+            };
+            self.act(a);
+            let t=controller::now();
+            let mut deck=self.ivars().deck.borrow_mut();
+            let name=deck.page.name();
+            deck.notice(t,name.into(),"Hover to open".into(),0.,1300);
+            drop(deck); self.pump();
+        }
         #[unsafe(method(noxChanged:))]
         fn changed(&self,_note:&NSNotification){self.rebuild(false)}
         #[unsafe(method(noxVirtual:))]
@@ -292,6 +316,7 @@ impl Delegate {
             }
         }
         self.ivars().islands.replace(next);
+        self.schedule(0.);
     }
     fn menu(&self) {
         let mtm = self.mtm();
@@ -304,6 +329,27 @@ impl Delegate {
         // SAFETY: action methods accept the sending menu item. AppKit handles
         // terminate: via the responder chain. The delegate outlives the menu.
         unsafe {
+            for (id, name, key) in [
+                (0, "Today", "1"),
+                (1, "Focus", "2"),
+                (2, "Stopwatch", "3"),
+                (3, "Music", "4"),
+                (6, "Previous / Reset", ""),
+                (7, "Start / Pause", ""),
+                (8, "Next / +1 minute", ""),
+                (15, "Start 15 minutes", ""),
+                (25, "Start 25 minutes", ""),
+                (50, "Start 50 minutes", ""),
+            ] {
+                let item = menu.addItemWithTitle_action_keyEquivalent(
+                    &NSString::from_str(name),
+                    Some(sel!(noxAction:)),
+                    &NSString::from_str(key),
+                );
+                item.setTag(id);
+                item.setTarget(Some(self));
+            }
+            menu.addItem(&NSMenuItem::separatorItem(mtm));
             let toggle = menu.addItemWithTitle_action_keyEquivalent(
                 ns_string!("Virtual notch"),
                 Some(sel!(noxVirtual:)),
@@ -339,6 +385,7 @@ pub fn run() {
         app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         (app, delegate)
     });
+    controller::register(delegate.clone());
     app.run();
     drop(delegate);
 }
