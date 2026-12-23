@@ -9,12 +9,23 @@ export MACOSX_DEPLOYMENT_TARGET=14.0
 export CARGO_TARGET_DIR="$PWD/target"
 xcrun --show-sdk-path
 plutil -lint packaging/Info.plist
-cargo build --release --locked --bin nox
+# Host architecture by default. NOX_UNIVERSAL=1 covers Apple Silicon and Intel.
+targets=("$(rustc -vV | sed -n 's/^host: //p')")
+if [[ "${NOX_UNIVERSAL:-0}" == 1 ]]; then
+    targets=(aarch64-apple-darwin x86_64-apple-darwin)
+fi
+slices=()
+for target in "${targets[@]}"; do
+    cargo build --release --locked --bin nox --target "$target"
+    slices+=("target/$target/release/nox")
+done
 mkdir -p dist
 out="$(mktemp -d "$PWD/dist/local.XXXXXXXX")"
 bundle="$out/Nox.app"
 mkdir -p "$bundle/Contents/MacOS"
-install -m 755 target/release/nox "$bundle/Contents/MacOS/Nox"
+lipo -create "${slices[@]}" -output "$bundle/Contents/MacOS/Nox"
+chmod 755 "$bundle/Contents/MacOS/Nox"
+lipo -info "$bundle/Contents/MacOS/Nox"
 install -m 644 packaging/Info.plist "$bundle/Contents/Info.plist"
 icons="$out/Nox.iconset"
 mkdir -p "$icons" "$bundle/Contents/Resources"

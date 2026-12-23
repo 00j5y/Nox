@@ -1,54 +1,118 @@
-name: Nox macOS prototype
+name: Nox macOS build
+# Runs by hand or for an explicit build tag. Never on an ordinary push.
 on:
   workflow_dispatch:
+  push:
+    tags: ["build-*"]
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
   mac:
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
+      NOX_UNIVERSAL: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check host and toolchain
         run: |
-          test "$(uname -m)" = arm64
-          sw_vers
-          xcodebuild -version
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          rustup override set stable
-          rustc -Vv
-      - name: Test and package
+          mkdir -p report
+          {
+            test "$(uname -m)" = arm64
+            sw_vers
+            xcodebuild -version
+            rustup toolchain install stable --profile minimal --component rustfmt,clippy
+            rustup override set stable
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+            rustc -Vv
+          } 2>&1 | tee report/host.log
+      - name: Package the universal app
         run: |
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked --all-features
-          scripts/build-mac.sh
-          python3 -m unittest discover -s benchmarks/tests
-          scripts/measure-mac.sh dist/local.*/Nox.app smoke
+          scripts/build-mac.sh 2>&1 | tee report/build.log
+          cp dist/local.*/Nox.zip dist/local.*/Nox.dmg report/
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            cargo fmt --check
+            cargo clippy --locked --all-targets --all-features -- -D warnings
+            cargo test --locked --all-features
+            python3 -m unittest discover -s benchmarks/tests
+          } 2>&1 | tee report/test.log
       - name: Export synthetic Core Animation scenes
+        if: ${{ !cancelled() }}
         run: |
-          cargo run --locked --features gallery -- --render-gallery
-          test "$(find nox-gallery -name '*.png' | wc -l)" -eq 10
-          for f in nox-gallery/*.png; do sips -g pixelWidth -g pixelHeight "$f"; done
+          {
+            cargo run --locked --features gallery -- --render-gallery
+            test "$(find nox-gallery -name '*.png' | wc -l)" -eq 10
+            cp -R nox-gallery report/scenes
+          } 2>&1 | tee report/scenes.log
       - name: Exercise panel lifecycle with a deadline
+        if: ${{ !cancelled() }}
         run: |
-          python3 - <<'PYTHON'
+          python3 - <<'PYTHON' 2>&1 | tee report/smoke.log
           import subprocess
           proc = subprocess.run(["target/debug/nox", "--smoke"], stdout=subprocess.PIPE,
-                                text=True, timeout=20, check=True)
-          if "NOX_SMOKE_OK" not in proc.stdout:
+                                stderr=subprocess.STDOUT, text=True, timeout=20)
+          print(proc.stdout, "exit", proc.returncode)
+          if proc.returncode or "NOX_SMOKE_OK" not in proc.stdout:
               raise SystemExit("The panel did not finish its lifecycle")
           PYTHON
+      - name: Launch the packaged app and sample it
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          scripts/measure-mac.sh dist/local.*/Nox.app smoke 2>&1 | tee report/measure.log
+      - name: Photograph the packaged app on the clean runner desktop
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          mkdir -p report/screens
+          open dist/local.*/Nox.app
+          for i in 1 2 3 4 5 6 7 8; do
+            screencapture -x "report/screens/$i.png"
+            sleep 0.3
+          done
+          pgrep -lx Nox | tee report/launch.log
+          pkill -x Nox
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
         with:
-          name: Nox-macOS-arm64-local
-          path: |
-            dist/local.*/Nox.zip
-            dist/local.*/Nox.dmg
-            nox-gallery/*.png
+          name: Nox-macOS-universal
+          path: report
           retention-days: 14
           if-no-files-found: error
+  # Keeps the latest result on the private "builds" branch. No release is made.
+  deliver:
+    needs: mac
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Nox-macOS-universal
+          path: ${{ runner.temp }}/report
+      - env:
+          REPORT: ${{ runner.temp }}/report
+          RESULT: ${{ needs.mac.result }}
+        run: |
+          git checkout --orphan builds
+          git rm -rfq .
+          cp -R "$REPORT"/. .
+          printf 'commit=%s\nresult=%s\n' "$GITHUB_SHA" "$RESULT" > RESULT.txt
+          git add -A -f
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -qm "Build $GITHUB_SHA"
+          git push -f origin builds
