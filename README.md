@@ -45,6 +45,8 @@ Short news stays level with the menu bar, on each side of the camera, then folds
 </tr>
 </table>
 
+**Three at once.** When more is running, the most important activity keeps the notch and up to two others wait in small round bubbles, time on the left, music and progress on the right. Click a bubble to open its card. Music and a single clock still share the notch. Turn this off in **Settings → Live Activities → Side bubbles**.
+
 ## Six cards, one notch
 
 Hover to open. Swipe, click a page marker or click the title to move between cards.
@@ -189,6 +191,7 @@ Nox 0.1 is a development preview.
 | Padlock animation, with simulated lock events | The padlock above the real lock screen |
 | AirPods card, with sample levels | Levels from real AirPods |
 | Compact countdown in the notch | File Shelf drops and a real clipboard |
+| | Side bubbles: movement, clicks around them, VoiceOver |
 | Virtual notch, menu bar item and every window | Intel Macs, sleep and long sessions |
 
 Nox is not notarized and does not update itself. Details are in [features and limits](docs/06-etat.md).
