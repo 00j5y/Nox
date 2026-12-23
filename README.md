@@ -173,7 +173,7 @@ cargo run --locked --features gallery -- --render-gallery
 cargo run --locked --features gallery -- --smoke
 ```
 
-The [macOS workflow](.github/workflows/mac.yml) runs by hand or on a `build-*` tag, never on an ordinary push. It tests, builds, measures and films the app, then saves the result to the private `builds` branch. macOS runner minutes may be billed.
+The [macOS workflow](.github/workflows/mac.yml) runs by hand or on a `build-*` tag, never on an ordinary push. It tests, builds, measures and films the app, then saves the result to the `builds` branch.
 
 </details>
 
