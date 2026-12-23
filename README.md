@@ -195,7 +195,7 @@ Nox is not notarized and does not update itself. Details are in [features and li
 
 ## Project notes
 
-[Product brief](docs/brief.txt) · [Technical decision](docs/01-decision.md) · [Architecture](docs/02-architecture.md) · [Measurement plan](docs/03-validation.md) · [Report guide](benchmarks/ANALYZE.md) · [Decision log](docs/04-suivi.md) · [Mac checklist](docs/05-mac.md) · [Distribution](docs/07-distribution.md)
+[Contributing](CONTRIBUTING.md) · [Product brief](docs/brief.txt) · [Technical decision](docs/01-decision.md) · [Architecture](docs/02-architecture.md) · [Measurement plan](docs/03-validation.md) · [Report guide](benchmarks/ANALYZE.md) · [Decision log](docs/04-suivi.md) · [Mac checklist](docs/05-mac.md) · [Distribution](docs/07-distribution.md)
 
 <div align="center">
 <br>
