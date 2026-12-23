@@ -69,17 +69,47 @@ jobs:
         timeout-minutes: 3
         run: |
           scripts/measure-mac.sh dist/local.*/Nox.app smoke 2>&1 | tee report/measure.log
+      - name: Compare idle cost with and without the interface
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          bin="$(echo dist/local.*/Nox.app)/Contents/MacOS/Nox"
+          probe="$(ls target/pass-smoke.*/sample | head -1)"
+          for mode in --baseline --no-intro ""; do
+            "$bin" ${mode:+"$mode"} &
+            pid=$!
+            sleep 7
+            "$probe" "$pid" 10 1 > "report/idle${mode:---normal}.csv"
+            [[ -n "$mode" ]] || sample "$pid" 2 -file report/idle-stacks.txt >/dev/null
+            kill "$pid"; wait "$pid" || true
+          done
       - name: Photograph the packaged app on the clean runner desktop
         if: ${{ !cancelled() }}
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 3
         run: |
           mkdir -p report/screens
+          stage="$RUNNER_TEMP/stage"
+          swiftc -O scripts/stage.swift -o "$stage"
+          "$stage" wallpaper "$PWD/docs/assets/wallpaper.jpg"
+          "$stage" leave
+          sleep 2
+          shot() { screencapture -x "report/screens/$1.png"; }
+          (for i in 01 02 03 04 05 06 07 08 09 10 11 12; do shot "launch-$i"; done) &
           open dist/local.*/Nox.app
-          for i in 1 2 3 4 5 6 7 8; do
-            screencapture -x "report/screens/$i.png"
-            sleep 0.3
-          done
+          wait
+          sleep 1
+          shot rest
+          "$stage" hover
+          sleep 1
+          shot hover
+          "$stage" click 0 143
+          sleep 1
+          shot focus
+          "$stage" leave
+          sleep 2
+          shot left
           pgrep -lx Nox | tee report/launch.log
           pkill -x Nox
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

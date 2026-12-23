@@ -1,5 +1,5 @@
 //! Static layer tree. Core Animation owns interpolation, including the intro.
-//! No display link, frame callback, bitmaps or window-sized captured textures.
+//! No display link, frame callback or window-sized captured textures.
 use super::*;
 use nox::scene::{self, Face, Node, Paint};
 struct Tile {
@@ -47,7 +47,7 @@ pub(super) struct Surface {
     body: Retained<CALayer>,
     mask: Retained<CAShapeLayer>,
     lockup: Retained<CALayer>,
-    orb: Retained<CAShapeLayer>,
+    orb: Retained<CALayer>,
     card: Retained<CALayer>,
     art: Retained<CALayer>,
     tiles: RefCell<Vec<Tile>>,
@@ -89,31 +89,40 @@ fn outline(mask: &CAShapeLayer, full: Size, size: Size) {
     mask.setPath(Some(&path));
 }
 
-fn mark(scale: f64) -> Retained<CAShapeLayer> {
-    let orb = CAShapeLayer::layer();
-    orb.setContentsScale(scale);
+/// The brand orb. Raw 72 pixel coverage avoids loading an image decoder at launch.
+fn mark() -> Retained<CALayer> {
+    use objc2_core_graphics::*;
+    const SIDE: usize = 72;
+    static ORB: &[u8; SIDE * SIDE] = include_bytes!("../../packaging/orb.gray");
+    let orb = CALayer::layer();
     orb.setFrame(frame(0., 3., 36., 36.));
-    // The brand orb. A disc with the camera notch cut into its top edge.
-    let path = Path::new();
-    let p = Some(&*path);
-    let shoulder = 14.57_f64.atan2(6.6);
-    // SAFETY: only local path construction, no pointers escape.
-    unsafe {
-        Path::move_to_point(p, null(), 11.4, 31.57);
-        Path::add_quad_curve_to_point(p, null(), 12.8, 32.1, 13.1, 30.6);
-        Path::add_quad_curve_to_point(p, null(), 13.4, 29., 15., 29.);
-        Path::add_line_to_point(p, null(), 21., 29.);
-        Path::add_quad_curve_to_point(p, null(), 22.6, 29., 22.9, 30.6);
-        Path::add_quad_curve_to_point(p, null(), 23.2, 32.1, 24.6, 31.57);
-        let end = std::f64::consts::PI - shoulder;
-        Path::add_arc(p, null(), 18., 17., 16., shoulder, end, true);
-    }
-    Path::close_subpath(p);
-    orb.setPath(Some(&path));
-    let ink = |r, g, b| NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.).CGColor();
-    orb.setFillColor(Some(&ink(0.13, 0.13, 0.17)));
-    orb.setStrokeColor(Some(&ink(0.93, 0.93, 0.97)));
-    orb.setLineWidth(1.4);
+    let image = CGColorSpace::new_device_rgb().and_then(|space| {
+        // SAFETY: CoreGraphics allocates the rows. RGBA, 8 bits per channel.
+        let ctx = unsafe {
+            CGBitmapContextCreate(
+                std::ptr::null_mut(),
+                SIDE,
+                SIDE,
+                8,
+                SIDE * 4,
+                Some(&space),
+                CGImageAlphaInfo::PremultipliedLast.0,
+            )
+        }?;
+        let data = CGBitmapContextGetData(Some(&ctx)).cast::<u8>();
+        if data.is_null() || CGBitmapContextGetBytesPerRow(Some(&ctx)) != SIDE * 4 {
+            return None;
+        }
+        // SAFETY: the live context owns SIDE rows of SIDE * 4 bytes, not aliased here.
+        let pixels = unsafe { std::slice::from_raw_parts_mut(data, SIDE * SIDE * 4) };
+        for (pixel, &alpha) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(ORB) {
+            let tint = |c: u32| (c * u32::from(alpha) / 255) as u8;
+            *pixel = [tint(241), tint(241), tint(250), alpha];
+        }
+        CGBitmapContextCreateImage(Some(&ctx))
+    });
+    // SAFETY: only a retained CGImage is used as layer content.
+    unsafe { orb.setContents(image.as_ref().map(|i| i.as_ref())) };
     orb
 }
 
@@ -188,7 +197,7 @@ impl Surface {
             42.,
         ));
         lockup.setOpacity(0.);
-        let orb = mark(scale);
+        let orb = mark();
         lockup.addSublayer(&orb);
         lockup.addSublayer(&label(
             ns_string!("Nox"),
