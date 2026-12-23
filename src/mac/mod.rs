@@ -271,6 +271,8 @@ impl Island {
 
 #[derive(Default)]
 struct AppData {
+    hidden_displays: RefCell<std::collections::BTreeSet<u32>>,
+    pane: Cell<usize>,
     controls: Cell<Option<(Page, [&'static str; 3])>>,
     media: media::Transport,
     sources: RefCell<signals::Sources>,
@@ -313,6 +315,15 @@ define_class!(
         }
     }
     impl Delegate{
+        #[unsafe(method(noxDisplay:))]
+        fn display(&self,b:&NSButton){
+            let mut hidden=self.ivars().hidden_displays.borrow_mut();
+            if b.state()==0{hidden.insert(b.tag() as u32);}else{hidden.remove(&(b.tag() as u32));}
+            drop(hidden);
+            self.rebuild(false)
+        }
+        #[unsafe(method(noxPlayerExit:))]
+        fn player_exit(&self,_note:&NSNotification){self.check_player()}
         #[unsafe(method(noxLocalProgress:))]
         fn local_job(&self,n:&NSNotification){self.progress(n)}
         #[unsafe(method(noxMusicHint:))]
@@ -354,7 +365,12 @@ define_class!(
             drop(deck); self.pump();
         }
         #[unsafe(method(noxChanged:))]
-        fn changed(&self,_note:&NSNotification){self.rebuild(false)}
+        fn changed(&self,_note:&NSNotification){
+            self.rebuild(false);
+            if self.ivars().pane.get()==9 && self.ivars().settings.get().is_some_and(|win|win.isVisible()){
+                self.preferences_at(9)
+            }
+        }
         #[unsafe(method(noxVirtual:))]
         fn toggle(&self,item:&NSMenuItem){
             let hide=item.state()!=0;
@@ -379,6 +395,13 @@ impl Delegate {
             island.retire()
         }
         let screens = NSScreen::screens(mtm);
+        let ids: Vec<_> = (0..screens.count())
+            .filter_map(|i| settings::screen_id(&screens.objectAtIndex(i)))
+            .collect();
+        self.ivars()
+            .hidden_displays
+            .borrow_mut()
+            .retain(|id| ids.contains(id));
         let mut next = Vec::new();
         let show_virtual = virtual_enabled();
         let baseline = std::env::args_os().any(|arg| arg == "--baseline");
@@ -387,6 +410,12 @@ impl Delegate {
                 break;
             }
             let screen = screens.objectAtIndex(i);
+            if !settings::on("MainOnly")
+                && settings::screen_id(&screen)
+                    .is_some_and(|id| self.ivars().hidden_displays.borrow().contains(&id))
+            {
+                continue;
+            }
             if let Some(mut layout) = geometry(&screen, show_virtual) {
                 if settings::on("Tall") && !layout.physical {
                     layout.open.h = (layout.open.h + 8.)

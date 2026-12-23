@@ -289,7 +289,11 @@ impl Surface {
         };
         self.card.setOpacity(1.);
         let mut tiles = self.tiles.borrow_mut();
-        let nodes = scene::draw(self.layout.open.w, face);
+        let mut nodes = scene::draw(self.layout.open.w, face);
+        // Keep no hidden repeating animations beneath a cover.
+        if face.page == Page::Music && unsafe { self.art.contents() }.is_some() {
+            nodes.retain(|n| !matches!(n.paint, Paint::Wave(_)));
+        }
         let refresh = tiles.is_empty() || tiles.first().map(|t| &t.node) != nodes.first();
         while tiles.len() > nodes.len() {
             if let Some(tile) = tiles.pop() {

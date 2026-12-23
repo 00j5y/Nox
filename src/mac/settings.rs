@@ -1,6 +1,13 @@
 //! Native, lazy settings. All controls share the delegate's main-thread lifetime.
 use super::*;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
+// Display numbers are only used while attached, never persisted across launches.
+pub(super) fn screen_id(screen: &NSScreen) -> Option<u32> {
+    let id = screen
+        .deviceDescription()
+        .objectForKey(ns_string!("NSScreenNumber"))?;
+    Some(id.downcast_ref::<NSNumber>()?.unsignedIntValue()).filter(|v| *v != 0)
+}
 const PANES: [(&str, &str, &str); 14] = [
     (
         "General",
@@ -154,6 +161,7 @@ impl Delegate {
         let Some(&(category, title, excerpt)) = PANES.get(index) else {
             return;
         };
+        self.ivars().pane.set(index);
         let mtm = self.mtm();
         let win = self.ivars().settings.get_or_init(|| {
             let w = unsafe {
@@ -239,21 +247,66 @@ impl Delegate {
             }
         }
         let notes = match index {
-            3 | 5 => vec![format!(
-                "Output  ·  {}",
-                signals::audio_label().unwrap_or_else(|| "Unavailable".into())
-            )],
+            3 | 5 => {
+                let mut lines = vec![format!(
+                    "Output  ·  {}",
+                    signals::audio_label().unwrap_or_else(|| "Unavailable".into())
+                )];
+                if index == 3 {
+                    lines.push(
+                        match (
+                            media::running(Player::Music),
+                            media::running(Player::Spotify),
+                        ) {
+                            (true, true) => "Music and Spotify are open",
+                            (true, false) => "Music is open",
+                            (false, true) => "Spotify is open",
+                            _ => "Open Music or Spotify first",
+                        }
+                        .to_owned(),
+                    );
+                }
+                lines
+            }
             6 => vec!["Up to 128 references, cleared when Nox quits.".into()],
             7 => vec!["History stays in memory. Pins also expire.".into()],
             8 => vec!["Today and tomorrow · Read only".into()],
             9 => {
                 let screens = NSScreen::screens(mtm);
-                (0..screens.count().min(5))
-                    .map(|i| {
-                        let s = screens.objectAtIndex(i);
-                        format!("{}   ·   {}×", s.localizedName(), s.backingScaleFactor())
-                    })
-                    .collect()
+                for i in 0..screens.count().min(7) {
+                    let screen = screens.objectAtIndex(i);
+                    let Some(id) = screen_id(&screen) else {
+                        continue;
+                    };
+                    let text = format!(
+                        "{}   ·   {}×",
+                        screen.localizedName(),
+                        screen.backingScaleFactor()
+                    );
+                    // SAFETY: the retained app delegate implements noxDisplay:.
+                    let b = unsafe {
+                        NSButton::checkboxWithTitle_target_action(
+                            &NSString::from_str(&text),
+                            Some(self),
+                            Some(sel!(noxDisplay:)),
+                            mtm,
+                        )
+                    };
+                    b.setFrame(bounds(213., y, 360., 24.));
+                    y -= 26.;
+                    b.setTag(id as isize);
+                    let primary = on("MainOnly");
+                    let supported = geometry(&screen, virtual_enabled()).is_some();
+                    b.setEnabled(!primary && supported);
+                    let enabled = if primary {
+                        i == 0
+                    } else {
+                        !self.ivars().hidden_displays.borrow().contains(&id)
+                    };
+                    b.setState((enabled && supported) as isize);
+                    v.addSubview(&b);
+                }
+                vec!["Individual choices last until disconnect or quit.".into()]
             }
             10 => vec!["Energy saver pauses the playback animation.".into()],
             12 => vec!["Digits   1  2  3  4  5  6     /     Letters   T  F  S  M  Y  A".into()],
@@ -342,5 +395,8 @@ impl Delegate {
             }
         }
         self.rebuild(false);
+        if self.ivars().pane.get() == 9 {
+            self.preferences_at(9)
+        }
     }
 }

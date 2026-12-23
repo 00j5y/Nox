@@ -28,7 +28,7 @@ fn hint(p: Player) -> &'static NSString {
         Player::Spotify => ns_string!("com.spotify.client.PlaybackStateChanged"),
     }
 }
-fn running(p: Player) -> bool {
+pub(super) fn running(p: Player) -> bool {
     NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(p.id()))
         .count()
         > 0
@@ -85,10 +85,10 @@ fn query(p: Player, action: Option<Action>, cover: bool) -> Option<(Track, Optio
 set sep to ASCII character 31
 set stateCode to "0"
 if player state is playing then set stateCode to "1"
-set song to current track
-set ms to round ((duration of song) * {mul})
+set trackRef to current track
+set ms to round ((duration of trackRef) * {mul})
 set pos to round (player position * 1000)
-return (ms as text) & sep & (pos as text) & sep & stateCode & sep & (name of song) & sep & (artist of song)"#
+return (ms as text) & sep & (pos as text) & sep & stateCode & sep & (name of trackRef) & sep & (artist of trackRef)"#
     );
     let raw = script(p, &body, false)?;
     let track = p.parse(&raw, controller::now())?;
@@ -116,11 +116,23 @@ fn thumbnail(bytes: Vec<u8>) -> Option<CFRetained<CGImage>> {
     }
 }
 impl Delegate {
+    pub(super) fn check_player(&self) {
+        if self.ivars().media.player.get().is_some_and(|p| !running(p)) {
+            self.player(None);
+        }
+    }
     pub(super) fn player(&self, p: Option<Player>) {
         let m = &self.ivars().media;
         if let Some(old) = m.player.replace(None) {
             // SAFETY: same observer and notification as below.
             unsafe {
+                NSWorkspace::sharedWorkspace()
+                    .notificationCenter()
+                    .removeObserver_name_object(
+                        self,
+                        Some(NSWorkspaceDidTerminateApplicationNotification),
+                        None,
+                    );
                 NSDistributedNotificationCenter::defaultCenter().removeObserver_name_object(
                     self,
                     Some(hint(old)),
@@ -140,6 +152,14 @@ impl Delegate {
                 m.player.set(Some(p));
                 // SAFETY: delegate lives for the app lifetime. Ignore payload.
                 unsafe {
+                    NSWorkspace::sharedWorkspace()
+                        .notificationCenter()
+                        .addObserver_selector_name_object(
+                            self,
+                            sel!(noxPlayerExit:),
+                            Some(NSWorkspaceDidTerminateApplicationNotification),
+                            None,
+                        );
                     NSDistributedNotificationCenter::defaultCenter()
                         .addObserver_selector_name_object(
                             self,

@@ -320,8 +320,8 @@ impl Delegate {
                             card.detail
                         ))));
                     }
-                    surface.paint(Some(card), reduced);
                     surface.cover(card, &data.media, reduced);
+                    surface.paint(Some(card), reduced);
                 }
                 State::Dragging => {
                     let mut target = Face::new(
