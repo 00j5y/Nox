@@ -1,0 +1,12 @@
+[package]
+name = "nox"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = "symbols"
+codegen-units = 1
+panic = "abort"
