@@ -2,7 +2,7 @@ use nox::{Event, Layout, Screen, Size, State};
 use objc2::{
     AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send,
     rc::{Retained, autoreleasepool},
-    runtime::{AnyObject, ProtocolObject},
+    runtime::{AnyObject, ProtocolObject, Sel},
     sel,
 };
 use objc2_app_kit::*;
@@ -14,6 +14,7 @@ mod clipboard;
 mod controller;
 #[cfg(feature = "distribution")]
 mod distribution;
+mod ears;
 mod jobs;
 mod media;
 mod monitor;
@@ -21,8 +22,10 @@ use nox::media::Player;
 mod settings;
 mod shelf;
 mod signals;
+mod skylight;
 mod surface;
-use nox::activity::{Action, Deck, Page};
+mod ui;
+use nox::activity::{Action, Deck, Lock, Page};
 use surface::Surface;
 
 fn motion_reduced() -> bool {
@@ -57,6 +60,8 @@ struct IslandData {
     layout: Layout,
     state: Cell<State>,
     retired: Cell<bool>,
+    locked: Cell<bool>,
+    raised: Cell<bool>,
     area: OnceCell<Retained<NSTrackingArea>>,
 }
 
@@ -77,7 +82,7 @@ define_class!(
         #[unsafe(method(noxTrim:))]
         fn trim(&self,_sender:Option<&AnyObject>){
             let d=self.ivars();
-            if !d.retired.get() && !d.state.get().expanded(){d.closing.set(false);d.resize(false);if let Some(s)=&d.surface{s.paint(None,true)}}
+            if !d.retired.get() && !d.state.get().expanded(){d.closing.set(false);d.resize(false);if let Some(s)=&d.surface{s.paint(None,true);s.rested()}}
         }
     }
 );
@@ -98,6 +103,9 @@ impl IslandData {
                 .as_ref()
                 .map_or(self.layout.closed, Surface::rest)
         };
+        self.fit(size)
+    }
+    fn fit(&self, size: Size) {
         self.panel.setFrame_display(rect(self.layout, size), true);
         if let Some(surface) = &self.surface {
             surface.place(size);
@@ -157,6 +165,8 @@ impl Island {
             layout,
             state: Cell::new(State::Closed),
             retired: Cell::new(false),
+            locked: Cell::new(false),
+            raised: Cell::new(false),
             area: OnceCell::new(),
         });
         // SAFETY: NSObject init, then owner implements both mouse selectors and
@@ -186,6 +196,10 @@ impl Island {
         if d.retired.get() {
             return;
         }
+        // Tracking areas can still fire behind the lock screen.
+        if d.locked.get() && !matches!(event, Event::Lock | Event::ClearHud) {
+            return;
+        }
         let Some(surface) = &d.surface else { return };
         let old = d.state.get();
         let new = old.next(event);
@@ -200,7 +214,17 @@ impl Island {
             _ => false,
         };
         if new == State::Expanded && old != State::Leaving {
+            if matches!(old, State::Hover) && !settings::on("NoTouch") {
+                // A light tap under the finger, only on a Force Touch trackpad.
+                NSHapticFeedbackManager::defaultPerformer().performFeedbackPattern_performanceTime(
+                    NSHapticFeedbackPattern::Alignment,
+                    NSHapticFeedbackPerformanceTime::Now,
+                )
+            }
             controller::with_owner(|owner| {
+                if owner.ivars().deck.borrow().page == Page::Home {
+                    owner.listen_again()
+                }
                 if owner.ivars().deck.borrow().page == Page::Music {
                     owner.transport(None)
                 }
@@ -267,6 +291,48 @@ impl Island {
             }
         }
     }
+    /// The wings changed size: the shape springs to its new width. The panel
+    /// covers both widths during the movement and shrinks after it.
+    fn settle(&self, reduced: bool) {
+        let d = self.ivars();
+        let Some(surface) = &d.surface else { return };
+        // SAFETY: noxTrim: is registered on Island and takes one nullable object.
+        unsafe {
+            NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(
+                self,
+                sel!(noxTrim:),
+                None,
+            )
+        };
+        if reduced {
+            surface.transition(false, true, false);
+            d.closing.set(false);
+            d.resize(false);
+            surface.rested();
+            return;
+        }
+        let (now, rest) = (d.panel.frame().size, surface.rest());
+        d.fit(Size {
+            w: now.width.max(rest.w),
+            h: now.height.max(rest.h),
+        });
+        d.closing.set(true);
+        let duration = surface.transition(false, false, false);
+        // SAFETY: same selector contract as above.
+        unsafe { self.performSelector_withObject_afterDelay(sel!(noxTrim:), None, duration + 0.02) }
+    }
+    /// Behind the lock screen the notch only shows a padlock and takes no input.
+    fn lock(&self, locked: bool) {
+        let d = self.ivars();
+        if locked {
+            self.send(Event::Lock);
+            if !d.raised.get() {
+                d.raised.set(skylight::raise(&d.panel))
+            }
+        }
+        d.locked.set(locked);
+        d.panel.setIgnoresMouseEvents(locked);
+    }
     fn retire(&self) {
         let d = self.ivars();
         d.retired.set(true);
@@ -290,6 +356,7 @@ struct AppData {
     receipt_rejected: Cell<bool>,
     controls: Cell<Option<(Page, [&'static str; 3])>>,
     media: media::Transport,
+    ears: ears::Ears,
     sources: RefCell<signals::Sources>,
     settings: OnceCell<Retained<NSWindow>>,
     deck: RefCell<Deck>,
@@ -331,6 +398,10 @@ define_class!(
                 for name in [NSSystemClockDidChangeNotification,NSSystemTimeZoneDidChangeNotification]{
                     NSNotificationCenter::defaultCenter().addObserver_selector_name_object(self,sel!(noxClockChanged:),Some(name),None);
                 }
+                let session=NSDistributedNotificationCenter::defaultCenter();
+                for (name,action) in [(ns_string!("com.apple.screenIsLocked"),sel!(noxLocked:)),(ns_string!("com.apple.screenIsUnlocked"),sel!(noxUnlocked:))]{
+                    session.addObserver_selector_name_object_suspensionBehavior(self,action,Some(name),None,NSNotificationSuspensionBehavior::DeliverImmediately);
+                }
                 let ws=NSWorkspace::sharedWorkspace().notificationCenter();
                 for name in [NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,NSWorkspaceDidWakeNotification]{
                     ws.addObserver_selector_name_object(self,sel!(noxChanged:),Some(name),None);
@@ -345,11 +416,21 @@ define_class!(
             self.exercise_panel()
         }
         #[unsafe(method(noxDisplay:))]
-        fn display(&self,b:&NSButton){
+        fn display(&self,b:&NSSwitch){
             let mut hidden=self.ivars().hidden_displays.borrow_mut();
             if b.state()==0{hidden.insert(b.tag() as u32);}else{hidden.remove(&(b.tag() as u32));}
             drop(hidden);
             self.rebuild(false)
+        }
+        #[unsafe(method(noxLocked:))]
+        fn locked(&self,_note:&NSNotification){self.session(true)}
+        #[unsafe(method(noxUnlocked:))]
+        fn unlocked(&self,_note:&NSNotification){self.session(false)}
+        #[unsafe(method(noxLower:))]
+        fn lower_now(&self,_sender:Option<&AnyObject>){
+            let islands=self.ivars().islands.borrow().clone();
+            if islands.iter().all(|i|!i.ivars().raised.get()||i.ivars().locked.get()){return}
+            if islands.iter().any(|i|i.ivars().state.get()!=State::Closed){self.lower(1.5)}else{self.rebuild(false)}
         }
         #[unsafe(method(noxPlayerExit:))]
         fn player_exit(&self,_note:&NSNotification){self.check_player()}
@@ -377,7 +458,7 @@ define_class!(
         #[unsafe(method(noxSettings:))]
         fn prefs(&self,_sender:&NSMenuItem){self.preferences()}
         #[unsafe(method(noxPref:))]
-        fn pref(&self,b:&NSButton){self.preference(b)}
+        fn pref(&self,b:&NSSwitch){self.preference(b)}
         #[unsafe(method(noxPump:))]
         fn tick(&self,_sender:Option<&AnyObject>){self.pump()}
         #[unsafe(method(noxAction:))]
@@ -419,6 +500,31 @@ fn virtual_enabled() -> bool {
 }
 
 impl Delegate {
+    /// macOS says only that the session locks or opens, never how or by whom.
+    fn session(&self, locked: bool) {
+        let data = self.ivars();
+        if locked && settings::on("NoLock") {
+            return;
+        }
+        data.deck.borrow_mut().session(controller::now(), locked);
+        let islands = data.islands.borrow().clone();
+        for island in &islands {
+            island.lock(locked)
+        }
+        self.pump()
+    }
+    /// New panels return to the normal desktop level once the padlock is gone.
+    fn lower(&self, seconds: f64) {
+        // SAFETY: registered single-argument selector on the main run loop.
+        unsafe {
+            NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(
+                self,
+                sel!(noxLower:),
+                None,
+            );
+            self.performSelector_withObject_afterDelay(sel!(noxLower:), None, seconds);
+        }
+    }
     fn rebuild(&self, intro: bool) {
         let mtm = self.mtm();
         let old = self.ivars().islands.take();
@@ -464,6 +570,19 @@ impl Delegate {
                 let island = Island::new(mtm, layout, screen.backingScaleFactor(), baseline);
                 if !baseline && intro && !motion_reduced() {
                     island.send(Event::Launch)
+                } else if let Some(surface) = &island.ivars().surface {
+                    // Same content as before the rebuild: no second entrance.
+                    let deck = self.ivars().deck.borrow();
+                    let wing =
+                        nox::wing::current(&deck, controller::now(), !settings::on("NoBadge"));
+                    let shut = matches!(deck.lock, Lock::Closing(_) | Lock::Closed);
+                    drop(deck);
+                    surface.wings(wing, false, &self.ivars().media, motion_reduced(), true);
+                    surface.transition(false, true, false);
+                    island.ivars().resize(false);
+                    if shut {
+                        island.lock(true)
+                    }
                 }
                 next.push(island);
             }
@@ -476,25 +595,33 @@ impl Delegate {
         let status =
             NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         if let Some(button) = status.button(mtm) {
-            button.setTitle(ns_string!("Nox"))
+            match ui::image("moon.stars.fill", 14.) {
+                Some(moon) => {
+                    moon.setTemplate(true);
+                    button.setImage(Some(&moon));
+                }
+                None => button.setTitle(ns_string!("Nox")),
+            }
+            button.setToolTip(Some(ns_string!("Nox")));
+            button.setAccessibilityLabel(Some(ns_string!("Nox")));
         }
         let menu = NSMenu::new(mtm);
         // SAFETY: action methods accept the sending menu item. AppKit handles
         // terminate: via the responder chain. The delegate outlives the menu.
         unsafe {
-            for (id, name, key) in [
-                (0, "Today", "1"),
-                (1, "Focus", "2"),
-                (2, "Stopwatch", "3"),
-                (3, "Music", "4"),
-                (4, "System", "5"),
-                (5, "Agenda", "6"),
-                (6, "Previous / Reset", ""),
-                (7, "Start / Pause", ""),
-                (8, "Next / +1 minute", ""),
-                (15, "Start 15 minutes", ""),
-                (25, "Start 25 minutes", ""),
-                (50, "Start 50 minutes", ""),
+            for (id, name, icon) in [
+                (0, "Today", "sun.max"),
+                (1, "Focus", "timer"),
+                (2, "Stopwatch", "stopwatch"),
+                (3, "Music", "music.note"),
+                (4, "System", "cpu"),
+                (5, "Agenda", "calendar"),
+                (6, "Previous / Reset", "backward.end"),
+                (7, "Start / Pause", "playpause"),
+                (8, "Next / +1 minute", "forward.end"),
+                (15, "Start 15 minutes", "hourglass"),
+                (25, "Start 25 minutes", "hourglass"),
+                (50, "Start 50 minutes", "hourglass"),
             ] {
                 let item = menu.addItemWithTitle_action_keyEquivalent(
                     &NSString::from_str(name),
@@ -502,28 +629,30 @@ impl Delegate {
                     &NSString::from_str(if id < 6 {
                         settings::shortcut(id as usize)
                     } else {
-                        key
+                        ""
                     }),
                 );
+                item.setImage(ui::image(icon, 13.).as_deref());
                 item.setTag(id);
                 item.setTarget(Some(self));
             }
             menu.addItem(&NSMenuItem::separatorItem(mtm));
-            for (tag, title) in [
-                (5, "Connect Apple Music…"),
-                (6, "Connect Spotify…"),
-                (7, "Disconnect player"),
-                (4, "File Shelf…"),
-                (0, "Clipboard…"),
-                (1, "Clear & disable clipboard"),
-                (2, "Calendar…"),
-                (3, "Clear & disable calendar"),
+            for (tag, title, icon) in [
+                (5, "Connect Apple Music…", "music.note"),
+                (6, "Connect Spotify…", "waveform"),
+                (7, "Disconnect player", "xmark.circle"),
+                (4, "File Shelf…", "tray.full"),
+                (0, "Clipboard…", "doc.on.clipboard"),
+                (1, "Clear & disable clipboard", "trash"),
+                (2, "Calendar…", "calendar"),
+                (3, "Clear & disable calendar", "trash"),
             ] {
                 let item = menu.addItemWithTitle_action_keyEquivalent(
                     &NSString::from_str(title),
                     Some(sel!(noxTool:)),
                     ns_string!(""),
                 );
+                item.setImage(ui::image(icon, 13.).as_deref());
                 item.setTarget(Some(self));
                 item.setTag(tag);
             }

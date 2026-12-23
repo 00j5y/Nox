@@ -3,6 +3,7 @@
 use super::*;
 use nox::icon::{Icon, Step};
 use nox::scene::{self, Align, Face, Node, Paint, Type};
+use nox::wing::{self, Mark, Wing};
 struct Tile {
     node: Node,
     layer: Retained<CALayer>,
@@ -39,6 +40,30 @@ impl Tile {
                     return false;
                 };
                 ink(shape, new.color, icon.solid());
+                true
+            }
+            // Both padlock states share one path topology: the shackle swings.
+            (
+                Paint::Icon(Icon::Shackle | Icon::Loose),
+                Paint::Icon(to @ (Icon::Shackle | Icon::Loose)),
+            ) if old.frame == *b => {
+                let Some(shape) = self.layer.downcast_ref::<CAShapeLayer>() else {
+                    return false;
+                };
+                let from = shape.path();
+                trace(shape, *to, b.w, new.color);
+                if !reduced && let (Some(from), Some(to)) = (from, shape.path()) {
+                    let a = spring(ns_string!("path"));
+                    a.setStiffness(420.);
+                    a.setDamping(17.);
+                    a.setDuration(a.settlingDuration());
+                    // SAFETY: CGPath values for CAShapeLayer.path.
+                    unsafe {
+                        a.setFromValue(Some(as_object(&from)));
+                        a.setToValue(Some(as_object(&to)));
+                    }
+                    shape.addAnimation_forKey(&a, Some(ns_string!("path")));
+                }
                 true
             }
             (Paint::Ring(from, was), Paint::Ring(to, stroke))
@@ -85,14 +110,6 @@ impl Tile {
 use objc2_core_graphics::{CGMutablePath as Path, CGPath};
 use std::ptr::null;
 
-/// What the resting notch shows beside the camera.
-#[derive(Default)]
-pub(super) struct Badge {
-    pub text: String,
-    pub icon: Option<Icon>,
-    pub color: &'static str,
-}
-
 pub(super) struct Surface {
     layout: Layout,
     body: Retained<CALayer>,
@@ -104,10 +121,12 @@ pub(super) struct Surface {
     tiles: RefCell<Vec<Tile>>,
     scale: f64,
     refresh: f32,
-    badge: Retained<CATextLayer>,
-    glyph: Retained<CAShapeLayer>,
-    shown: Cell<Option<(Icon, &'static str)>>,
-    compact: Cell<bool>,
+    /// The resting notch: content on each side of the camera.
+    beside: Retained<CALayer>,
+    sleeve: Retained<CALayer>,
+    marks: RefCell<Vec<Tile>>,
+    wing: RefCell<Option<Wing>>,
+    awake: Cell<bool>,
     short: Cell<bool>,
     page: Cell<Option<usize>>,
 }
@@ -263,6 +282,31 @@ fn trace(shape: &CAShapeLayer, icon: Icon, side: f64, tint: &str) {
     ink(shape, tint, icon.solid());
 }
 
+/// The real product, drawn by the system. Pixels match the screen exactly.
+fn symbol(name: &str, pixels: f64, tint: &str) -> Option<Retained<CALayer>> {
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(name),
+        None,
+    )?;
+    // SAFETY: the weight is a constant of the system framework.
+    let shape = NSImageSymbolConfiguration::configurationWithPointSize_weight(pixels, unsafe {
+        NSFontWeightRegular
+    });
+    let paint = NSImageSymbolConfiguration::configurationWithHierarchicalColor(&color(tint));
+    let image =
+        image.imageWithSymbolConfiguration(&shape.configurationByApplyingConfiguration(&paint))?;
+    // SAFETY: a null rectangle asks for the natural size of the image.
+    let bitmap =
+        unsafe { image.CGImageForProposedRect_context_hints(std::ptr::null_mut(), None, None) }?;
+    let layer = CALayer::layer();
+    // SAFETY: a retained CGImage is documented layer content.
+    unsafe {
+        layer.setContents(Some(bitmap.as_ref()));
+        layer.setContentsGravity(kCAGravityResizeAspect);
+    }
+    Some(layer)
+}
+
 fn ring(b: &scene::Box2, ratio: f64, stroke: f64, tint: &str) -> Retained<CAShapeLayer> {
     use std::f64::consts::{FRAC_PI_2, TAU};
     let shape = CAShapeLayer::layer();
@@ -394,20 +438,15 @@ impl Surface {
         art.setMasksToBounds(true);
         art.setZPosition(1.);
         card.addSublayer(&art);
-        let badge = label(
-            ns_string!(""),
-            scale,
-            12.,
-            Type::Digits,
-            frame(0., 0., 57., 17.),
-        );
-        // SAFETY: constant supplied by QuartzCore.
-        unsafe { badge.setAlignmentMode(kCAAlignmentRight) };
-        let glyph = CAShapeLayer::layer();
-        badge.setHidden(true);
-        glyph.setHidden(true);
-        body.addSublayer(&badge);
-        body.addSublayer(&glyph);
+        let beside = CALayer::layer();
+        beside.setOpacity(0.);
+        body.addSublayer(&beside);
+        let sleeve = CALayer::layer();
+        sleeve.setFrame(rect_of(&wing::cover(layout.closed)));
+        sleeve.setCornerRadius(5.);
+        sleeve.setMasksToBounds(true);
+        sleeve.setZPosition(1.);
+        beside.addSublayer(&sleeve);
         let s = Self {
             scale,
             refresh: view
@@ -417,10 +456,11 @@ impl Surface {
             card,
             art,
             tiles: RefCell::new(Vec::new()),
-            badge,
-            glyph,
-            shown: Cell::new(None),
-            compact: Cell::new(false),
+            beside,
+            sleeve,
+            marks: RefCell::new(Vec::new()),
+            wing: RefCell::new(None),
+            awake: Cell::new(false),
             short: Cell::new(false),
             page: Cell::new(None),
             layout,
@@ -435,13 +475,13 @@ impl Surface {
     }
     pub(super) fn rest(&self) -> Size {
         let mut size = self.layout.closed;
-        if self.compact.get() {
-            size.w = (size.w + 132.).min(self.layout.open.w)
+        if let Some(wing) = &*self.wing.borrow() {
+            size.w += 2. * wing.side()
         }
         size
     }
-    pub(super) fn supports_badge(&self) -> bool {
-        self.layout.open.w - self.layout.closed.w >= 126.
+    pub(super) fn fits(&self, wing: &Wing) -> bool {
+        wing.side() * 2. <= self.layout.open.w - self.layout.closed.w
     }
     /// Alerts use a shorter panel. Returns whether the outline must follow.
     pub(super) fn shorten(&self, short: bool) -> bool {
@@ -457,33 +497,124 @@ impl Surface {
         }
         size
     }
-    pub(super) fn compact(&self, badge: &Badge, open: bool) -> bool {
-        let on = !badge.text.is_empty() && self.supports_badge();
-        let changed = self.compact.replace(on) != on;
+    /// Content beside the camera. Returns whether the resting size changed.
+    /// A new kind slides out of the camera, a new value replaces the old one.
+    pub(super) fn wings(
+        &self,
+        wing: Option<Wing>,
+        open: bool,
+        media: &media::Transport,
+        reduced: bool,
+        quiet: bool,
+    ) -> bool {
+        let wing = wing.filter(|w| self.fits(w));
+        let before = self.rest();
+        let old = self.wing.replace(wing.clone());
+        let changed = self.rest() != before;
+        let Some(wing) = wing.filter(|_| !open) else {
+            self.sleep(reduced);
+            return changed;
+        };
+        let cover = media.cover.borrow();
+        let picture = cover
+            .as_deref()
+            .filter(|_| wing.mark == Mark::Cover)
+            .map(|image| image.as_ref() as &AnyObject);
+        // SAFETY: only a retained CGImage is used as layer content.
+        unsafe { self.sleeve.setContents(picture) };
+        let kept = self.awake.replace(true) && old.as_ref().is_some_and(|o| o.same_kind(&wing));
+        if kept && old.as_ref() == Some(&wing) {
+            return changed;
+        }
         let size = self.rest();
-        let mid = self.layout.open.w / 2.;
-        let y = self.layout.open.h - size.h * 0.5;
-        self.badge.setHidden(!on || open);
-        self.glyph.setHidden(!on || open);
-        if on {
-            self.badge
-                .setFrame(frame(mid + size.w / 2. - 73., y - 8., 57., 17.));
-            self.glyph
-                .setFrame(frame(mid - size.w / 2. + 19., y - 7., 14., 14.));
-            // SAFETY: CATextLayer copies the NSString.
-            unsafe { self.badge.setString(Some(&NSString::from_str(&badge.text))) };
-            let icon = badge.icon.map(|i| (i, badge.color));
-            if self.shown.replace(icon) != icon
-                && let Some((icon, tint)) = icon
-            {
-                trace(&self.glyph, icon, 14., tint);
-                self.badge.setForegroundColor(Some(&color(tint).CGColor()));
+        let open = self.layout.open;
+        self.beside.setFrame(frame(
+            (open.w - size.w) / 2.,
+            open.h - size.h,
+            size.w,
+            size.h,
+        ));
+        let mut tiles = self.marks.borrow_mut();
+        if !kept {
+            self.beside.removeAllAnimations();
+            self.beside.setOpacity(1.);
+            for tile in tiles.drain(..) {
+                tile.layer.removeFromSuperlayer()
             }
         }
-        if changed && !open {
-            outline(&self.mask, self.layout.open, size);
+        for (i, node) in wing.draw(self.layout.closed).into_iter().enumerate() {
+            if let Some(tile) = tiles.get_mut(i) {
+                if !tile.update(&node, reduced) {
+                    let layer = self.build(&node, i, reduced);
+                    // SAFETY: every mark stays a direct child of beside.
+                    unsafe { self.beside.replaceSublayer_with(&tile.layer, &layer) };
+                    tile.layer = layer;
+                }
+                tile.node = node;
+            } else {
+                let layer = self.build(&node, i, reduced);
+                self.beside.addSublayer(&layer);
+                tiles.push(Tile { node, layer })
+            }
+        }
+        if reduced || quiet {
+            return changed;
+        }
+        let middle = size.w / 2.;
+        let slide = ns_string!("transform.translation.x");
+        if !kept {
+            for tile in tiles.iter() {
+                let from = if tile.node.frame.x < middle {
+                    14.
+                } else {
+                    -14.
+                };
+                number_animation(&tile.layer, slide, from, 0., 0.34);
+                number_animation(&tile.layer, ns_string!("opacity"), 0., 1., 0.26);
+            }
+            number_animation(&self.sleeve, slide, 14., 0., 0.34);
+        }
+        if let Mark::Lock(_) = wing.mark {
+            let a = spring(ns_string!("transform.scale"));
+            a.setDamping(15.);
+            a.setDuration(a.settlingDuration());
+            // SAFETY: scalar values for a scalar key path.
+            unsafe {
+                a.setFromValue(Some(&NSNumber::numberWithDouble(if kept {
+                    1.22
+                } else {
+                    0.6
+                })));
+                a.setToValue(Some(&NSNumber::numberWithDouble(1.)));
+            }
+            for tile in tiles.iter() {
+                tile.layer.addAnimation_forKey(&a, Some(ns_string!("beat")));
+            }
         }
         changed
+    }
+    /// Fades the wings and stops their movement. Nothing repeats out of sight.
+    fn sleep(&self, reduced: bool) {
+        if !self.awake.replace(false) {
+            return;
+        }
+        for tile in self.marks.borrow().iter() {
+            tile.layer.removeAnimationForKey(ns_string!("wave"))
+        }
+        self.beside.setOpacity(0.);
+        if !reduced {
+            number_animation(&self.beside, ns_string!("opacity"), 1., 0., 0.11)
+        }
+    }
+    /// Frees hidden content once every movement is over.
+    pub(super) fn rested(&self) {
+        if !self.awake.get() {
+            // SAFETY: an empty layer needs no content.
+            unsafe { self.sleeve.setContents(None) };
+            for tile in self.marks.borrow_mut().drain(..) {
+                tile.layer.removeFromSuperlayer()
+            }
+        }
     }
     pub(super) fn cover(&self, face: &Face, m: &media::Transport, reduced: bool) {
         if face.page != Page::Music || self.layout.open.w < 300. {
@@ -642,6 +773,13 @@ impl Surface {
                 l.into_super()
             }
             Paint::Icon(icon) => {
+                if let Some(l) = icon
+                    .symbol()
+                    .and_then(|name| symbol(name, b.w * self.scale, node.color))
+                {
+                    l.setFrame(f);
+                    return l;
+                }
                 let l = CAShapeLayer::layer();
                 l.setFrame(f);
                 trace(&l, *icon, b.w, node.color);
@@ -686,6 +824,12 @@ impl Surface {
                     a.setDuration(0.26 + 0.047 * ((i * 7) % 5) as f64);
                     a.setAutoreverses(true);
                     a.setRepeatCount(f32::MAX);
+                    // Bars need no high refresh rate. The display can slow down.
+                    a.setPreferredFrameRateRange(CAFrameRateRange {
+                        minimum: 12.,
+                        maximum: 30.,
+                        preferred: 24.,
+                    });
                     l.addAnimation_forKey(&a, Some(ns_string!("wave")));
                 }
                 l
@@ -763,7 +907,7 @@ fn as_object(path: &CGPath) -> &AnyObject {
     path.as_ref()
 }
 
-fn color(hex: &str) -> Retained<NSColor> {
+pub(super) fn color(hex: &str) -> Retained<NSColor> {
     let c = u32::from_str_radix(hex, 16).unwrap_or(0xffffff);
     let channel = |shift: u32| f64::from((c >> shift) & 255) / 255.;
     NSColor::colorWithSRGBRed_green_blue_alpha(channel(16), channel(8), channel(0), 1.)

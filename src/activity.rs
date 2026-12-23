@@ -62,6 +62,8 @@ impl Clock {
 pub enum NoticeKind {
     Status,
     Local,
+    /// Earphones that arrive or leave.
+    Pods,
     Timer,
 }
 #[derive(Clone, Debug)]

@@ -372,6 +372,7 @@ pub(super) fn disable() {
 #[cfg(target_os = "macos")]
 mod native {
     use super::model::*;
+    use crate::mac::ui::{self, Ink, rect};
     use objc2::{
         DefinedClass, MainThreadOnly, Message, define_class, msg_send,
         rc::Retained,
@@ -588,6 +589,7 @@ mod native {
     const REMOVE: isize = 40;
 
     struct Row {
+        icon: Retained<NSImageView>,
         label: Retained<NSTextField>,
         actions: [Retained<NSButton>; 3],
         id: Cell<isize>,
@@ -600,6 +602,7 @@ mod native {
         query: Retained<NSTextField>,
         status: Retained<NSTextField>,
         summary: Retained<NSTextField>,
+        empty: Vec<Retained<NSView>>,
         rows: Vec<Row>,
     }
 
@@ -732,15 +735,15 @@ mod native {
         }
     }
 
-    fn frame(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-        NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-    }
+    const W: f64 = 640.;
+    const H: f64 = 620.;
+    const ROW: f64 = 42.;
 
     impl View {
         fn new(mtm: MainThreadMarker) -> Self {
             let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
                 NSPanel::alloc(mtm),
-                frame(0., 0., 620., 504.),
+                rect(0., 0., W, H),
                 NSWindowStyleMask::Titled
                     | NSWindowStyleMask::Closable
                     | NSWindowStyleMask::NonactivatingPanel,
@@ -754,18 +757,14 @@ mod native {
             panel.setHidesOnDeactivate(false);
             panel.setFloatingPanel(true);
             panel.setBecomesKeyOnlyIfNeeded(true);
+            ui::dress(&panel);
             panel.center();
-            let root = panel.contentView().expect("panel content view");
-            let label = |title: &str, x, y, w| {
-                let l = NSTextField::labelWithString(&NSString::from_str(title), mtm);
-                l.setFrame(frame(x, y, w, 20.));
-                l.setMaximumNumberOfLines(1);
-                root.addSubview(&l);
-                l
-            };
+            let root = ui::glass(mtm, W, H);
+            panel.setContentView(Some(&root));
             let field = |hint: &str, x, y, w| {
                 let t = NSTextField::textFieldWithString(ns_string!(""), mtm);
-                t.setFrame(frame(x, y, w, 24.));
+                t.setFrame(rect(x, y, w, 28.));
+                t.setBezelStyle(NSTextFieldBezelStyle::RoundedBezel);
                 t.setEnabled(false);
                 t.setUsesSingleLineMode(true);
                 t.setAutomaticTextCompletionEnabled(false);
@@ -783,70 +782,130 @@ mod native {
                         NSButton::buttonWithTitle_target_action(&title, None, None, mtm)
                     }
                 };
-                b.setFrame(frame(x, y, w, 32.));
+                b.setFrame(rect(x, y, w, 30.));
                 b.setTag(tag);
                 root.addSubview(&b);
                 b
             };
-            label("Local history", 20., 462., 164.)
-                .setFont(Some(&NSFont::boldSystemFontOfSize(16.)));
-            label(
-                "Only Capture reads the clipboard. Disabling erases all entries and settings.",
-                20.,
-                434.,
-                580.,
+            let bare = |tag, icon: &str, name: &str, x, y| {
+                let b = button(tag, "", x, y, 30.);
+                ui::bare(&b, icon, name);
+                b
+            };
+            let right = W - 24.;
+            let status = ui::header(
+                &root,
+                ("doc.on.clipboard.fill", ui::INDIGO),
+                "Clipboard",
+                "Off. Nothing has been read.",
+                rect(24., H - 86., W - 48. - 262., 42.),
             );
-            label("Also exclude", 20., 398., 104.);
-            let extra = field(
-                "App IDs, comma separated · com.example.editor",
-                128.,
-                397.,
-                472.,
-            );
-            label(
-                "Source tags are optional and unverified. Untagged copies use the active app only.",
-                20.,
-                342.,
-                584.,
-            )
-            .setTextColor(Some(&NSColor::secondaryLabelColor()));
-            let query = field("Search text, file names or image type", 20., 268., 331.);
+            let find = H - 140.;
+            let query = field("Search text, file names or images", 24., find, 378.);
             query.setTag(SEARCH);
-            let buttons = vec![
-                button(ENABLE, "Enable history", 182., 456., 173.),
-                button(CAPTURE, "Capture", 357., 456., 118.),
-                button(CLEAR, "Clear all", 477., 456., 127.),
-                button(SEARCH, "Search", 357., 264., 91.),
-                button(PREV, "Back", 450., 264., 73.),
-                button(NEXT, "Next", 525., 264., 79.),
-                button(COUNT, "", 16., 302., 151.),
-                button(SIZE, "", 169., 302., 145.),
-                button(AGE, "", 316., 302., 288.),
-                button(
-                    ALLOW,
-                    "Allow untagged copies until this window closes",
-                    20.,
-                    364.,
-                    580.,
-                ),
-            ];
-            let summary = label("", 20., 237., 580.);
-            summary.setTextColor(Some(&NSColor::secondaryLabelColor()));
+
+            let list = rect(
+                24.,
+                find - 14. - ROW * PAGE as f64,
+                W - 48.,
+                ROW * PAGE as f64,
+            );
+            ui::group(&root, list);
+            for i in 1..PAGE {
+                ui::line(&root, 40., list.origin.y + ROW * i as f64, W - 80.);
+            }
+            let empty = ui::empty(
+                &root,
+                "square.on.square.dashed",
+                "Nothing to show",
+                "Enable history, then press Capture after a copy.",
+                NSPoint::new(W / 2., list.origin.y + list.size.height / 2.),
+            );
+            let tint = NSColor::secondaryLabelColor();
             let rows = (0..PAGE as isize)
                 .map(|i| {
-                    let y = 198. - i as f64 * 38.;
+                    let y = list.origin.y + list.size.height - ROW * (i + 1) as f64;
+                    let text = rect(72., y + 12., W - 48. - 48. - 128., 18.);
                     Row {
-                        label: label("", 20., y + 6., 321.),
+                        icon: ui::symbol(
+                            &root,
+                            "text.alignleft",
+                            rect(38., y + 9., 24., 24.),
+                            14.,
+                            &tint,
+                        ),
+                        label: ui::text(&root, "", text, 13., Ink::Plain),
                         actions: [
-                            button(PIN + i, "Pin", 346., y, 80.),
-                            button(COPY + i, "Copy", 428., y, 76.),
-                            button(REMOVE + i, "Remove", 506., y, 98.),
+                            bare(PIN + i, "pin", "Pin", right - 112., y + 6.),
+                            bare(COPY + i, "doc.on.doc", "Copy", right - 76., y + 6.),
+                            bare(REMOVE + i, "trash", "Remove", right - 40., y + 6.),
                         ],
                         id: Cell::new(0),
                     }
                 })
                 .collect();
-            let status = label("Off · Nothing has been read.", 20., 12., 582.);
+
+            let below = list.origin.y;
+            let summary = ui::text(
+                &root,
+                "",
+                rect(28., below - 28., W - 180., 16.),
+                11.,
+                Ink::Soft,
+            );
+            let options = rect(24., 74., W - 48., 126.);
+            ui::group(&root, options);
+            for y in [116., 158.] {
+                ui::line(&root, 40., y, W - 80.);
+            }
+            ui::text(&root, "Limits", rect(40., 170., 90., 18.), 13., Ink::Plain);
+            ui::text(
+                &root,
+                "Also exclude",
+                rect(40., 128., 100., 18.),
+                13.,
+                Ink::Plain,
+            );
+            let extra = field(
+                "App IDs, comma separated · com.example.editor",
+                140.,
+                123.,
+                right - 12. - 140.,
+            );
+            let buttons = vec![
+                button(ENABLE, "Enable history", right - 136., H - 80., 136.),
+                button(CAPTURE, "Capture", right - 246., H - 80., 104.),
+                button(CLEAR, "Clear all", right - 104., below - 36., 104.),
+                button(SEARCH, "Search", 410., find - 1., 86.),
+                bare(
+                    PREV,
+                    "chevron.left",
+                    "Previous page",
+                    right - 66.,
+                    find - 1.,
+                ),
+                bare(NEXT, "chevron.right", "Next page", right - 32., find - 1.),
+                button(COUNT, "", right - 12. - 424., 164., 118.),
+                button(SIZE, "", right - 12. - 300., 164., 112.),
+                button(AGE, "", right - 12. - 182., 164., 182.),
+                button(
+                    ALLOW,
+                    "Allow untagged copies until this window closes",
+                    40.,
+                    80.,
+                    W - 80.,
+                ),
+            ];
+            ui::promote(&buttons[CAPTURE as usize - 1]);
+            ui::decorate(&buttons[CAPTURE as usize - 1], "plus", 11.);
+            ui::decorate(&buttons[CLEAR as usize - 1], "trash", 11.);
+            ui::prose(
+                &root,
+                "Only Capture reads the clipboard. Disabling erases all entries and settings. \
+                 Source tags are optional and unverified. Untagged copies use the active app only.",
+                rect(28., 24., W - 56., 36.),
+                11.,
+            );
             Self {
                 panel,
                 buttons,
@@ -855,6 +914,7 @@ mod native {
                 rows,
                 status,
                 summary,
+                empty,
             }
         }
 
@@ -868,6 +928,7 @@ mod native {
             self.summary.setStringValue(ns_string!(""));
             for row in &self.rows {
                 row.label.setStringValue(ns_string!(""));
+                row.icon.setHidden(true);
                 row.id.set(0);
             }
         }
@@ -1046,7 +1107,7 @@ mod native {
             let page = state.page.get().min(pages - 1);
             state.page.set(page);
             let summary = format!(
-                "{} found · Page {} of {}     /     {} saved · {} KiB",
+                "{} found · Page {} of {} · {} saved · {} KiB",
                 hits.len(),
                 page + 1,
                 pages,
@@ -1057,7 +1118,14 @@ mod native {
                 .iter()
                 .skip(page * PAGE)
                 .take(PAGE)
-                .map(|e| (e.id, e.pinned, e.clip.preview()))
+                .map(|e| {
+                    let icon = match &e.clip {
+                        Clip::Text(_) => "text.alignleft",
+                        Clip::Image(..) => "photo",
+                        Clip::Files(_) => "doc",
+                    };
+                    (e.id, e.pinned, icon, e.clip.preview())
+                })
                 .collect();
             let empty = h.entries.is_empty();
             drop(h);
@@ -1091,20 +1159,26 @@ mod native {
             for tag in [COUNT, SIZE, AGE] {
                 ui.button(tag).setEnabled(enabled);
             }
+            for view in &ui.empty {
+                view.setHidden(!previews.is_empty());
+            }
             ui.summary.setStringValue(&NSString::from_str(&summary));
             for (i, row) in ui.rows.iter().enumerate() {
                 let entry = previews.get(i);
                 for action in &row.actions {
                     action.setHidden(entry.is_none());
                 }
-                if let Some((id, pinned, text)) = entry {
+                row.icon.setHidden(entry.is_none());
+                if let Some((id, pinned, icon, text)) = entry {
+                    row.icon.setImage(ui::image(icon, 14.).as_deref());
                     row.id.set(*id);
                     row.label.setStringValue(&NSString::from_str(text));
-                    row.actions[0].setTitle(if *pinned {
-                        ns_string!("Unpin")
+                    let (icon, name) = if *pinned {
+                        ("pin.fill", "Unpin")
                     } else {
-                        ns_string!("Pin")
-                    });
+                        ("pin", "Pin")
+                    };
+                    ui::bare(&row.actions[0], icon, name);
                 } else {
                     row.id.set(0);
                     row.label.setStringValue(ns_string!(""));

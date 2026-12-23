@@ -206,6 +206,13 @@ pub(super) struct Sources {
     power: Option<Power>,
 }
 impl Sources {
+    pub(super) fn earphones(&self) -> Option<String> {
+        self.bluetooth.as_ref()?.first().map(|(_, n)| n.clone())
+    }
+    pub(super) fn has(&self, name: &str) -> bool {
+        let all = self.bluetooth.as_deref().unwrap_or_default();
+        all.iter().any(|(_, n)| n == name)
+    }
     pub(super) fn configure(&mut self) {
         if let Some(s) = self.source.take() {
             s.invalidate()
@@ -223,7 +230,7 @@ impl Sources {
             device(a.id, false)
         }
         self.power = None;
-        if settings::on("PowerHUD")
+        if !settings::on("NoPower")
             && let Some(main) = CFRunLoop::main()
         {
             // SAFETY: source installed on the AppKit thread, context unused.
@@ -236,13 +243,13 @@ impl Sources {
                 }
             }
         }
-        if settings::on("BluetoothHUD") {
+        if !settings::on("NoBluetooth") {
             self.watching_devices = listen(SYSTEM, devices(), true);
             if self.watching_devices {
                 self.bluetooth = bluetooth()
             }
         }
-        if settings::on("AudioHUD") {
+        if !settings::on("NoVolume") {
             self.watching = listen(SYSTEM, route(), true);
             if self.watching {
                 self.refresh(false);
@@ -272,10 +279,10 @@ impl Sources {
 }
 impl Delegate {
     fn signals(&self, power: bool) {
+        let mut accessory = None;
         let change = {
             let mut sources = self.ivars().sources.borrow_mut();
             let audio = sources.refresh(power);
-            let mut accessory = None;
             if !power
                 && DEVICES_CHANGED.swap(false, Ordering::Relaxed)
                 && sources.watching_devices
@@ -284,12 +291,25 @@ impl Delegate {
                 accessory = sources
                     .bluetooth
                     .as_ref()
-                    .and_then(|old| nox::signals::bluetooth_change(old, &next));
+                    .and_then(|old| nox::signals::bluetooth_change(old, &next))
+                    // Headsets appear once per direction, with one name.
+                    .filter(|(_, name, here)| *here > 0. || !next.iter().any(|(_, n)| n == name));
                 sources.bluetooth = Some(next);
             }
-            audio.or(accessory)
+            audio
         };
+        if let Some((_, name, here)) = accessory {
+            if here > 0. {
+                self.arrive(name)
+            } else {
+                self.leave(name)
+            }
+            return;
+        }
         if let Some((title, name, value)) = change {
+            if title == "Audio output" && self.ivars().ears.quiet() {
+                return;
+            }
             self.ivars().deck.borrow_mut().notice(
                 controller::now(),
                 title,

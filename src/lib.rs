@@ -69,7 +69,8 @@ impl Screen {
             return None;
         }
         let open = Size {
-            w: (closed.w + 96.).max(368.).min(limit),
+            // Room for the widest wing on each side of the camera.
+            w: (closed.w + 176.).max(368.).min(limit),
             h: (closed.h + scene::LANE).min(h - (self.top - top)),
         };
         Some(Layout {

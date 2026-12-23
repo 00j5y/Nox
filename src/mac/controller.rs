@@ -1,13 +1,13 @@
 use super::*;
 use nox::timing::{Display, meeting_deadline, next_update};
 use nox::{
-    activity::{NoticeKind, duration, fraction},
+    activity::{Lock, NoticeKind, duration, fraction},
     icon::Icon,
     scene::{self, Face, GLOW, MINT, PEACH, Stat},
+    wing,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use surface::Badge;
 
 pub(super) fn now() -> u64 {
     // Darwin CLOCK_MONOTONIC includes sleep. Never switch time domains if a
@@ -95,7 +95,7 @@ define_class!(
                     }
                     if i.ivars().surface.as_ref().is_some_and(Surface::is_short){return}
                     let p=event.locationInWindow();
-                    let card=face(&d.ivars().deck.borrow(),now(),false,&d.ivars().media);
+                    let card=face(&d.ivars().deck.borrow(),now(),false,d.ivars());
                     if let Some(action)=scene::hit(self.frame().size.width,&card,p.x,p.y){d.act(action)}
                 }
             });
@@ -134,9 +134,14 @@ fn drop_face() -> Face {
     )
 }
 
-fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
+fn face(deck: &Deck, t: u64, notice: bool, app: &AppData) -> Face {
     use Page::*;
     if notice && let Some(b) = &deck.banner {
+        if b.kind == NoticeKind::Pods
+            && let Some(pods) = &*app.ears.pods.borrow()
+        {
+            return Face::pods(pods, app.ears.here.get());
+        }
         return Face::alert(&b.title, &b.detail, b.ratio);
     }
     let new = |title: &str, detail: &str, ratio, color| {
@@ -154,6 +159,7 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
             let today = date(ns_string!("EEEE, d MMMM"), 0.);
             let mut f = new(&hour(0.), &today, 0., GLOW);
             f.stats.extend(battery());
+            f.stats.extend(app.ears.summary());
             f
         }
         Focus
@@ -206,7 +212,7 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
                 }
                 f
             } else {
-                let status = media.status.get();
+                let status = app.media.status.get();
                 let detail = if status.is_empty() {
                     "Choose a player in the Nox menu"
                 } else {
@@ -251,30 +257,6 @@ fn battery() -> Option<Stat> {
     signals::battery().map(|p| Stat::battery(p.percent, p.ac))
 }
 
-fn badge(deck: &Deck, t: u64) -> Badge {
-    let page = deck.compact(t);
-    let (text, icon, color) = match page {
-        Some(Page::Focus) => (
-            duration(deck.remaining(t).div_ceil(1000) * 1000),
-            Icon::Moon,
-            GLOW,
-        ),
-        Some(Page::Watch) => (duration(deck.watch.value(t)), Icon::Stopwatch, PEACH),
-        Some(Page::Music) => ("Playing".into(), Icon::Note, MINT),
-        Some(Page::Agenda) => ("Soon".into(), Icon::Calendar, PEACH),
-        _ => {
-            let Some(j) = deck.jobs.visible(t) else {
-                return Badge::default();
-            };
-            (format!("{}%", j.percent), Icon::Transfer, MINT)
-        }
-    };
-    Badge {
-        text,
-        icon: Some(icon),
-        color,
-    }
-}
 impl Delegate {
     pub(super) fn act(&self, a: Action) {
         let t = now();
@@ -348,7 +330,12 @@ impl Delegate {
         let wall = wall_ms();
         deck.meeting = calendar::next_event()
             .and_then(|(title, s)| Some((title, meeting_deadline(s, wall, t)?)));
+        let opening = matches!(deck.lock, Lock::Opening(_));
         deck.advance(t);
+        let lock = deck.lock;
+        if opening && lock == Lock::Off {
+            self.lower(0.9)
+        }
         if settings::on("Quiet")
             && deck
                 .banner
@@ -371,35 +358,34 @@ impl Delegate {
                 }
             }
         }
-        let mut compact_visible = false;
+        let mut resting = false;
         let badges = !settings::on("NoBadge");
-        let value = if badges {
-            badge(&deck, t)
-        } else {
-            Badge::default()
-        };
+        let beside = wing::current(&deck, t, badges);
+        let glance = deck.banner.as_ref().and_then(wing::glance);
         let mut active = false;
         let reduced = motion_reduced();
         let mut regular = None;
         for island in data.islands.borrow().iter() {
             let d = island.ivars();
             let Some(surface) = &d.surface else { continue };
-            let hud = deck.banner.is_some();
+            // Short news stays beside the camera when the screen has room for it.
+            let short = glance.as_ref().is_some_and(|w| surface.fits(w));
+            let hud = deck.banner.is_some() && !short && lock == Lock::Off;
             island.send(if hud { Event::ShowHud } else { Event::ClearHud });
             let state = d.state.get();
             let open = state.expanded();
             CATransaction::begin();
             CATransaction::setDisableActions(true);
-            compact_visible |= !open && surface.supports_badge();
-            if surface.compact(&value, open) && !open {
-                d.resize(false)
+            resting |= !open;
+            if surface.wings(beside.clone(), open, &data.media, reduced, false) && !open {
+                island.settle(reduced)
             }
             match state {
                 // A cancelled drop leaves with the card it came with.
                 State::Leaving if surface.is_short() => surface.paint(Some(&drop_face()), reduced),
                 State::Expanded | State::Leaving => {
                     active = true;
-                    let card = regular.get_or_insert_with(|| face(&deck, t, false, &data.media));
+                    let card = regular.get_or_insert_with(|| face(&deck, t, false, data));
                     if let Some(canvas) = &d.canvas {
                         canvas.setAccessibilityLabel(Some(&NSString::from_str(&format!(
                             "Nox · {} · {} · {}",
@@ -412,7 +398,7 @@ impl Delegate {
                     surface.paint(Some(card), reduced);
                 }
                 State::Dragging => surface.paint(Some(&drop_face()), reduced),
-                State::Hud => surface.paint(Some(&face(&deck, t, true, &data.media)), reduced),
+                State::Hud => surface.paint(Some(&face(&deck, t, true, data)), reduced),
                 _ if !d.closing.get() => surface.paint(None, reduced),
                 _ => {}
             }
@@ -420,7 +406,7 @@ impl Delegate {
         }
         let display = Display {
             card: active,
-            badge: compact_visible && badges,
+            badge: resting && badges,
             stats: !settings::on("NoStats"),
             saving: settings::on("SavePower"),
         };

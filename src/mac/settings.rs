@@ -1,4 +1,5 @@
 //! Native, lazy settings. All controls share the delegate's main-thread lifetime.
+use super::ui::{self, Ink, rect};
 use super::*;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 // Display numbers are only used while attached, never persisted across launches.
@@ -8,129 +9,295 @@ pub(super) fn screen_id(screen: &NSScreen) -> Option<u32> {
         .objectForKey(ns_string!("NSScreenNumber"))?;
     Some(id.downcast_ref::<NSNumber>()?.unsignedIntValue()).filter(|v| *v != 0)
 }
-const PANES: [(&str, &str, &str); 14] = [
-    (
+struct Pane {
+    name: &'static str,
+    icon: (&'static str, &'static str),
+    excerpt: &'static str,
+}
+const fn pane(
+    name: &'static str,
+    symbol: &'static str,
+    color: &'static str,
+    excerpt: &'static str,
+) -> Pane {
+    Pane {
+        name,
+        icon: (symbol, color),
+        excerpt,
+    }
+}
+const PANES: [Pane; 14] = [
+    pane(
         "General",
-        "Welcome to Nox",
-        "Hover to expand. Click a title to change cards.",
+        "gearshape.fill",
+        ui::GRAY,
+        "Hover to open. Click a tab to change cards.",
     ),
-    (
+    pane(
         "Appearance",
-        "Shape & size",
-        "Nox keeps the camera area clear on each screen.",
+        "paintbrush.fill",
+        ui::BLUE,
+        "The camera area stays clear on every screen.",
     ),
-    (
+    pane(
         "Animations",
-        "Motion",
-        "System Reduce Motion always takes priority.",
+        "sparkles",
+        ui::VIOLET,
+        "The Reduce Motion setting of macOS always wins.",
     ),
-    (
+    pane(
         "Media",
-        "Now playing",
+        "music.note",
+        ui::PINK,
         "Connect a running player for this session only.",
     ),
-    (
+    pane(
         "Live Activities",
-        "At a glance",
-        "Meetings take priority in the last five minutes.",
+        "timer",
+        ui::ORANGE,
+        "Meetings come first in their last five minutes.",
     ),
-    (
-        "System HUD",
-        "System feedback",
-        "These alerts appear alongside the macOS indicators.",
+    pane(
+        "System Alerts",
+        "bell.badge.fill",
+        ui::RED,
+        "Short news appears beside the camera.",
     ),
-    (
+    pane(
         "File Shelf",
-        "Drop & share",
-        "Drag files onto the island. Originals stay in place.",
+        "tray.full.fill",
+        ui::TEAL,
+        "Drag files onto the notch. Originals stay in place.",
     ),
-    (
+    pane(
         "Clipboard",
-        "Capture on demand",
+        "doc.on.clipboard.fill",
+        ui::INDIGO,
         "Off at launch. Only Capture reads the clipboard.",
     ),
-    (
+    pane(
         "Calendar",
-        "Your schedule",
+        "calendar",
+        ui::RED,
         "Connect from the calendar window to allow access.",
     ),
-    (
+    pane(
         "Displays",
-        "Choose your screens",
-        "Virtual islands can appear on displays without a notch.",
+        "display.2",
+        ui::BLUE,
+        "Choose the screens that show Nox.",
     ),
-    (
+    pane(
         "Performance",
-        "Energy & diagnostics",
-        "System samples stop when the card is hidden.",
+        "speedometer",
+        ui::TEAL,
+        "Figures are only read while their card is open.",
     ),
-    (
+    pane(
         "Privacy",
-        "Private by default",
-        "No telemetry, account or cloud service required.",
+        "hand.raised.fill",
+        ui::BLUE,
+        "No telemetry, no account, no cloud service.",
     ),
-    (
-        "Advanced",
-        "Menu shortcuts",
-        "These shortcuts work inside the Nox menu.",
+    pane(
+        "Shortcuts",
+        "command",
+        ui::GRAY,
+        "These keys work inside the Nox menu.",
     ),
-    ("About & License", "Nox", "Less memory. More magic."),
+    pane(
+        "About",
+        "moon.stars.fill",
+        ui::VIOLET,
+        "Less memory. More magic.",
+    ),
 ];
-const OPTIONS: &[(usize, &str, &str)] = &[
-    (
+struct Choice {
+    pane: usize,
+    key: &'static str,
+    title: &'static str,
+    detail: &'static str,
+}
+impl Choice {
+    /// Keys that start with these words store the opposite of the switch, so
+    /// that the best default is an absent key.
+    fn inverted(&self) -> bool {
+        ["No", "Skip", "Hide", "Quiet"]
+            .iter()
+            .any(|p| self.key.starts_with(p))
+    }
+}
+const fn choice(
+    pane: usize,
+    key: &'static str,
+    title: &'static str,
+    detail: &'static str,
+) -> Choice {
+    Choice {
+        pane,
+        key,
+        title,
+        detail,
+    }
+}
+const OPTIONS: &[Choice] = &[
+    choice(0, "Login", "Open at login", "Nox starts with your Mac"),
+    choice(
+        0,
+        "SkipIntro",
+        "Welcome animation",
+        "A short greeting when Nox starts",
+    ),
+    choice(
+        0,
+        "Instant",
+        "Open without delay",
+        "Skip the short wait before the notch opens",
+    ),
+    choice(
+        0,
+        "NoTouch",
+        "Trackpad feedback",
+        "A light tap when the notch opens",
+    ),
+    choice(
+        1,
+        "NoBadge",
+        "Content beside the camera",
+        "Music, timers and meetings at a glance",
+    ),
+    choice(
+        1,
+        "Wide",
+        "Wider cards",
+        "426 points when the screen has room",
+    ),
+    choice(
+        1,
+        "Tall",
+        "Taller virtual notch",
+        "30 points, for screens without a camera",
+    ),
+    choice(2, "Fast", "Faster spring", "Shorter, firmer movements"),
+    choice(2, "Still", "Reduce motion", "Cards appear without movement"),
+    choice(
+        3,
+        "NoArtwork",
+        "Album artwork",
+        "Read from Apple Music, kept in memory only",
+    ),
+    choice(
+        4,
+        "MusicFirst",
+        "Music before timers",
+        "When both run at the same time",
+    ),
+    choice(
+        4,
+        "Quiet",
+        "Alert at the end of a session",
+        "The notch opens for a few seconds",
+    ),
+    choice(
         4,
         "LocalEvents",
-        "Accept local progress reports from other apps",
+        "Progress from other apps",
+        "Accept reports sent on this Mac",
     ),
-    (0, "Login", "Open Nox at login"),
-    (0, "SkipIntro", "Skip the welcome animation"),
-    (0, "Instant", "Open immediately on hover"),
-    (1, "Wide", "Wide island · 426 pt when space allows"),
-    (1, "Tall", "Taller virtual notch · 30 pt"),
-    (1, "NoBadge", "Hide the compact activity badge"),
-    (2, "Fast", "Faster spring"),
-    (2, "Still", "Reduce motion in Nox"),
-    (3, "Artwork", "Local artwork from Apple Music"),
-    (4, "MusicFirst", "Prioritize music over timers"),
-    (4, "Quiet", "Hide session completion banners"),
-    (5, "PowerHUD", "Charging and low battery alerts"),
-    (
+    choice(
         5,
-        "BluetoothHUD",
-        "Bluetooth audio devices, including AirPods",
+        "NoLock",
+        "Padlock",
+        "Closes with your Mac, opens when you unlock it",
     ),
-    (5, "AudioHUD", "Volume, mute and output changes"),
-    (6, "NoDrop", "Disable dropping onto the island"),
-    (
+    choice(
+        5,
+        "NoBluetooth",
+        "AirPods and headphones",
+        "Battery levels when they connect",
+    ),
+    choice(5, "NoPower", "Charging", "Power adapter and low battery"),
+    choice(
+        5,
+        "NoVolume",
+        "Volume",
+        "Level, mute and output, along with the macOS indicator",
+    ),
+    choice(
+        6,
+        "NoDrop",
+        "Drop files on the notch",
+        "The shelf keeps references until you quit",
+    ),
+    choice(
         8,
         "CalendarAtLaunch",
-        "Load upcoming events at launch if authorized",
+        "Load events at launch",
+        "Only if you already allowed access",
     ),
-    (9, "MainOnly", "Use only the primary display"),
-    (9, "HideVirtual", "Hide virtual notches"),
-    (10, "SavePower", "Energy saver · fewer live updates"),
-    (10, "NoStats", "Disable CPU, RAM and network sampling"),
-    (11, "Redact", "Hide event names on the island"),
-    (12, "NoKeys", "Disable page shortcuts"),
-    (12, "Letters", "Use letters instead of digits"),
+    choice(
+        9,
+        "HideVirtual",
+        "Virtual notch",
+        "On screens without a camera",
+    ),
+    choice(
+        9,
+        "MainOnly",
+        "Main display only",
+        "Hide Nox on every other screen",
+    ),
+    choice(
+        10,
+        "SavePower",
+        "Energy saver",
+        "Fewer live updates, still sound bars",
+    ),
+    choice(
+        10,
+        "NoStats",
+        "System figures",
+        "Processor, memory and network",
+    ),
+    choice(
+        11,
+        "Redact",
+        "Hide event names",
+        "The notch only says that something is next",
+    ),
+    choice(
+        12,
+        "NoKeys",
+        "Page shortcuts",
+        "One key for each card of the menu",
+    ),
+    choice(
+        12,
+        "Letters",
+        "Letters instead of digits",
+        "T  F  S  M  Y  A  in place of  1 to 6",
+    ),
 ];
-const LINKS: &[(usize, &str, isize)] = &[
-    (0, "Replay welcome", 8),
-    (2, "Preview motion", 8),
-    (3, "Connect Apple Music", 5),
-    (3, "Connect Spotify", 6),
-    (3, "Disconnect player", 7),
-    (4, "Focus for 25 minutes", 9),
-    (4, "Show stopwatch", 10),
-    (6, "Open File Shelf", 4),
-    (7, "Open Clipboard", 0),
-    (7, "Clear & disable history", 1),
-    (8, "Open Calendar", 2),
-    (8, "Clear & disable calendar", 3),
-    (10, "Show system card", 11),
-    (11, "Disconnect player", 7),
-    (11, "Clear & disable history", 1),
-    (11, "Clear & disable calendar", 3),
+/// Pane, row title, button, tool.
+const LINKS: &[(usize, &str, &str, isize)] = &[
+    (0, "Welcome animation", "Replay", 8),
+    (2, "See the current motion", "Preview", 8),
+    (3, "Apple Music", "Connect", 5),
+    (3, "Spotify", "Connect", 6),
+    (3, "Current player", "Disconnect", 7),
+    (4, "Focus for 25 minutes", "Start", 9),
+    (4, "Stopwatch", "Show", 10),
+    (6, "File Shelf", "Open", 4),
+    (7, "Clipboard history", "Open", 0),
+    (7, "Forget everything", "Clear & disable", 1),
+    (8, "Schedule", "Open", 2),
+    (8, "Forget events", "Clear & disable", 3),
+    (10, "System card", "Show", 11),
+    (11, "Music player", "Disconnect", 7),
+    (11, "Clipboard history", "Clear & disable", 1),
+    (11, "Calendar", "Clear & disable", 3),
+    #[cfg(feature = "distribution")]
+    (13, "License", "Import…", 12),
 ];
 pub(super) fn shortcut(i: usize) -> &'static str {
     if on("NoKeys") {
@@ -149,26 +316,80 @@ pub(super) fn on(key: &str) -> bool {
     }
     NSUserDefaults::standardUserDefaults().boolForKey(&NSString::from_str(key))
 }
-fn bounds(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+const W: f64 = 720.;
+const H: f64 = 540.;
+const SIDE: f64 = 204.;
+
+/// Rows of one group, from top to bottom.
+struct Rows<'a> {
+    view: &'a NSView,
+    y: f64,
+    height: f64,
+    first: bool,
 }
-fn label(v: &NSView, title: &str, y: f64, size: f64) {
-    let text = NSTextField::labelWithString(&NSString::from_str(title), v.mtm());
-    text.setFrame(bounds(213., y, 360., size + 9.));
-    if size > 12. {
-        text.setFont(Some(&NSFont::boldSystemFontOfSize(size)))
-    } else {
-        text.setFont(Some(&NSFont::systemFontOfSize(size)));
-        text.setTextColor(Some(&NSColor::secondaryLabelColor()));
+const LEFT: f64 = SIDE + 24.;
+const WIDTH: f64 = W - LEFT - 24.;
+impl<'a> Rows<'a> {
+    fn new(view: &'a NSView, top: f64, count: usize, height: f64) -> Self {
+        let total = height * count as f64;
+        ui::group(view, rect(LEFT, top - total, WIDTH, total));
+        Self {
+            view,
+            y: top,
+            height,
+            first: true,
+        }
     }
-    v.addSubview(&text);
+    /// Returns the vertical middle of the new row.
+    fn add(&mut self, title: &str, detail: &str, control: f64) -> f64 {
+        let h = self.height;
+        if !std::mem::take(&mut self.first) {
+            ui::line(self.view, LEFT + 16., self.y, WIDTH - 32.);
+        }
+        self.y -= h;
+        let middle = self.y + h / 2.;
+        let (x, w) = (LEFT + 16., WIDTH - 32. - control);
+        let text = |value: &str, y, h, size, ink| {
+            ui::text(self.view, value, rect(x, y, w, h), size, ink);
+        };
+        if detail.is_empty() {
+            text(title, middle - 9., 18., 13., Ink::Plain);
+        } else {
+            text(title, middle, 18., 13., Ink::Plain);
+            text(detail, middle - 16., 15., 11., Ink::Soft);
+        }
+        middle
+    }
+    fn value(&mut self, title: &str, value: &str) {
+        let y = self.add(title, "", 250.);
+        let frame = rect(LEFT + WIDTH - 266., y - 9., 250., 18.);
+        let text = ui::text(self.view, value, frame, 13., Ink::Soft);
+        text.setAlignment(NSTextAlignment::Right);
+    }
+    fn switch(&mut self, title: &str, detail: &str, state: bool) -> Retained<NSSwitch> {
+        let y = self.add(title, detail, 56.);
+        let b = NSSwitch::new(self.view.mtm());
+        b.setControlSize(NSControlSize::Small);
+        b.sizeToFit();
+        let size = b.frame().size;
+        b.setFrame(rect(
+            LEFT + WIDTH - 14. - size.width,
+            y - size.height / 2.,
+            size.width,
+            size.height,
+        ));
+        b.setState(state as isize);
+        b.setAccessibilityLabel(Some(&NSString::from_str(title)));
+        self.view.addSubview(&b);
+        b
+    }
 }
 impl Delegate {
     pub(super) fn preferences(&self) {
         self.preferences_at(0)
     }
     pub(super) fn preferences_at(&self, index: usize) {
-        let Some(&(category, title, excerpt)) = PANES.get(index) else {
+        let Some(pane) = PANES.get(index) else {
             return;
         };
         self.ivars().pane.set(index);
@@ -177,176 +398,212 @@ impl Delegate {
             let w = unsafe {
                 NSWindow::initWithContentRect_styleMask_backing_defer(
                     NSWindow::alloc(mtm),
-                    bounds(0., 0., 600., 500.),
+                    rect(0., 0., W, H),
                     NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
                     NSBackingStoreType::Buffered,
                     false,
                 )
             };
             unsafe { w.setReleasedWhenClosed(false) };
+            ui::dress(&w);
             w.setDelegate(Some(ProtocolObject::from_ref(self)));
             w.setRestorable(false);
             w.center();
             w
         });
-        win.setTitle(&NSString::from_str(&format!("Nox   ·   {category}")));
-        let v = NSView::initWithFrame(NSView::alloc(mtm), bounds(0., 0., 600., 500.));
-        let button = |name: &str, tag: isize, x: f64, y: f64, w: f64, selected: bool| {
-            let b = unsafe {
-                NSButton::buttonWithTitle_target_action(
-                    &NSString::from_str(name),
-                    Some(self),
-                    Some(sel!(noxSection:)),
-                    mtm,
-                )
-            };
-            b.setTag(tag);
-            b.setFrame(bounds(x, y, w, 29.));
-            if tag < 100 {
-                b.setAlignment(NSTextAlignment::Left);
-                b.setBordered(selected);
-                if selected {
-                    b.setContentTintColor(Some(&NSColor::systemPurpleColor()))
-                }
-            }
-            v.addSubview(&b);
-        };
-        let sidebar = NSView::initWithFrame(NSView::alloc(mtm), bounds(0., 0., 182., 500.));
-        sidebar.setWantsLayer(true);
-        if let Some(layer) = sidebar.layer() {
-            layer.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.5, 0.09).CGColor()));
+        win.setTitle(&NSString::from_str(&format!("Nox · {}", pane.name)));
+        let v = ui::glass(mtm, W, H);
+        self.sidebar(&v, index);
+        ui::header(
+            &v,
+            pane.icon,
+            pane.name,
+            pane.excerpt,
+            rect(LEFT, H - 86., WIDTH, 42.),
+        );
+        let mut top = H - 110.;
+        if index == 13 {
+            top = self.about(&v, top);
         }
-        v.addSubview(&sidebar);
-        for (i, (name, _, _)) in PANES.iter().enumerate() {
-            button(
-                name,
-                i as isize,
-                18.,
-                452. - 32. * i as f64,
-                146.,
-                i == index,
-            );
-        }
-        label(&v, category, 444., 12.);
-        label(&v, title, 401., 26.);
-        label(&v, excerpt, 373., 12.);
-        let mut y = 317.;
-        for (i, &(section, key, name)) in OPTIONS.iter().enumerate() {
-            if section != index {
-                continue;
+        let count = OPTIONS.iter().filter(|c| c.pane == index).count();
+        if count > 0 {
+            let mut rows = Rows::new(&v, top, count, 48.);
+            for (i, c) in OPTIONS.iter().enumerate().filter(|(_, c)| c.pane == index) {
+                let b = rows.switch(c.title, c.detail, on(c.key) != c.inverted());
+                b.setTag(i as isize);
+                self.wire(&b, sel!(noxPref:));
             }
-            let b = unsafe {
-                NSButton::checkboxWithTitle_target_action(
-                    &NSString::from_str(name),
-                    Some(self),
-                    Some(sel!(noxPref:)),
-                    mtm,
-                )
-            };
-            b.setTag(i as isize);
-            b.setFrame(bounds(213., y, 360., 26.));
-            b.setState(on(key) as isize);
-            v.addSubview(&b);
-            y -= 36.;
+            top = rows.y - 16.;
         }
-        y -= 18.;
-        for &(section, name, tag) in LINKS {
-            if section == index {
-                button(name, 100 + tag, 209., y, 225., false);
-                y -= 38.;
-            }
+        if index == 9 {
+            top = self.displays(&v, top);
         }
-        #[cfg(feature = "distribution")]
-        if index == 13 && distribution::available() {
-            button("Import license…", 112, 209., y, 225., false);
-        }
-        let notes = match index {
-            3 | 5 => {
-                let mut lines = vec![format!(
-                    "Output  ·  {}",
-                    signals::audio_label().unwrap_or_else(|| "Unavailable".into())
-                )];
-                if index == 3 {
-                    lines.push(
-                        match (
-                            media::running(Player::Music),
-                            media::running(Player::Spotify),
-                        ) {
-                            (true, true) => "Music and Spotify are open",
-                            (true, false) => "Music is open",
-                            (false, true) => "Spotify is open",
-                            _ => "Open Music or Spotify first",
-                        }
-                        .to_owned(),
-                    );
-                }
-                lines
-            }
-            6 => vec!["Up to 128 references, cleared when Nox quits.".into()],
-            7 => vec!["History stays in memory. Pins also expire.".into()],
-            8 => vec!["Today and tomorrow · Read only".into()],
-            9 => {
-                let screens = NSScreen::screens(mtm);
-                for i in 0..screens.count().min(7) {
-                    let screen = screens.objectAtIndex(i);
-                    let Some(id) = screen_id(&screen) else {
-                        continue;
-                    };
-                    let text = format!(
-                        "{}   ·   {}×",
-                        screen.localizedName(),
-                        screen.backingScaleFactor()
-                    );
-                    // SAFETY: the retained app delegate implements noxDisplay:.
-                    let b = unsafe {
-                        NSButton::checkboxWithTitle_target_action(
-                            &NSString::from_str(&text),
-                            Some(self),
-                            Some(sel!(noxDisplay:)),
-                            mtm,
-                        )
-                    };
-                    b.setFrame(bounds(213., y, 360., 24.));
-                    y -= 26.;
-                    b.setTag(id as isize);
-                    let primary = on("MainOnly");
-                    let supported = geometry(&screen, virtual_enabled()).is_some();
-                    b.setEnabled(!primary && supported);
-                    let enabled = if primary {
-                        i == 0
-                    } else {
-                        !self.ivars().hidden_displays.borrow().contains(&id)
-                    };
-                    b.setState((enabled && supported) as isize);
-                    v.addSubview(&b);
-                }
-                vec!["Individual choices last until disconnect or quit.".into()]
-            }
-            10 => vec!["Energy saver pauses the playback animation.".into()],
-            12 => vec!["Digits   1  2  3  4  5  6     /     Letters   T  F  S  M  Y  A".into()],
-            13 => vec![
-                format!("Developer build   ·   {}", env!("CARGO_PKG_VERSION")),
-                #[cfg(not(feature = "distribution"))]
-                "Local testing only. No license required.".into(),
+        let count = LINKS.iter().filter(|l| l.0 == index).count();
+        if count > 0 {
+            let mut rows = Rows::new(&v, top, count, 44.);
+            for &(_, title, name, tag) in LINKS.iter().filter(|l| l.0 == index) {
                 #[cfg(feature = "distribution")]
-                distribution::status().into(),
-                #[cfg(feature = "distribution")]
-                if self.ivars().receipt_rejected.get() {
-                    "Import failed. Existing receipt unchanged."
-                } else {
-                    ""
+                if tag == 12 && !distribution::available() {
+                    rows.value(title, "Not available in this build");
+                    continue;
                 }
-                .into(),
-                "Automatic updates are off in this build.".into(),
-            ],
-            _ => vec![],
+                let y = rows.add(title, "", 170.);
+                let b = self.button(name, 100 + tag);
+                b.sizeToFit();
+                let w = b.frame().size.width.max(84.);
+                b.setFrame(rect(LEFT + WIDTH - 12. - w, y - 15., w, 30.));
+                b.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title}, {name}"))));
+                v.addSubview(&b);
+            }
+            top = rows.y - 16.;
+        }
+        if matches!(index, 3 | 5) {
+            let output = signals::audio_label().unwrap_or_else(|| "Unavailable".into());
+            let mut rows = Rows::new(&v, top, if index == 3 { 2 } else { 1 }, 40.);
+            rows.value("Sound output", &output);
+            if index == 3 {
+                rows.value(
+                    "Open now",
+                    match (
+                        media::running(Player::Music),
+                        media::running(Player::Spotify),
+                    ) {
+                        (true, true) => "Music and Spotify",
+                        (true, false) => "Music",
+                        (false, true) => "Spotify",
+                        _ => "No player",
+                    },
+                );
+            }
+            top = rows.y - 16.;
+        }
+        let note = match index {
+            5 => "Nox adds to the macOS indicators, it does not replace them.",
+            6 => "Up to 128 references, cleared when Nox quits.",
+            7 => "History stays in memory only. Pinned entries expire too.",
+            8 => "Today and tomorrow, read only.",
+            9 => "Choices for one screen last until it is disconnected or Nox quits.",
+            11 => "Titles, files and copies stay in memory on this Mac.",
+            12 => "Open the menu from the moon in the menu bar, then press a key.",
+            _ => "",
         };
-        for (i, note) in notes.iter().enumerate() {
-            label(&v, note, 52. + 23. * (notes.len() - 1 - i) as f64, 12.);
+        if !note.is_empty() {
+            let frame = rect(LEFT + 16., top - 26., WIDTH - 32., 30.);
+            ui::prose(&v, note, frame, 11.);
         }
         win.setContentView(Some(&v));
         NSApplication::sharedApplication(mtm).activate();
         win.makeKeyAndOrderFront(None);
+    }
+    fn wire(&self, control: &NSControl, action: Sel) {
+        // SAFETY: the app delegate outlives its windows. Its selectors take one sender.
+        unsafe {
+            control.setTarget(Some(self));
+            control.setAction(Some(action));
+        }
+    }
+    fn button(&self, name: &str, tag: isize) -> Retained<NSButton> {
+        // SAFETY: same target and lifetime as `wire`.
+        let b = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(name),
+                Some(self),
+                Some(sel!(noxSection:)),
+                self.mtm(),
+            )
+        };
+        b.setTag(tag);
+        b
+    }
+    fn sidebar(&self, v: &NSView, index: usize) {
+        ui::material(v, rect(0., 0., SIDE, H), NSVisualEffectMaterial::Sidebar);
+        ui::fill(
+            v,
+            rect(SIDE, 0., 1., H),
+            0.,
+            &NSColor::colorWithWhite_alpha(1., 0.07),
+            None,
+        );
+        for (i, pane) in PANES.iter().enumerate() {
+            let y = H - 80. - 32. * i as f64;
+            if i == index {
+                ui::fill(
+                    v,
+                    rect(10., y, SIDE - 20., 30.),
+                    8.,
+                    &NSColor::colorWithWhite_alpha(1., 0.12),
+                    None,
+                );
+            }
+            ui::tile(v, pane.icon.0, pane.icon.1, 18., y + 4., 22.);
+            ui::text(
+                v,
+                pane.name,
+                rect(49., y + 6.5, SIDE - 64., 17.),
+                13.,
+                if i == index { Ink::Strong } else { Ink::Plain },
+            );
+            let b = self.button(pane.name, i as isize);
+            b.setTransparent(true);
+            b.setFrame(rect(10., y, SIDE - 20., 30.));
+            v.addSubview(&b);
+        }
+    }
+    fn about(&self, v: &NSView, top: f64) -> f64 {
+        if let Some(icon) = NSApplication::sharedApplication(self.mtm()).applicationIconImage() {
+            let side = 112.;
+            let frame = rect(LEFT + (WIDTH - side) / 2., top - side, side, side);
+            let logo = NSImageView::initWithFrame(NSImageView::alloc(self.mtm()), frame);
+            logo.setImage(Some(&icon));
+            v.addSubview(&logo);
+        }
+        let mut rows = Rows::new(v, top - 130., 3, 40.);
+        rows.value("Version", env!("CARGO_PKG_VERSION"));
+        rows.value("Updates", "Manual in this build");
+        #[cfg(not(feature = "distribution"))]
+        rows.value("License", "Not needed for local use");
+        #[cfg(feature = "distribution")]
+        rows.value(
+            "License",
+            if self.ivars().receipt_rejected.get() {
+                "Import failed, receipt unchanged"
+            } else {
+                distribution::status()
+            },
+        );
+        rows.y - 16.
+    }
+    fn displays(&self, v: &NSView, top: f64) -> f64 {
+        let list = NSScreen::screens(self.mtm());
+        let screens: Vec<_> = (0..list.count().min(5))
+            .map(|i| list.objectAtIndex(i))
+            .enumerate()
+            .filter_map(|(i, s)| Some((i, screen_id(&s)?, s)))
+            .collect();
+        if screens.is_empty() {
+            return top;
+        }
+        let primary = on("MainOnly");
+        let mut rows = Rows::new(v, top, screens.len(), 48.);
+        for (i, id, screen) in screens {
+            let layout = geometry(&screen, virtual_enabled());
+            let detail = match &layout {
+                Some(l) if l.physical => "Camera notch",
+                Some(_) => "Virtual notch",
+                None => "Not shown on this screen",
+            };
+            let shown = if primary {
+                i == 0
+            } else {
+                !self.ivars().hidden_displays.borrow().contains(&id)
+            };
+            let name = screen.localizedName().to_string();
+            let b = rows.switch(&name, detail, shown && layout.is_some());
+            b.setTag(id as isize);
+            b.setEnabled(!primary && layout.is_some());
+            self.wire(&b, sel!(noxDisplay:));
+        }
+        rows.y - 16.
     }
     pub(super) fn tool_action(&self, tag: isize) {
         match tag {
@@ -389,11 +646,12 @@ impl Delegate {
             island.send(Event::Peek)
         }
     }
-    pub(super) fn preference(&self, b: &NSButton) {
-        let Some((_, key, _)) = OPTIONS.get(b.tag() as usize) else {
+    pub(super) fn preference(&self, b: &NSSwitch) {
+        let Some(choice) = OPTIONS.get(b.tag() as usize) else {
             return;
         };
-        let set = b.state() != 0;
+        let key = &choice.key;
+        let set = (b.state() != 0) != choice.inverted();
         if *key == "Login" {
             // SAFETY: only register the main bundle on an explicit click.
             unsafe {
@@ -412,7 +670,7 @@ impl Delegate {
         }
         NSUserDefaults::standardUserDefaults().setBool_forKey(set, &NSString::from_str(key));
         self.ivars().deck.borrow_mut().prefer_music = on("MusicFirst");
-        if matches!(*key, "PowerHUD" | "AudioHUD" | "BluetoothHUD") {
+        if matches!(*key, "NoPower" | "NoVolume" | "NoBluetooth") {
             self.ivars().sources.borrow_mut().configure();
         }
         if *key == "CalendarAtLaunch" {
@@ -426,7 +684,7 @@ impl Delegate {
         if *key == "LocalEvents" {
             self.jobs();
         }
-        if *key == "Artwork" {
+        if *key == "NoArtwork" {
             self.ivars().media.cover.take();
             self.transport(None);
         }

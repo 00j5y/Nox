@@ -201,7 +201,7 @@ impl Delegate {
         }
         m.status.set("Connecting…");
         let epoch = m.epoch.get();
-        let cover = settings::on("Artwork");
+        let cover = !settings::on("NoArtwork");
         let work = move || {
             let reply = autoreleasepool(|_| query(p, action, cover));
             dispatch2::DispatchQueue::main().exec_async(move || {
@@ -212,7 +212,7 @@ impl Delegate {
                         if let Some((track, bytes)) = reply {
                             m.cover.replace(
                                 bytes
-                                    .filter(|_| settings::on("Artwork"))
+                                    .filter(|_| !settings::on("NoArtwork"))
                                     .and_then(thumbnail),
                             );
                             d.ivars().deck.borrow_mut().track = Some(track);

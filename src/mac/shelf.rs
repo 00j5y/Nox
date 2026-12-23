@@ -11,6 +11,7 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::cell::{Cell, OnceCell, RefCell};
 
+use super::ui::{self, Ink, rect};
 use nox::files::{LIMIT, merge};
 type File = Retained<NSURL>;
 type Drag = ProtocolObject<dyn NSDraggingInfo>;
@@ -159,6 +160,7 @@ struct ShelfUI {
     files: RefCell<Vec<File>>,
     panel: Retained<NSPanel>,
     table: Retained<NSTableView>,
+    empty: Vec<Retained<NSView>>,
     status: Retained<NSTextField>,
     preview: Retained<NSButton>,
     share: Retained<NSButton>,
@@ -192,8 +194,8 @@ define_class!(
     unsafe impl NSControlTextEditingDelegate for NoxShelf {}
     unsafe impl NSTableViewDelegate for NoxShelf {
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
-        fn cell(&self, _: &NSTableView, column: Option<&NSTableColumn>, row: isize) -> Option<Retained<NSView>> {
-            self.row_label(column, row)
+        fn cell(&self, _: &NSTableView, _: Option<&NSTableColumn>, row: isize) -> Option<Retained<NSView>> {
+            self.row_label(row)
         }
 
         #[unsafe(method(tableViewSelectionDidChange:))]
@@ -288,9 +290,9 @@ define_class!(
     }
 );
 
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-}
+const W: f64 = 540.;
+const H: f64 = 420.;
+const ROW: f64 = 48.;
 
 fn panel(
     mtm: MainThreadMarker,
@@ -413,62 +415,80 @@ impl NoxShelf {
         panel.makeKeyAndOrderFront(None);
     }
 
-    fn row_label(&self, column: Option<&NSTableColumn>, row: isize) -> Option<Retained<NSView>> {
+    fn row_label(&self, row: isize) -> Option<Retained<NSView>> {
         let url = self.ivars().file(row)?;
-        let folder = column?.identifier().isEqualToString(ns_string!("folder"));
-        let text = if folder {
-            url.URLByDeletingLastPathComponent()?.path()?
-        } else {
-            url.lastPathComponent()?
-        };
-        let label = NSTextField::labelWithString(&text, self.mtm());
-        label.setUsesSingleLineMode(true);
-        label.setLineBreakMode(if folder {
-            NSLineBreakMode::ByTruncatingHead
-        } else {
-            NSLineBreakMode::ByTruncatingMiddle
-        });
-        label.setToolTip(url.path().as_deref());
-        if folder {
-            label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        let path = url.path()?;
+        let view = NSView::initWithFrame(NSView::alloc(self.mtm()), rect(0., 0., 480., ROW));
+        view.setToolTip(Some(&path));
+        let picture = NSImageView::initWithFrame(
+            NSImageView::alloc(self.mtm()),
+            rect(8., (ROW - 32.) / 2., 32., 32.),
+        );
+        picture.setImage(Some(&NSWorkspace::sharedWorkspace().iconForFile(&path)));
+        view.addSubview(&picture);
+        let name = url.lastPathComponent()?.to_string();
+        let folder = url.URLByDeletingLastPathComponent()?.path()?;
+        let folder = folder.stringByAbbreviatingWithTildeInPath().to_string();
+        let name = ui::text(&view, &name, rect(50., 23., 420., 18.), 13., Ink::Plain);
+        name.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
+        let place = ui::text(&view, &folder, rect(50., 7., 420., 15.), 11., Ink::Soft);
+        place.setLineBreakMode(NSLineBreakMode::ByTruncatingHead);
+        for label in [name, place] {
+            label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
         }
-        Some(label.into_super().into_super())
+        Some(view)
     }
 
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let panel = panel(mtm, 540., 338., NSWindowStyleMask::empty());
+        let panel = panel(mtm, W, H, NSWindowStyleMask::empty());
         panel.setTitle(ns_string!("File Shelf"));
-        let content = NSView::initWithFrame(NSView::alloc(mtm), rect(0., 0., 540., 338.));
+        ui::dress(&panel);
+        // A drag that starts on a row belongs to the file, not to the window.
+        panel.setMovableByWindowBackground(false);
+        let content = ui::glass(mtm, W, H);
         panel.setContentView(Some(&content));
-        let status = NSTextField::labelWithString(ns_string!(""), mtm);
-        status.setFrame(rect(18., 301., 504., 21.));
-        content.addSubview(&status);
-
-        let scroll =
-            NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(16., 61., 508., 232.));
-        scroll.setBorderType(NSBorderType::BezelBorder);
+        let status = ui::header(
+            &content,
+            ("tray.full.fill", ui::TEAL),
+            "File Shelf",
+            "",
+            rect(24., H - 86., W - 48., 42.),
+        );
+        let list = rect(24., 68., W - 48., H - 176.);
+        ui::group(&content, list);
+        let empty = ui::empty(
+            &content,
+            "tray.and.arrow.down",
+            "Drop files on the notch",
+            "They stay here until you quit. Originals never move.",
+            NSPoint::new(W / 2., 68. + list.size.height / 2.),
+        );
+        let list = rect(30., 74., list.size.width - 12., list.size.height - 12.);
+        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), list);
+        scroll.setBorderType(NSBorderType::NoBorder);
+        scroll.setDrawsBackground(false);
         scroll.setHasVerticalScroller(true);
         scroll.setAutohidesScrollers(true);
-        let table = NSTableView::initWithFrame(NSTableView::alloc(mtm), rect(0., 0., 490., 226.));
+        let table = NSTableView::initWithFrame(
+            NSTableView::alloc(mtm),
+            rect(0., 0., list.size.width, list.size.height),
+        );
         table.setStyle(NSTableViewStyle::Plain);
-        table.setRowHeight(26.);
+        table.setBackgroundColor(&NSColor::clearColor());
+        table.setHeaderView(None);
+        table.setRowHeight(ROW);
+        table.setIntercellSpacing(NSSize::new(0., 2.));
         table.setAllowsMultipleSelection(true);
-        table.setAllowsColumnReordering(false);
+        table.setAccessibilityLabel(Some(ns_string!("Files")));
         table.setColumnAutoresizingStyle(
             NSTableViewColumnAutoresizingStyle::LastColumnOnlyAutoresizingStyle,
         );
         table.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
-        for (id, title, width) in [
-            (ns_string!("file"), ns_string!("Name"), 255.),
-            (ns_string!("folder"), ns_string!("Location"), 225.),
-        ] {
-            let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), id);
-            column.setTitle(title);
-            column.setWidth(width);
-            column.setMinWidth(80.);
-            column.setEditable(false);
-            table.addTableColumn(&column);
-        }
+        let column =
+            NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("file"));
+        column.setWidth(list.size.width - 4.);
+        column.setEditable(false);
+        table.addTableColumn(&column);
         // Never negotiate a move or delete, even with Finder.
         for local in [false, true] {
             table.setDraggingSourceOperationMask_forLocal(NSDragOperation::Copy, local);
@@ -476,20 +496,21 @@ impl NoxShelf {
         scroll.setDocumentView(Some(&table));
         content.addSubview(&scroll);
 
-        let button = |title: &NSString, x: f64, width: f64| {
+        let button = |title: &NSString, icon: &str, x: f64, width: f64| {
             // SAFETY: no action until a live target has been installed.
             let button = unsafe { NSButton::buttonWithTitle_target_action(title, None, None, mtm) };
-            button.setFrame(rect(x, 14., width, 32.));
+            button.setFrame(rect(x, 20., width, 32.));
+            ui::decorate(&button, icon, 12.);
             content.addSubview(&button);
             button
         };
-        let preview = button(ns_string!("Quick Look"), 12., 114.);
+        let preview = button(ns_string!("Quick Look"), "eye", 20., 122.);
         preview.setKeyEquivalent(ns_string!(" "));
         preview.setKeyEquivalentModifierMask(NSEventModifierFlags::empty());
-        let share = button(ns_string!("Share…"), 127., 92.);
+        let share = button(ns_string!("Share…"), "square.and.arrow.up", 144., 104.);
         share.sendActionOn(NSEventMask::LeftMouseDown);
-        let remove = button(ns_string!("Remove"), 332., 94.);
-        let clear = button(ns_string!("Clear All"), 427., 101.);
+        let remove = button(ns_string!("Remove"), "minus.circle", W - 236., 106.);
+        let clear = button(ns_string!("Clear All"), "trash", W - 128., 108.);
         remove.setToolTip(Some(ns_string!(
             "Remove the selection from Nox. Originals stay in place."
         )));
@@ -501,6 +522,7 @@ impl NoxShelf {
             files: RefCell::default(),
             panel,
             table,
+            empty,
             status,
             preview,
             share,
@@ -565,16 +587,18 @@ impl ShelfUI {
         self.share.setEnabled(selected > 0);
         self.remove.setEnabled(selected > 0);
         self.clear.setEnabled(count > 0);
+        for view in &self.empty {
+            view.setHidden(count > 0);
+        }
         if self.checking.get() {
             self.status
                 .setStringValue(ns_string!("Checking preview availability…"));
         } else if count == 0 {
-            self.status.setStringValue(ns_string!(
-                "Drop files on the notch to keep them here until you quit."
-            ));
+            self.status
+                .setStringValue(ns_string!("Nothing on the shelf yet."));
         } else {
             self.status.setStringValue(&NSString::from_str(&format!(
-                "{count} of {LIMIT}  ·  Drag rows to another app to copy."
+                "{count} of {LIMIT} · Drag a row to another app to copy it."
             )));
         }
     }

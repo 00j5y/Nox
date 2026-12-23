@@ -17,6 +17,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use super::{
+    surface,
+    ui::{self, Ink, rect},
+};
 use model::{Event, countdown, meeting, upcoming};
 use nox::agenda as model;
 
@@ -211,23 +215,17 @@ impl NoxAgenda {
             let window = unsafe {
                 NSWindow::initWithContentRect_styleMask_backing_defer(
                     NSWindow::alloc(self.mtm()),
-                    frame(0., 0., 500., 456.),
+                    rect(0., 0., W, H),
                     NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
                     NSBackingStoreType::Buffered,
                     false,
                 )
             };
             // SAFETY: Rust owns the window until disable, including after a close.
-            unsafe {
-                window.setReleasedWhenClosed(false);
-                window.setAppearance(
-                    NSAppearance::appearanceNamed(NSAppearanceNameDarkAqua).as_deref(),
-                );
-            }
+            unsafe { window.setReleasedWhenClosed(false) };
+            ui::dress(&window);
             window.setTitle(ns_string!("Nox · Calendar"));
-            window.setBackgroundColor(Some(&NSColor::blackColor()));
             window.center();
-
             window.setDelegate(Some(ProtocolObject::from_ref(self)));
             window
         })
@@ -478,36 +476,18 @@ fn read_days(id: &Weak<()>, links: bool) -> Option<Vec<Event>> {
     }
 }
 
-fn frame(x: f64, y: f64, width: f64, height: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
-}
-
-fn label(
-    view: &NSView,
-    value: &str,
-    rect: NSRect,
-    size: f64,
-    primary: bool,
-) -> Retained<NSTextField> {
-    let label = NSTextField::labelWithString(&NSString::from_str(value), view.mtm());
-    label.setFrame(rect);
-    label.setUsesSingleLineMode(true);
-    label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    let (font, color) = if primary {
-        (NSFont::boldSystemFontOfSize(size), NSColor::whiteColor())
-    } else {
-        (
-            NSFont::systemFontOfSize(size),
-            NSColor::colorWithSRGBRed_green_blue_alpha(0.78, 0.76, 0.94, 1.),
-        )
-    };
-    label.setFont(Some(&font));
-    label.setTextColor(Some(&color));
-    view.addSubview(&label);
-    label
-}
-
 const PAGE: usize = 6;
+const W: f64 = 520.;
+const H: f64 = 520.;
+
+/// "45 min" or "1 h 30".
+fn length(seconds: u64) -> String {
+    match (seconds / 3600, seconds / 60 % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m:02}"),
+    }
+}
 
 impl NoxAgenda {
     fn render(&self) {
@@ -515,8 +495,8 @@ impl NoxAgenda {
         if !d.open.get() {
             return;
         }
-        let view = NSView::initWithFrame(NSView::alloc(self.mtm()), frame(0., 0., 500., 456.));
-        let button = |title: &str, action, tag, rect| {
+        let view = ui::glass(self.mtm(), W, H);
+        let button = |title: &str, action, tag| {
             // SAFETY: private selectors below take exactly one NSButton sender.
             let b = unsafe {
                 NSButton::buttonWithTitle_target_action(
@@ -526,63 +506,66 @@ impl NoxAgenda {
                     self.mtm(),
                 )
             };
-            b.setFrame(rect);
             b.setTag(tag);
             view.addSubview(&b);
             b
         };
-        label(
+        let banner = ui::header(
             &view,
+            ("calendar", ui::RED),
             "Today & tomorrow",
-            frame(20., 404., 460., 32.),
-            23.,
-            true,
+            "",
+            rect(24., H - 86., W - 48., 42.),
         );
-        let banner = label(&view, "", frame(20., 376., 460., 24.), 14., false);
         d.banner.replace(Some(banner.clone()));
         let status = access();
+        let middle = NSPoint::new(W / 2., 236.);
         if !configured() {
-            banner.setStringValue(ns_string!(
-                "Open the Nox app bundle with calendar access configured."
-            ));
+            banner.setStringValue(ns_string!("Calendar is not available here."));
+            ui::empty(
+                &view,
+                "calendar.badge.exclamationmark",
+                "Open the Nox app",
+                "Calendar access needs the Nox application bundle.",
+                middle,
+            );
         } else if d.waiting.get() {
             banner.setStringValue(ns_string!("Waiting for your decision in macOS…"));
+            ui::empty(
+                &view,
+                "hand.raised",
+                "Your choice",
+                "Answer the macOS message to continue.",
+                middle,
+            );
         } else if status != EKAuthorizationStatus::FullAccess {
             banner.setStringValue(ns_string!("Calendar access is off."));
             let can_request = matches!(
                 status,
                 EKAuthorizationStatus::NotDetermined | EKAuthorizationStatus::WriteOnly
             );
-            let detail = if can_request {
-                "macOS requires full access to read events. Nox only reads them."
+            let (title, detail) = if can_request {
+                (
+                    "See what comes next",
+                    "macOS asks for full access. Nox only reads events, and they stay in \
+                     memory on this Mac.",
+                )
             } else if status == EKAuthorizationStatus::Restricted {
-                "Calendar access is restricted on this Mac."
+                (
+                    "Access is restricted",
+                    "This Mac does not allow apps to read your calendars.",
+                )
             } else {
-                "Allow Nox in System Settings › Privacy & Security › Calendars."
+                (
+                    "Allow Nox in System Settings",
+                    "Privacy & Security, then Calendars. Reopen this window afterwards.",
+                )
             };
-            label(&view, detail, frame(20., 324., 460., 22.), 13., true);
-            label(
-                &view,
-                "Titles, times and meeting links stay in memory on this Mac.",
-                frame(20., 298., 460., 22.),
-                13.,
-                false,
-            );
+            ui::empty(&view, "calendar", title, detail, middle);
             if can_request {
-                button(
-                    "Connect Calendar",
-                    sel!(noxCalendarConnect:),
-                    0,
-                    frame(16., 244., 164., 36.),
-                );
-            } else {
-                label(
-                    &view,
-                    "After changing access, reopen Calendar in Nox.",
-                    frame(20., 258., 460., 22.),
-                    13.,
-                    false,
-                );
+                let b = button("Connect Calendar", sel!(noxCalendarConnect:), 0);
+                b.setFrame(rect(W / 2. - 84., 112., 168., 32.));
+                ui::promote(&b);
             }
         } else {
             let events = d.events.borrow();
@@ -590,57 +573,95 @@ impl NoxAgenda {
             let page = d.page.get().min(pages - 1);
             d.page.set(page);
             let offset = page * PAGE;
+            let time = now();
+            let shown = events.len().saturating_sub(offset).min(PAGE);
+            let (top, height) = (H - 108., 56.);
+            if shown == 0 {
+                ui::empty(
+                    &view,
+                    "sun.max",
+                    "Nothing planned",
+                    "New events appear here on their own.",
+                    middle,
+                );
+            } else {
+                let total = height * shown as f64;
+                ui::group(&view, rect(24., top - total, W - 48., total));
+            }
             for (i, event) in events.iter().skip(offset).take(PAGE).enumerate() {
-                let y = 328. - 54. * i as f64;
-                let width = if event.link.is_some() { 330. } else { 460. };
-                let title = label(
+                let y = top - height * (i + 1) as f64;
+                if i > 0 {
+                    ui::line(&view, 40., y + height, W - 80.);
+                }
+                let past = event.end <= time;
+                let live = !event.all_day && event.start <= time && !past;
+                let ink = if past { Ink::Soft } else { Ink::Strong };
+                let (day, hour) = event.when.split_once(" · ").unwrap_or(("", &event.when));
+                ui::text(&view, hour, rect(40., y + 28., 72., 18.), 13., ink);
+                ui::text(&view, day, rect(40., y + 11., 72., 15.), 11., Ink::Soft);
+                let tint = surface::color(if live {
+                    ui::TEAL
+                } else if past {
+                    ui::GRAY
+                } else {
+                    ui::VIOLET
+                });
+                ui::fill(
+                    &view,
+                    rect(120., y + 12., 3., height - 24.),
+                    1.5,
+                    &tint,
+                    None,
+                );
+                let join = event.link.as_ref().filter(|_| !past);
+                let width = W - 48. - 128. - if join.is_some() { 142. } else { 0. };
+                let title = ui::text(
                     &view,
                     &event.title,
-                    frame(20., y + 14., width, 22.),
-                    15.,
-                    true,
+                    rect(136., y + 28., width, 18.),
+                    13.,
+                    ink,
                 );
                 title.setToolTip(Some(&NSString::from_str(&event.title)));
-                label(
-                    &view,
-                    &event.when,
-                    frame(20., y - 6., width, 20.),
-                    12.,
-                    false,
-                );
-                if let Some((service, _)) = &event.link
-                    && event.end > now()
-                {
-                    button(
-                        &format!("Join · {service}"),
+                let length = length(event.end.saturating_sub(event.start));
+                let detail = match (event.all_day, live) {
+                    (true, _) => "All day".to_owned(),
+                    (_, true) => format!("Now · {length}"),
+                    _ => length,
+                };
+                let frame = rect(136., y + 11., width, 15.);
+                ui::text(&view, &detail, frame, 11., Ink::Soft);
+                if let Some((service, _)) = join {
+                    let b = button(
+                        &format!("Join {service}"),
                         sel!(noxCalendarJoin:),
                         (offset + i) as isize,
-                        frame(356., y - 2., 128., 36.),
                     );
+                    b.setFrame(rect(W - 24. - 146., y + 13., 136., 30.));
+                    ui::decorate(&b, "video.fill", 11.);
+                    if live {
+                        ui::promote(&b)
+                    }
                 }
             }
             if pages > 1 {
-                label(
+                let count = ui::text(
                     &view,
-                    &format!("{} / {pages}", page + 1),
-                    frame(20., 20., 120., 20.),
-                    13.,
-                    false,
+                    &format!("{} of {pages}", page + 1),
+                    rect(W / 2. - 60., 25., 120., 18.),
+                    12.,
+                    Ink::Soft,
                 );
-                button(
-                    "Previous",
-                    sel!(noxCalendarPage:),
-                    -1,
-                    frame(268., 12., 108., 34.),
-                )
-                .setEnabled(page > 0);
-                button(
-                    "Next",
-                    sel!(noxCalendarPage:),
-                    1,
-                    frame(376., 12., 108., 34.),
-                )
-                .setEnabled(page + 1 < pages);
+                count.setAlignment(NSTextAlignment::Center);
+                for (step, icon, name, x, enabled) in [
+                    (-1, "chevron.left", "Previous", W / 2. - 90., page > 0),
+                    (1, "chevron.right", "Next", W / 2. + 62., page + 1 < pages),
+                ] {
+                    let b = button("", sel!(noxCalendarPage:), step);
+                    b.setFrame(rect(x, 20., 28., 28.));
+                    ui::bare(&b, icon, name);
+                    b.setEnabled(enabled);
+                }
             }
         }
         self.window().setContentView(Some(&view));
