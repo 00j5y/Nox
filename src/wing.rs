@@ -223,27 +223,29 @@ pub fn current(deck: &Deck, now: u64, activities: bool) -> Option<Wing> {
         return None;
     }
     let music = deck.track.as_ref().is_some_and(|t| t.playing);
-    let timer = |icon, ratio, value: String, color| {
-        // Music shares the notch with a clock: cover on one side, time on the other.
-        let mark = if music {
-            Mark::Cover
-        } else {
-            Mark::Ring(icon, ratio)
-        };
+    activity(deck, now, music)
+}
+pub(crate) fn session(deck: &Deck, now: u64) -> Mark {
+    Mark::Ring(Icon::Moon, fraction(deck.focus.value(now), deck.length))
+}
+pub(crate) fn lap(deck: &Deck, now: u64) -> Mark {
+    let turn = fraction(deck.watch.value(now) % 60_000, 60_000);
+    Mark::Ring(Icon::Stopwatch, turn)
+}
+/// The activity that comes first. With `shared`, the album cover takes the
+/// place of the ring beside a clock.
+pub(crate) fn activity(deck: &Deck, now: u64, shared: bool) -> Option<Wing> {
+    let timer = |ring, value: String, color| {
+        let mark = if shared { Mark::Cover } else { ring };
         Wing::new(mark, "", Tail::Text(value), color)
     };
     Some(match deck.compact(now) {
         Some(Page::Focus) => timer(
-            Icon::Moon,
-            fraction(deck.focus.value(now), deck.length),
+            session(deck, now),
             duration(deck.remaining(now).div_ceil(1000) * 1000),
             GLOW,
         ),
-        Some(Page::Watch) => {
-            let value = deck.watch.value(now);
-            let turn = fraction(value % 60_000, 60_000);
-            timer(Icon::Stopwatch, turn, duration(value), PEACH)
-        }
+        Some(Page::Watch) => timer(lap(deck, now), duration(deck.watch.value(now)), PEACH),
         Some(Page::Music) => Wing::new(Mark::Cover, "", Tail::Wave, MINT),
         Some(Page::Agenda) => {
             let start = deck.meeting.as_ref().map_or(now, |(_, t)| *t);
