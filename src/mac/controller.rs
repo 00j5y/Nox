@@ -2,10 +2,12 @@ use super::*;
 use nox::timing::{Display, meeting_deadline, next_update};
 use nox::{
     activity::{NoticeKind, duration, fraction},
-    scene::{self, Face, GLOW, MINT, PEACH},
+    icon::Icon,
+    scene::{self, Face, GLOW, MINT, PEACH, Stat},
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+use surface::Badge;
 
 pub(super) fn now() -> u64 {
     // Darwin CLOCK_MONOTONIC includes sleep. Never switch time domains if a
@@ -91,8 +93,10 @@ define_class!(
                         i.send(Event::Open);
                         return
                     }
+                    if i.ivars().surface.as_ref().is_some_and(Surface::is_short){return}
                     let p=event.locationInWindow();
-                    if let Some(action)=scene::hit(self.frame().size.width,p.x,p.y){d.act(action)}
+                    let card=face(&d.ivars().deck.borrow(),now(),false,&d.ivars().media);
+                    if let Some(action)=scene::hit(self.frame().size.width,&card,p.x,p.y){d.act(action)}
                 }
             });
         }
@@ -111,147 +115,164 @@ impl Canvas {
     }
 }
 
-fn date(fmt: &NSString) -> String {
+fn date(fmt: &NSString, offset: f64) -> String {
     let formatter = NSDateFormatter::new();
     formatter.setDateFormat(Some(fmt));
-    formatter.stringFromDate(&NSDate::date()).to_string()
+    formatter
+        .stringFromDate(&NSDate::dateWithTimeIntervalSinceNow(offset))
+        .to_string()
+}
+fn hour(offset: f64) -> String {
+    date(ns_string!("HH:mm"), offset)
+}
+
+fn drop_face() -> Face {
+    Face::alert(
+        "Drop on File Shelf",
+        "Keep a reference · Originals stay in place",
+        1.,
+    )
 }
 
 fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
     use Page::*;
     if notice && let Some(b) = &deck.banner {
-        let mut f = Face::new(Home, &b.title, &b.detail, b.ratio, [""; 3], MINT);
-        f.banner = true;
-        return f;
+        return Face::alert(&b.title, &b.detail, b.ratio);
     }
+    let new = |title: &str, detail: &str, ratio, color| {
+        Face::new(deck.page, title, detail, ratio, deck.controls(), color)
+    };
     match deck.page {
-        Home if let Some(j) = deck.jobs.visible(t) => Face::new(
-            Home,
-            j.title(),
-            &format!("Local event   ·   {}%", j.percent),
-            j.ratio(),
-            deck.controls(),
-            MINT,
-        ),
-        Home => Face::new(
-            Home,
-            &date(ns_string!("HH:mm")),
-            &date(ns_string!("EEEE, d MMMM")),
-            0.,
-            deck.controls(),
-            GLOW,
-        ),
+        Home => {
+            if let Some(j) = deck.jobs.visible(t) {
+                let detail = format!("Local event   ·   {}%", j.percent);
+                let mut f = new(j.title(), &detail, j.ratio(), MINT);
+                f.task = true;
+                f.icon = Icon::Transfer;
+                return f;
+            }
+            let today = date(ns_string!("EEEE, d MMMM"), 0.);
+            let mut f = new(&hour(0.), &today, 0., GLOW);
+            f.stats.extend(battery());
+            f
+        }
         Focus
             if deck
                 .banner
                 .as_ref()
                 .is_some_and(|b| b.kind == NoticeKind::Timer) =>
         {
-            Face::new(
-                Focus,
-                "Time’s up",
-                "Session complete",
-                1.,
-                deck.controls(),
-                MINT,
-            )
+            let mut f = new("Time’s up", "Session complete", 1., MINT);
+            f.icon = Icon::Check;
+            f
         }
-        Focus => Face::new(
-            Focus,
-            &duration(deck.remaining(t).div_ceil(1000) * 1000),
-            &format!("{} minute session", deck.length / 60_000),
-            fraction(deck.focus.value(t), deck.length),
-            deck.controls(),
-            GLOW,
-        ),
-        Watch => Face::new(
-            Watch,
-            &duration(deck.watch.value(t)),
-            "Elapsed time",
-            fraction(deck.watch.value(t) % 60_000, 60_000),
-            deck.controls(),
-            PEACH,
-        ),
+        Focus => {
+            let left = deck.remaining(t);
+            let mut f = new(
+                &duration(left.div_ceil(1000) * 1000),
+                &format!("{} minute session", deck.length / 60_000),
+                fraction(deck.focus.value(t), deck.length),
+                GLOW,
+            );
+            if deck.focus.running() {
+                f.pair = Some(("ENDS".into(), hour(left as f64 / 1000.)));
+            }
+            f
+        }
+        Watch => {
+            let value = deck.watch.value(t);
+            let mut f = new(
+                &duration(value),
+                "Elapsed time",
+                fraction(value % 60_000, 60_000),
+                PEACH,
+            );
+            if deck.watch.running() {
+                f.pair = Some(("SINCE".into(), hour(value as f64 / -1000.)));
+            }
+            f
+        }
         Music => {
             if let Some(track) = &deck.track {
-                Face::new(
-                    Music,
+                let at = track.at(t);
+                let mut f = new(
                     &track.name,
-                    &format!(
-                        "{}   ·   {} / {}",
-                        track.artist,
-                        duration(track.at(t)),
-                        duration(track.duration)
-                    ),
-                    fraction(track.at(t), track.duration),
-                    deck.controls(),
+                    &track.artist,
+                    fraction(at, track.duration),
                     MINT,
-                )
+                );
+                if track.duration > 0 {
+                    f.pair = Some((duration(at), duration(track.duration)));
+                }
+                f
             } else {
-                Face::new(
-                    Music,
-                    "Nothing playing",
-                    if media.status.get().is_empty() {
-                        "Choose a player in the Nox menu"
-                    } else {
-                        media.status.get()
-                    },
-                    0.,
-                    deck.controls(),
-                    MINT,
-                )
+                let status = media.status.get();
+                let detail = if status.is_empty() {
+                    "Choose a player in the Nox menu"
+                } else {
+                    status
+                };
+                new("Nothing playing", detail, 0., MINT)
             }
         }
         Agenda => {
-            if let Some((title, ts)) = &deck.meeting {
+            let mut f = if let Some((title, ts)) = &deck.meeting {
                 let left = ts.saturating_sub(t);
-                Face::new(
-                    Agenda,
-                    if settings::on("Redact") {
-                        "Upcoming event"
-                    } else {
-                        title
-                    },
-                    &format!("In {} min", left.div_ceil(60_000)),
-                    1. - fraction(left, 3_600_000),
-                    deck.controls(),
-                    PEACH,
-                )
+                let title = if settings::on("Redact") {
+                    "Upcoming event"
+                } else {
+                    title
+                };
+                let ratio = 1. - fraction(left, 3_600_000);
+                let detail = format!("In {} min", left.div_ceil(60_000));
+                // Keep a sign of the bar for an event more than an hour away.
+                new(title, &detail, ratio.max(0.02), PEACH)
             } else {
-                Face::new(
-                    Agenda,
-                    "Your day",
-                    "Open the schedule to load events",
-                    0.,
-                    deck.controls(),
-                    PEACH,
-                )
-            }
+                new("Your day", "Open the schedule to load events", 0., PEACH)
+            };
+            f.pair = Some((date(ns_string!("MMM"), 0.), date(ns_string!("d"), 0.)));
+            f
         }
         System => {
-            let (title, details, value) = if settings::on("NoStats") {
-                ("System".into(), "Sampling disabled".into(), 0.)
+            let mut f = if settings::on("NoStats") {
+                new("System", "Sampling disabled", 0., MINT)
             } else {
-                monitor::sample()
+                let now = monitor::sample();
+                let mut f = new(&now.title, &now.detail, now.load, MINT);
+                f.stats = now.stats;
+                f
             };
-            let title = signals::power_label()
-                .map(|p| format!("{title}  ·  {p}"))
-                .unwrap_or(title);
-            Face::new(System, &title, &details, value, deck.controls(), MINT)
+            f.stats.extend(battery());
+            f
         }
     }
 }
+fn battery() -> Option<Stat> {
+    signals::battery().map(|p| Stat::battery(p.percent, p.ac))
+}
 
-fn badge(deck: &Deck, t: u64) -> String {
-    match deck.compact(t) {
-        Some(Page::Focus) => duration(deck.remaining(t).div_ceil(1000) * 1000),
-        Some(Page::Watch) => duration(deck.watch.value(t)),
-        Some(Page::Music) => "Playing".into(),
-        Some(Page::Agenda) => "Soon".into(),
-        _ => deck
-            .jobs
-            .visible(t)
-            .map_or_else(String::new, |j| format!("{}%", j.percent)),
+fn badge(deck: &Deck, t: u64) -> Badge {
+    let page = deck.compact(t);
+    let (text, icon, color) = match page {
+        Some(Page::Focus) => (
+            duration(deck.remaining(t).div_ceil(1000) * 1000),
+            Icon::Moon,
+            GLOW,
+        ),
+        Some(Page::Watch) => (duration(deck.watch.value(t)), Icon::Stopwatch, PEACH),
+        Some(Page::Music) => ("Playing".into(), Icon::Note, MINT),
+        Some(Page::Agenda) => ("Soon".into(), Icon::Calendar, PEACH),
+        _ => {
+            let Some(j) = deck.jobs.visible(t) else {
+                return Badge::default();
+            };
+            (format!("{}%", j.percent), Icon::Transfer, MINT)
+        }
+    };
+    Badge {
+        text,
+        icon: Some(icon),
+        color,
     }
 }
 impl Delegate {
@@ -355,7 +376,7 @@ impl Delegate {
         let value = if badges {
             badge(&deck, t)
         } else {
-            String::new()
+            Badge::default()
         };
         let mut active = false;
         let reduced = motion_reduced();
@@ -374,6 +395,8 @@ impl Delegate {
                 d.resize(false)
             }
             match state {
+                // A cancelled drop leaves with the card it came with.
+                State::Leaving if surface.is_short() => surface.paint(Some(&drop_face()), reduced),
                 State::Expanded | State::Leaving => {
                     active = true;
                     let card = regular.get_or_insert_with(|| face(&deck, t, false, &data.media));
@@ -388,18 +411,7 @@ impl Delegate {
                     surface.cover(card, &data.media, reduced);
                     surface.paint(Some(card), reduced);
                 }
-                State::Dragging => {
-                    let mut target = Face::new(
-                        Page::Home,
-                        "Drop on File Shelf",
-                        "Keep a reference · Originals stay in place",
-                        1.,
-                        [""; 3],
-                        GLOW,
-                    );
-                    target.banner = true;
-                    surface.paint(Some(&target), reduced)
-                }
+                State::Dragging => surface.paint(Some(&drop_face()), reduced),
                 State::Hud => surface.paint(Some(&face(&deck, t, true, &data.media)), reduced),
                 _ if !d.closing.get() => surface.paint(None, reduced),
                 _ => {}

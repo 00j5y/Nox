@@ -1,37 +1,80 @@
 //! Static layer tree. Core Animation owns interpolation, including the intro.
 //! No display link, frame callback or window-sized captured textures.
 use super::*;
-use nox::scene::{self, Face, Node, Paint};
+use nox::icon::{Icon, Step};
+use nox::scene::{self, Align, Face, Node, Paint, Type};
 struct Tile {
     node: Node,
     layer: Retained<CALayer>,
 }
 
 impl Tile {
-    // On a running clock or progress update, retain the text layer, font
-    // and backing geometry. Do not retain tiles once the panel is closed.
-    fn update(&self, new: &Node) -> bool {
-        if &self.node == new {
+    // On a running clock or a new card, retain layers of the same kind and
+    // their backing stores. Do not retain tiles once the panel is closed.
+    fn update(&self, new: &Node, reduced: bool) -> bool {
+        let old = &self.node;
+        if old == new {
             return true;
         }
-        if self.node.color != new.color {
-            return false;
-        }
         let b = &new.frame;
-        match (&self.node.paint, &new.paint) {
-            (Paint::Text(_, size, center), Paint::Text(text, pt, aligned))
-                if size == pt && center == aligned && self.node.frame == *b =>
+        let tint = (old.color != new.color).then(|| color(new.color).CGColor());
+        match (&old.paint, &new.paint) {
+            (Paint::Text(was, size, side, kind), Paint::Text(text, pt, align, font))
+                if size == pt && side == align && kind == font && old.frame == *b =>
             {
                 let Some(label) = self.layer.downcast_ref::<CATextLayer>() else {
                     return false;
                 };
-                // SAFETY: CATextLayer copies the supplied NSString.
-                unsafe { label.setString(Some(&NSString::from_str(text))) };
+                if was != text {
+                    // SAFETY: CATextLayer copies the supplied NSString.
+                    unsafe { label.setString(Some(&NSString::from_str(text))) };
+                }
+                if let Some(tint) = &tint {
+                    label.setForegroundColor(Some(tint));
+                }
+                true
+            }
+            (Paint::Icon(was), Paint::Icon(icon)) if was == icon && old.frame == *b => {
+                let Some(shape) = self.layer.downcast_ref::<CAShapeLayer>() else {
+                    return false;
+                };
+                ink(shape, new.color, icon.solid());
+                true
+            }
+            (Paint::Ring(from, was), Paint::Ring(to, stroke))
+                if was == stroke && old.frame == *b =>
+            {
+                let Some(shape) = self.layer.downcast_ref::<CAShapeLayer>() else {
+                    return false;
+                };
+                if let Some(tint) = &tint {
+                    shape.setStrokeColor(Some(tint));
+                }
+                let end = shape.strokeEnd();
+                shape.setStrokeEnd(*to);
+                if !reduced && (from - to).abs() > 0.004 {
+                    number_animation(shape, ns_string!("strokeEnd"), end, *to, 0.28)
+                }
                 true
             }
             (Paint::Pill(_), Paint::Pill(r)) => {
-                self.layer.setFrame(frame(b.x, b.y, b.w, b.h));
+                self.layer.setFrame(rect_of(b));
                 self.layer.setCornerRadius(*r);
+                if let Some(tint) = &tint {
+                    self.layer.setBackgroundColor(Some(tint));
+                }
+                true
+            }
+            (Paint::Level, Paint::Level) => {
+                self.layer.setFrame(rect_of(b));
+                self.layer.setCornerRadius(b.h / 2.);
+                if let Some(tint) = &tint {
+                    self.layer.setBackgroundColor(Some(tint));
+                }
+                if !reduced && (old.frame.w - b.w).abs() > 1.5 {
+                    let key = ns_string!("bounds.size.width");
+                    number_animation(&self.layer, key, old.frame.w, b.w, 0.28)
+                }
                 true
             }
             _ => false,
@@ -41,6 +84,14 @@ impl Tile {
 
 use objc2_core_graphics::{CGMutablePath as Path, CGPath};
 use std::ptr::null;
+
+/// What the resting notch shows beside the camera.
+#[derive(Default)]
+pub(super) struct Badge {
+    pub text: String,
+    pub icon: Option<Icon>,
+    pub color: &'static str,
+}
 
 pub(super) struct Surface {
     layout: Layout,
@@ -54,12 +105,18 @@ pub(super) struct Surface {
     scale: f64,
     refresh: f32,
     badge: Retained<CATextLayer>,
-    dot: Retained<CALayer>,
+    glyph: Retained<CAShapeLayer>,
+    shown: Cell<Option<(Icon, &'static str)>>,
     compact: Cell<bool>,
+    short: Cell<bool>,
+    page: Cell<Option<usize>>,
 }
 
 fn frame(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+}
+fn rect_of(b: &scene::Box2) -> NSRect {
+    frame(b.x, b.y, b.w, b.h)
 }
 
 // Both states use the same path topology, relative to the expanded rectangle.
@@ -126,22 +183,129 @@ fn mark() -> Retained<CALayer> {
     orb
 }
 
-fn label(value: &NSString, scale: f64, size: f64, rect: NSRect) -> Retained<CATextLayer> {
+/// System faces only. Digits are rounded and all share the same width.
+fn typeface(size: f64, kind: Type) -> Retained<NSFont> {
+    // SAFETY: weights and designs are constants of the system frameworks.
+    unsafe {
+        match kind {
+            Type::Body => NSFont::systemFontOfSize_weight(size, NSFontWeightRegular),
+            Type::Strong => NSFont::systemFontOfSize_weight(size, NSFontWeightSemibold),
+            Type::Digits => {
+                let font =
+                    NSFont::monospacedDigitSystemFontOfSize_weight(size, NSFontWeightSemibold);
+                font.fontDescriptor()
+                    .fontDescriptorWithDesign(NSFontDescriptorSystemDesignRounded)
+                    .and_then(|d| NSFont::fontWithDescriptor_size(&d, size))
+                    .unwrap_or(font)
+            }
+        }
+    }
+}
+
+fn label(
+    value: &NSString,
+    scale: f64,
+    size: f64,
+    kind: Type,
+    rect: NSRect,
+) -> Retained<CATextLayer> {
     let layer = CATextLayer::layer();
     layer.setFrame(rect);
     layer.setContentsScale(scale);
-    let font = if size >= 15. {
-        NSFont::boldSystemFontOfSize(size)
-    } else {
-        NSFont::systemFontOfSize(size)
-    };
-    let name = objc2_core_foundation::CFString::from_str(&font.fontName().to_string());
-    // SAFETY: CATextLayer accepts a PostScript font name as CFString.
-    unsafe { layer.setFont(Some(name.as_ref())) }
+    let font = typeface(size, kind);
+    // SAFETY: NSFont is toll-free bridged to CTFont, which CATextLayer retains.
+    unsafe {
+        let font = Retained::as_ptr(&font).cast::<objc2_core_foundation::CFType>();
+        layer.setFont(Some(&*font))
+    }
     layer.setFontSize(size);
     layer.setForegroundColor(Some(&NSColor::whiteColor().CGColor()));
     // SAFETY: CATextLayer copies an NSString or attributed string.
     unsafe { layer.setString(Some(value)) };
+    layer
+}
+
+fn ink(shape: &CAShapeLayer, tint: &str, solid: bool) {
+    let tint = color(tint).CGColor();
+    shape.setStrokeColor(Some(&tint));
+    shape.setFillColor(solid.then_some(&*tint));
+}
+
+/// Icons are drawn on a 24 point grid with y down.
+fn trace(shape: &CAShapeLayer, icon: Icon, side: f64, tint: &str) {
+    let k = side / 24.;
+    let path = Path::new();
+    let p = Some(&*path);
+    let (x, y) = (|v: f64| v * k, |v: f64| side - v * k);
+    // SAFETY: path is live and exclusive here. Null means identity transform.
+    unsafe {
+        for step in icon.steps() {
+            match step {
+                Step::Move([a, b]) => Path::move_to_point(p, null(), x(a), y(b)),
+                Step::Line([a, b]) => Path::add_line_to_point(p, null(), x(a), y(b)),
+                Step::Quad([a, b, c, d]) => {
+                    Path::add_quad_curve_to_point(p, null(), x(a), y(b), x(c), y(d))
+                }
+                Step::Cubic([a, b, c, d, e, f]) => {
+                    Path::add_curve_to_point(p, null(), x(a), y(b), x(c), y(d), x(e), y(f))
+                }
+                Step::Close => Path::close_subpath(p),
+            }
+        }
+    }
+    shape.setPath(Some(&path));
+    shape.setLineWidth(icon.stroke() * k);
+    // SAFETY: constants supplied by QuartzCore.
+    unsafe {
+        shape.setLineCap(kCALineCapRound);
+        shape.setLineJoin(kCALineJoinRound);
+    }
+    ink(shape, tint, icon.solid());
+}
+
+fn ring(b: &scene::Box2, ratio: f64, stroke: f64, tint: &str) -> Retained<CAShapeLayer> {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    let shape = CAShapeLayer::layer();
+    let path = Path::new();
+    let (cx, cy, r) = (b.w / 2., b.h / 2., (b.w - stroke) / 2.);
+    // SAFETY: path is live and exclusive here. Null means identity transform.
+    unsafe {
+        Path::add_arc(
+            Some(&path),
+            null(),
+            cx,
+            cy,
+            r,
+            FRAC_PI_2,
+            FRAC_PI_2 - TAU,
+            true,
+        );
+        shape.setLineCap(kCALineCapRound);
+    }
+    shape.setPath(Some(&path));
+    shape.setFillColor(None);
+    shape.setStrokeColor(Some(&color(tint).CGColor()));
+    shape.setLineWidth(stroke);
+    shape.setStrokeEnd(ratio);
+    shape
+}
+
+/// The system draws gradients on the GPU, without a bitmap per layer.
+fn gradient(from: &NSColor, to: &NSColor, radial: bool) -> Retained<CAGradientLayer> {
+    let layer = CAGradientLayer::layer();
+    let (from, to) = (from.CGColor(), to.CGColor());
+    let colors: [&AnyObject; 2] = [(*from).as_ref(), (*to).as_ref()];
+    // SAFETY: the array holds CGColor objects, as documented for this property.
+    unsafe { layer.setColors(Some(&NSArray::from_slice(&colors))) };
+    if radial {
+        // SAFETY: constant supplied by QuartzCore.
+        layer.setType(unsafe { kCAGradientLayerRadial });
+        layer.setStartPoint(NSPoint::new(0.5, 0.5));
+        layer.setEndPoint(NSPoint::new(1., 1.));
+    } else {
+        layer.setStartPoint(NSPoint::new(0.5, 1.));
+        layer.setEndPoint(NSPoint::new(0.5, 0.));
+    }
     layer
 }
 
@@ -158,12 +322,15 @@ fn spring(key: &NSString) -> Retained<CASpringAnimation> {
     a
 }
 
-fn number_animation(layer: &CALayer, key: &NSString, from: f32, to: f32, duration: f64) {
+fn number_animation(layer: &CALayer, key: &NSString, from: f64, to: f64, duration: f64) {
     let a = CABasicAnimation::animationWithKeyPath(Some(key));
-    // SAFETY: used only for scalar properties opacity and transform.scale.
+    // SAFETY: used only for scalar properties and their key paths.
     unsafe {
-        a.setFromValue(Some(&NSNumber::numberWithFloat(from)));
-        a.setToValue(Some(&NSNumber::numberWithFloat(to)));
+        a.setFromValue(Some(&NSNumber::numberWithDouble(from)));
+        a.setToValue(Some(&NSNumber::numberWithDouble(to)));
+        a.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(
+            kCAMediaTimingFunctionEaseOut,
+        )));
     }
     a.setDuration(duration);
     layer.addAnimation_forKey(&a, Some(key));
@@ -203,6 +370,7 @@ impl Surface {
             ns_string!("Nox"),
             scale,
             19.,
+            Type::Strong,
             frame(46., if compact { 9. } else { 18. }, w - 46., 24.),
         ));
         if !compact {
@@ -210,6 +378,7 @@ impl Surface {
                 ns_string!("Less memory. More magic."),
                 scale,
                 11.,
+                Type::Body,
                 frame(46., 1., 154., 15.),
             );
             tag.setOpacity(0.72);
@@ -220,19 +389,25 @@ impl Surface {
         card.setFrame(frame(0., 0., open.w, scene::LANE));
         body.addSublayer(&card);
         let art = CALayer::layer();
-        art.setFrame(frame(26., 69., 42., 42.));
-        art.setCornerRadius(10.);
+        art.setFrame(rect_of(&scene::HERO));
+        art.setCornerRadius(13.);
         art.setMasksToBounds(true);
         art.setZPosition(1.);
         card.addSublayer(&art);
-        let badge = label(ns_string!(""), scale, 11., frame(0., 0., 57., 16.));
-        let dot = CALayer::layer();
-        dot.setCornerRadius(3.);
-        dot.setBackgroundColor(Some(&color(scene::MINT).CGColor()));
+        let badge = label(
+            ns_string!(""),
+            scale,
+            12.,
+            Type::Digits,
+            frame(0., 0., 57., 17.),
+        );
+        // SAFETY: constant supplied by QuartzCore.
+        unsafe { badge.setAlignmentMode(kCAAlignmentRight) };
+        let glyph = CAShapeLayer::layer();
         badge.setHidden(true);
-        dot.setHidden(true);
+        glyph.setHidden(true);
         body.addSublayer(&badge);
-        body.addSublayer(&dot);
+        body.addSublayer(&glyph);
         let s = Self {
             scale,
             refresh: view
@@ -243,8 +418,11 @@ impl Surface {
             art,
             tiles: RefCell::new(Vec::new()),
             badge,
-            dot,
+            glyph,
+            shown: Cell::new(None),
             compact: Cell::new(false),
+            short: Cell::new(false),
+            page: Cell::new(None),
             layout,
             body,
             mask,
@@ -265,21 +443,42 @@ impl Surface {
     pub(super) fn supports_badge(&self) -> bool {
         self.layout.open.w - self.layout.closed.w >= 126.
     }
-    pub(super) fn compact(&self, badge: &str, open: bool) -> bool {
-        let on = !badge.is_empty() && self.supports_badge();
+    /// Alerts use a shorter panel. Returns whether the outline must follow.
+    pub(super) fn shorten(&self, short: bool) -> bool {
+        self.short.replace(short) != short
+    }
+    pub(super) fn is_short(&self) -> bool {
+        self.short.get()
+    }
+    fn full(&self) -> Size {
+        let mut size = self.layout.open;
+        if self.short.get() {
+            size.h = (size.h - scene::LANE + scene::HUD).max(self.layout.closed.h)
+        }
+        size
+    }
+    pub(super) fn compact(&self, badge: &Badge, open: bool) -> bool {
+        let on = !badge.text.is_empty() && self.supports_badge();
         let changed = self.compact.replace(on) != on;
         let size = self.rest();
         let mid = self.layout.open.w / 2.;
         let y = self.layout.open.h - size.h * 0.5;
         self.badge.setHidden(!on || open);
-        self.dot.setHidden(!on || open);
+        self.glyph.setHidden(!on || open);
         if on {
             self.badge
-                .setFrame(frame(mid + size.w / 2. - 62., y - 8., 57., 16.));
-            self.dot
-                .setFrame(frame(mid - size.w / 2. + 24., y - 3., 6., 6.));
+                .setFrame(frame(mid + size.w / 2. - 73., y - 8., 57., 17.));
+            self.glyph
+                .setFrame(frame(mid - size.w / 2. + 19., y - 7., 14., 14.));
             // SAFETY: CATextLayer copies the NSString.
-            unsafe { self.badge.setString(Some(&NSString::from_str(badge))) };
+            unsafe { self.badge.setString(Some(&NSString::from_str(&badge.text))) };
+            let icon = badge.icon.map(|i| (i, badge.color));
+            if self.shown.replace(icon) != icon
+                && let Some((icon, tint)) = icon
+            {
+                trace(&self.glyph, icon, 14., tint);
+                self.badge.setForegroundColor(Some(&color(tint).CGColor()));
+            }
         }
         if changed && !open {
             outline(&self.mask, self.layout.open, size);
@@ -311,6 +510,7 @@ impl Surface {
         }
         let Some(face) = face else {
             self.card.setHidden(true);
+            self.page.set(None);
             for tile in self.tiles.borrow_mut().drain(..) {
                 tile.layer.removeFromSuperlayer()
             }
@@ -321,7 +521,7 @@ impl Surface {
         self.card.setHidden(false);
         let reversing = self.card.opacity() == 0.;
         let prior = if reversing {
-            unsafe { self.card.presentationLayer() }.map_or(0., |p| p.opacity())
+            unsafe { self.card.presentationLayer() }.map_or(0., |p| f64::from(p.opacity()))
         } else {
             0.
         };
@@ -332,63 +532,42 @@ impl Surface {
         if face.page == Page::Music && unsafe { self.art.contents() }.is_some() {
             nodes.retain(|n| !matches!(n.paint, Paint::Wave(_)));
         }
-        let refresh = tiles.is_empty() || tiles.first().map(|t| &t.node) != nodes.first();
+        // Alerts, then one place per page. A new card enters from its own side.
+        let place = if face.banner {
+            0
+        } else {
+            1 + Page::ALL.iter().position(|p| *p == face.page).unwrap_or(0)
+        };
+        let old = self.page.replace(Some(place));
+        let refresh = old != Some(place);
         while tiles.len() > nodes.len() {
             if let Some(tile) = tiles.pop() {
                 tile.layer.removeFromSuperlayer()
             }
         }
+        let still = reduced || refresh;
         for (i, node) in nodes.into_iter().enumerate() {
-            if let Some(tile) = tiles.get_mut(i)
-                && tile.update(&node)
-            {
-                tile.node = node;
-                continue;
-            }
-            let b = &node.frame;
-            let f = frame(b.x, b.y, b.w, b.h);
-            let tint = color(node.color).CGColor();
-            let layer = match &node.paint {
-                Paint::Text(t, size, center) => {
-                    let l = label(&NSString::from_str(t), self.scale, *size, f);
-                    l.setForegroundColor(Some(&tint));
-                    // SAFETY: constants supplied by QuartzCore.
-                    unsafe {
-                        l.setTruncationMode(kCATruncationEnd);
-                        if *center {
-                            l.setAlignmentMode(kCAAlignmentCenter);
-                        }
-                    }
-                    l.into_super()
-                }
-                Paint::Wave(playing) => {
-                    let l = CALayer::layer();
-                    l.setFrame(f);
-                    l.setCornerRadius(1.5);
-                    l.setBackgroundColor(Some(&tint));
-                    if *playing && !reduced && !settings::on("SavePower") {
-                        let a = CABasicAnimation::animationWithKeyPath(Some(ns_string!(
-                            "transform.scale.y"
-                        )));
+            if let Some(tile) = tiles.get_mut(i) {
+                let from = tile.node.frame.x;
+                if tile.update(&node, still) {
+                    // The tab capsule glides to the selected page.
+                    if i == 1 && !reduced && !face.banner && from != node.frame.x && old != Some(0)
+                    {
+                        let a = spring(ns_string!("transform.translation.x"));
+                        // SAFETY: scalar values for a scalar key path.
                         unsafe {
-                            a.setFromValue(Some(&NSNumber::numberWithFloat(0.35)));
-                            a.setToValue(Some(&NSNumber::numberWithFloat(1.)))
+                            let from = NSNumber::numberWithDouble(from - node.frame.x);
+                            a.setFromValue(Some(&from));
+                            a.setToValue(Some(&NSNumber::numberWithDouble(0.)));
                         }
-                        a.setDuration(0.26 + 0.047 * ((i * 7) % 5) as f64);
-                        a.setAutoreverses(true);
-                        a.setRepeatCount(f32::MAX);
-                        l.addAnimation_forKey(&a, Some(ns_string!("wave")));
+                        tile.layer
+                            .addAnimation_forKey(&a, Some(ns_string!("glide")));
                     }
-                    l
+                    tile.node = node;
+                    continue;
                 }
-                Paint::Pill(r) => {
-                    let l = CALayer::layer();
-                    l.setFrame(f);
-                    l.setCornerRadius(*r);
-                    l.setBackgroundColor(Some(&tint));
-                    l
-                }
-            };
+            }
+            let layer = self.build(&node, i, reduced);
             if i < tiles.len() {
                 // SAFETY: every tile remains a direct child of card until removed.
                 // Keep backgrounds behind reused foreground layers across pages.
@@ -399,8 +578,118 @@ impl Surface {
                 tiles.push(Tile { node, layer })
             }
         }
-        if (refresh || reversing) && !reduced {
+        if reduced {
+            return;
+        }
+        if old.is_none() || reversing {
             number_animation(&self.card, ns_string!("opacity"), prior, 1., 0.19)
+        }
+        if !refresh {
+            return;
+        }
+        let (key, shift) = match old {
+            Some(from) if from > 0 && place > 0 => (
+                ns_string!("transform.translation.x"),
+                if place > from { 18. } else { -18. },
+            ),
+            _ => (ns_string!("transform.translation.y"), 9.),
+        };
+        let header = if face.banner { 0 } else { scene::HEADER };
+        for tile in tiles.iter().skip(header) {
+            let l = &tile.layer;
+            number_animation(l, key, shift, 0., 0.32);
+            if old.is_some() {
+                number_animation(l, ns_string!("opacity"), 0., 1., 0.24);
+            }
+            match tile.node.paint {
+                Paint::Ring(end, _) if end < 1. => {
+                    number_animation(l, ns_string!("strokeEnd"), 0., end, 0.62)
+                }
+                Paint::Level => {
+                    let w = tile.node.frame.w;
+                    number_animation(l, ns_string!("bounds.size.width"), 0., w, 0.52)
+                }
+                _ => {}
+            }
+        }
+        if key.isEqualToString(ns_string!("transform.translation.x")) {
+            number_animation(&self.art, key, shift, 0., 0.32)
+        }
+    }
+    fn build(&self, node: &Node, i: usize, reduced: bool) -> Retained<CALayer> {
+        let b = &node.frame;
+        let f = rect_of(b);
+        let flat = |radius: f64| {
+            let l = CALayer::layer();
+            l.setFrame(f);
+            l.setCornerRadius(radius);
+            l.setBackgroundColor(Some(&color(node.color).CGColor()));
+            l
+        };
+        match &node.paint {
+            Paint::Text(t, size, align, kind) => {
+                let l = label(&NSString::from_str(t), self.scale, *size, *kind, f);
+                l.setForegroundColor(Some(&color(node.color).CGColor()));
+                // SAFETY: constants supplied by QuartzCore.
+                unsafe {
+                    l.setTruncationMode(kCATruncationEnd);
+                    match align {
+                        Align::Left => {}
+                        Align::Center => l.setAlignmentMode(kCAAlignmentCenter),
+                        Align::Right => l.setAlignmentMode(kCAAlignmentRight),
+                    }
+                }
+                l.into_super()
+            }
+            Paint::Icon(icon) => {
+                let l = CAShapeLayer::layer();
+                l.setFrame(f);
+                trace(&l, *icon, b.w, node.color);
+                l.into_super()
+            }
+            Paint::Ring(ratio, stroke) => {
+                let l = ring(b, *ratio, *stroke, node.color);
+                l.setFrame(f);
+                l.into_super()
+            }
+            Paint::Aura => {
+                let tint = color(node.color);
+                let l = gradient(&tint, &tint.colorWithAlphaComponent(0.), true);
+                l.setFrame(f);
+                l.into_super()
+            }
+            Paint::Blend(r, to) => {
+                let l = gradient(&color(node.color), &color(to), false);
+                l.setFrame(f);
+                l.setCornerRadius(*r);
+                l.into_super()
+            }
+            Paint::Pill(r) => flat(*r),
+            Paint::Level => {
+                let l = flat(b.h / 2.);
+                // Grow from the left edge. Setting the frame again keeps it there.
+                l.setAnchorPoint(NSPoint::new(0., 0.5));
+                l.setFrame(f);
+                l
+            }
+            Paint::Wave(playing) => {
+                let l = flat(b.w / 2.);
+                if *playing && !reduced && !settings::on("SavePower") {
+                    let a = CABasicAnimation::animationWithKeyPath(Some(ns_string!(
+                        "transform.scale.y"
+                    )));
+                    // SAFETY: scalar values for a scalar key path.
+                    unsafe {
+                        a.setFromValue(Some(&NSNumber::numberWithFloat(0.35)));
+                        a.setToValue(Some(&NSNumber::numberWithFloat(1.)))
+                    }
+                    a.setDuration(0.26 + 0.047 * ((i * 7) % 5) as f64);
+                    a.setAutoreverses(true);
+                    a.setRepeatCount(f32::MAX);
+                    l.addAnimation_forKey(&a, Some(ns_string!("wave")));
+                }
+                l
+            }
         }
     }
     pub(super) fn place(&self, size: Size) {
@@ -423,10 +712,10 @@ impl Surface {
             .or_else(|| self.mask.path());
         let alpha = unsafe { self.lockup.presentationLayer() }
             .map_or(self.lockup.opacity(), |l| l.opacity());
-        let target = if open { self.layout.open } else { self.rest() };
+        let target = if open { self.full() } else { self.rest() };
         outline(&self.mask, self.layout.open, target);
         let end = if intro { 1. } else { 0. };
-        self.lockup.setOpacity(end);
+        self.lockup.setOpacity(end as f32);
         if reduced {
             self.mask.removeAllAnimations();
             self.lockup.removeAllAnimations();
@@ -437,7 +726,7 @@ impl Surface {
             let alpha = unsafe { self.card.presentationLayer() }
                 .map_or(self.card.opacity(), |p| p.opacity());
             self.card.setOpacity(0.);
-            number_animation(&self.card, ns_string!("opacity"), alpha, 0., 0.105);
+            number_animation(&self.card, ns_string!("opacity"), alpha.into(), 0., 0.105);
         }
         let a = spring(ns_string!("path"));
         if self.refresh > 60. && !settings::on("SavePower") {
@@ -459,7 +748,7 @@ impl Surface {
         number_animation(
             &self.lockup,
             ns_string!("opacity"),
-            alpha,
+            alpha.into(),
             end,
             if open { 0.26 } else { 0.09 },
         );
@@ -512,9 +801,10 @@ pub(super) fn render_gallery() -> Option<()> {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         surface.place(layout.open);
+        surface.shorten(face.is_some_and(|f| f.banner));
         surface.transition(true, true, face.is_none());
         surface.paint(face, true);
-        if let Some(f) = face.filter(|f| f.page == Page::Focus) {
+        if let Some(f) = face.filter(|f| f.title == "16:32") {
             let mut tick = f.clone();
             tick.title = "16:31".into();
             tick.ratio += 1. / 1500.;

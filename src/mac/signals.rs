@@ -72,7 +72,7 @@ fn field<'a>(dict: &'a CFDictionary, key: &CStr) -> Option<&'a CFType> {
             .as_ref()
     }
 }
-fn battery() -> Option<Power> {
+pub(super) fn battery() -> Option<Power> {
     let info = IOPSCopyPowerSourcesInfo()?;
     // SAFETY: handles originate from the same live IOPS snapshot.
     let list = unsafe { IOPSCopyPowerSourcesList(Some(&info))? };
@@ -300,9 +300,6 @@ impl Delegate {
             self.pump()
         }
     }
-}
-pub(super) fn power_label() -> Option<String> {
-    battery().map(Power::label)
 }
 pub(super) fn audio_label() -> Option<String> {
     output().map(|a| a.name)

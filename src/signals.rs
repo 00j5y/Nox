@@ -61,8 +61,8 @@ impl Audio {
             "Audio output".into()
         } else if self.muted {
             "Muted".into()
-        } else if let Some(v) = self.volume {
-            format!("Volume  {v}%")
+        } else if self.volume.is_some() {
+            "Volume".into()
         } else {
             "Output active".into()
         };

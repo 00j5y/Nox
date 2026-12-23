@@ -193,6 +193,12 @@ impl Island {
             return;
         }
         d.state.set(new);
+        // An alert keeps its short panel while it closes.
+        let resized = match new {
+            State::Hud | State::Dragging => surface.shorten(true),
+            State::Expanded | State::Intro => surface.shorten(false),
+            _ => false,
+        };
         if new == State::Expanded && old != State::Leaving {
             controller::with_owner(|owner| {
                 if owner.ivars().deck.borrow().page == Page::Music {
@@ -222,10 +228,10 @@ impl Island {
                 );
             }
         }
-        if old.expanded() == new.expanded() {
+        let open = new.expanded();
+        if old.expanded() == open && !(open && resized) {
             return;
         }
-        let open = new.expanded();
         let reduced = motion_reduced();
         // SAFETY: noxTrim: is registered on Island. Cancel before reversal.
         unsafe {

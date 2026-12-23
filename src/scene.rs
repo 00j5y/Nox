@@ -1,11 +1,91 @@
 //! Shared drawing and hit geometry. Coordinates are points from the lower left.
 use crate::activity::{Action, Page};
+pub use crate::icon::Icon;
 pub const INK: &str = "FFFFFF";
 pub const DIM: &str = "A3A3AF";
 pub const GLOW: &str = "C6B2FF";
 pub const MINT: &str = "80EACA";
 pub const PEACH: &str = "FFB88C";
-pub const LANE: f64 = 134.;
+/// Raised surfaces, then the empty part of a gauge.
+const TILE: &str = "18181E";
+const KEY: &str = "212128";
+const TRACK: &str = "2B2B34";
+const FAINT: &str = "7C7C88";
+/// Text and icons over an accent.
+const NIGHT: &str = "14121C";
+pub const LANE: f64 = 152.;
+/// Part of the lane used by a short alert.
+pub const HUD: f64 = 78.;
+const EDGE: f64 = 24.;
+/// Album cover, ring or day tile of the current card.
+pub const HERO: Box2 = Box2 {
+    x: EDGE,
+    y: 60.,
+    w: 56.,
+    h: 56.,
+};
+const COLUMN: f64 = 96.;
+
+/// Darker companion of an accent, for gradients.
+fn depth(accent: &str) -> &'static str {
+    match accent {
+        MINT => "3FB79C",
+        PEACH => "F0835C",
+        _ => "9676F2",
+    }
+}
+/// Nearly black tint of an accent, for icon tiles.
+fn shade(accent: &str) -> &'static str {
+    match accent {
+        MINT => "132A25",
+        PEACH => "33221A",
+        _ => "262036",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stat {
+    pub icon: Icon,
+    pub label: &'static str,
+    pub value: String,
+    /// Second value, shown instead of a gauge.
+    pub other: Option<String>,
+    pub ratio: f64,
+    pub color: &'static str,
+}
+impl Stat {
+    pub fn gauge(icon: Icon, label: &'static str, value: String, ratio: f64) -> Self {
+        Self {
+            icon,
+            label,
+            value,
+            other: None,
+            ratio: ratio.clamp(0., 1.),
+            color: if ratio >= 0.85 { PEACH } else { MINT },
+        }
+    }
+    pub fn pair(icon: Icon, label: &'static str, value: String, other: String) -> Self {
+        Self {
+            icon,
+            label,
+            value,
+            other: Some(other),
+            ratio: 0.,
+            color: GLOW,
+        }
+    }
+    pub fn battery(percent: u8, power: bool) -> Self {
+        Self {
+            icon: if power { Icon::Bolt } else { Icon::Battery },
+            label: "POWER",
+            value: format!("{percent}%"),
+            other: None,
+            ratio: f64::from(percent.min(100)) / 100.,
+            color: if percent <= 20 && !power { PEACH } else { MINT },
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {
     pub page: Page,
@@ -15,7 +95,13 @@ pub struct Face {
     pub buttons: [&'static str; 3],
     pub color: &'static str,
     pub banner: bool,
-    pub badge: String,
+    pub icon: Icon,
+    /// Gauges of the system card. Home shows the first one as a ring.
+    pub stats: Vec<Stat>,
+    /// Two short lines: month and day, elapsed and total, caption and hour.
+    pub pair: Option<(String, String)>,
+    /// A one-off activity takes the place of the clock on Home.
+    pub task: bool,
 }
 impl Face {
     pub fn new(
@@ -34,8 +120,49 @@ impl Face {
             buttons,
             color,
             banner: false,
-            badge: String::new(),
+            icon: tab_icon(page),
+            stats: Vec::new(),
+            pair: None,
+            task: false,
         }
+    }
+    /// A short alert below the notch, with an icon and a level when it has one.
+    pub fn alert(title: &str, detail: &str, ratio: f64) -> Self {
+        let (icon, color) = match title {
+            "Volume" | "Output active" => (Icon::Speaker, MINT),
+            "Muted" => (Icon::Mute, PEACH),
+            "Audio output" | "Bluetooth audio available" | "Bluetooth audio removed" => {
+                (Icon::Headphones, MINT)
+            }
+            "Power" => (Icon::Bolt, MINT),
+            "Low battery" => (Icon::Battery, PEACH),
+            "Time’s up" => (Icon::Check, GLOW),
+            "Drop on File Shelf" => (Icon::Tray, GLOW),
+            _ => match Page::ALL.iter().find(|p| p.name() == title) {
+                Some(page) => (tab_icon(*page), GLOW),
+                None => (Icon::Transfer, MINT),
+            },
+        };
+        let mut face = Self::new(Page::Home, title, detail, ratio, [""; 3], color);
+        face.banner = true;
+        face.icon = icon;
+        face
+    }
+    /// Only quantities get a gauge, never a yes or no.
+    fn level(&self) -> bool {
+        use Icon::*;
+        self.ratio > 0.
+            && match self.icon {
+                Speaker | Bolt | Battery | Transfer => true,
+                Headphones => self.title == "Audio output",
+                _ => false,
+            }
+    }
+    fn seekable(&self, width: f64) -> bool {
+        self.page == Page::Music && self.pair.is_some() && width >= 300.
+    }
+    fn presets(&self, width: f64) -> bool {
+        self.page == Page::Focus && self.buttons[1] == "Start" && width >= 350.
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -50,11 +177,33 @@ impl Box2 {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Type {
+    Body,
+    Strong,
+    /// Rounded, with fixed-width digits: a running clock never shifts.
+    Digits,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum Paint {
+    /// Flat shape with a corner radius.
     Pill(f64),
+    /// Same shape, filled from the top colour down to a second one.
+    Blend(f64, &'static str),
+    /// Filled part of a level. Grows from its left edge.
+    Level,
+    /// Soft light, fading to nothing at the edge of its box.
+    Aura,
+    Ring(f64, f64),
+    Icon(Icon),
     Wave(bool),
-    Text(String, f64, bool),
+    Text(String, f64, Align, Type),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
@@ -62,14 +211,36 @@ pub struct Node {
     pub paint: Paint,
     pub color: &'static str,
 }
-fn pill(x: f64, y: f64, w: f64, h: f64, color: &'static str) -> Node {
+fn shape(x: f64, y: f64, w: f64, h: f64, paint: Paint, color: &'static str) -> Node {
     Node {
         frame: Box2 { x, y, w, h },
+        paint,
         color,
-        paint: Paint::Pill(h.min(w) / 2.),
     }
 }
-fn text(x: f64, y: f64, w: f64, value: &str, pt: f64, center: bool, color: &'static str) -> Node {
+fn pill(x: f64, y: f64, w: f64, h: f64, color: &'static str) -> Node {
+    shape(x, y, w, h, Paint::Pill(h.min(w) / 2.), color)
+}
+fn icon(cx: f64, cy: f64, side: f64, icon: Icon, color: &'static str) -> Node {
+    let half = side / 2.;
+    shape(cx - half, cy - half, side, side, Paint::Icon(icon), color)
+}
+fn gauge(n: &mut Vec<Node>, x: f64, y: f64, w: f64, h: f64, ratio: f64, color: &'static str) {
+    n.push(pill(x, y, w, h, TRACK));
+    n.push(shape(x, y, (w * ratio).max(0.01), h, Paint::Level, color));
+}
+fn ring(n: &mut Vec<Node>, b: &Box2, stroke: f64, ratio: f64, color: &'static str) {
+    n.push(shape(b.x, b.y, b.w, b.h, Paint::Ring(1., stroke), TRACK));
+    n.push(shape(b.x, b.y, b.w, b.h, Paint::Ring(ratio, stroke), color));
+}
+struct Font(f64, Align, Type);
+const fn left(pt: f64, kind: Type) -> Font {
+    Font(pt, Align::Left, kind)
+}
+const fn center(pt: f64, kind: Type) -> Font {
+    Font(pt, Align::Center, kind)
+}
+fn text(x: f64, y: f64, w: f64, value: &str, font: Font, color: &'static str) -> Node {
     let mut t = value
         .chars()
         .filter(|c| !c.is_control())
@@ -78,35 +249,90 @@ fn text(x: f64, y: f64, w: f64, value: &str, pt: f64, center: bool, color: &'sta
     if t.chars().count() == 100 {
         t.push('…')
     }
-    Node {
-        frame: Box2 {
-            x,
-            y,
-            w,
-            h: (pt * 1.35).ceil(),
-        },
-        color,
-        paint: Paint::Text(t, pt, center),
-    }
+    let Font(pt, align, kind) = font;
+    let h = (pt * 1.35).ceil();
+    shape(x, y, w, h, Paint::Text(t, pt, align, kind), color)
+}
+/// Rough advance of a short Latin label, only to centre an icon beside it.
+fn advance(value: &str, pt: f64) -> f64 {
+    value
+        .chars()
+        .map(|c| match c {
+            'i' | 'j' | 'l' | 't' | 'f' | 'r' | ' ' | '1' => 0.36,
+            'm' | 'w' | 'M' | 'W' => 0.86,
+            'A'..='Z' | '0'..='9' | '+' => 0.65,
+            _ => 0.565,
+        })
+        .sum::<f64>()
+        * pt
 }
 fn button(width: f64, i: usize) -> Box2 {
-    let w = (width - 64.) / 3.;
+    let w = (width - 2. * EDGE - 16.) / 3.;
     Box2 {
-        x: 24. + i as f64 * (w + 8.),
+        x: EDGE + i as f64 * (w + 8.),
         y: 16.,
         w,
-        h: 30.,
+        h: 32.,
     }
 }
 // Keep the hit targets larger than their glyphs, including on narrow panels.
 fn tab(width: f64, i: usize) -> Box2 {
-    let w = ((width * 0.5 - 20.) / Page::ALL.len() as f64).min(22.);
+    let w = ((width * 0.5 - 20.) / Page::ALL.len() as f64).min(25.);
     Box2 {
-        x: width - 18. - (Page::ALL.len() - i) as f64 * w,
-        y: 110.,
+        x: width - 19. - (Page::ALL.len() - i) as f64 * w,
+        y: 122.,
         w,
-        h: LANE - 110.,
+        h: 26.,
     }
+}
+const PRESETS: [&str; 3] = ["15", "25", "50"];
+fn preset(width: f64, i: usize) -> Box2 {
+    Box2 {
+        x: width - EDGE - 122. + i as f64 * 42.,
+        y: 80.,
+        w: 38.,
+        h: 28.,
+    }
+}
+fn timeline(width: f64) -> Box2 {
+    let x = COLUMN + 42.;
+    Box2 {
+        x,
+        y: 65.5,
+        w: width - EDGE - 42. - x,
+        h: 4.,
+    }
+}
+fn tab_icon(page: Page) -> Icon {
+    match page {
+        Page::Home => Icon::Sun,
+        Page::Focus => Icon::Moon,
+        Page::Watch => Icon::Stopwatch,
+        Page::Music => Icon::Note,
+        Page::System => Icon::Pulse,
+        Page::Agenda => Icon::Calendar,
+    }
+}
+/// Icon and wording of a control. The menu keeps the full title.
+fn control(title: &'static str) -> (Option<Icon>, &'static str) {
+    let icon = match title {
+        "Today" => Icon::Sun,
+        "Focus" => Icon::Moon,
+        "Focus 25m" => return (Some(Icon::Moon), "25 min"),
+        "Stopwatch" => Icon::Stopwatch,
+        "Music" => Icon::Note,
+        "Schedule" => Icon::Calendar,
+        "Connect" => Icon::Link,
+        "Start" => Icon::Play,
+        "Play" => return (Some(Icon::Play), ""),
+        "Pause" => Icon::Pause,
+        "Reset" => Icon::Reset,
+        "Previous" => return (Some(Icon::Back), ""),
+        "Next" => return (Some(Icon::Forward), ""),
+        "+1 min" => return (Some(Icon::Plus), "1 min"),
+        _ => return (None, title),
+    };
+    (Some(icon), title)
 }
 
 #[derive(Default, Clone, Copy)]
@@ -138,8 +364,8 @@ impl Swipe {
     }
 }
 
-pub fn hit(width: f64, x: f64, y: f64) -> Option<Action> {
-    if width < 240. || y > LANE || !(16.0..width - 16.).contains(&x) {
+pub fn hit(width: f64, face: &Face, x: f64, y: f64) -> Option<Action> {
+    if width < 240. || face.banner || y > LANE || !(16.0..width - 16.).contains(&x) {
         return None;
     }
     if let Some((_, page)) = Page::ALL
@@ -149,13 +375,18 @@ pub fn hit(width: f64, x: f64, y: f64) -> Option<Action> {
     {
         return Some(Action::Select(*page));
     }
-    if y >= 74. {
-        return Some(Action::Cycle);
+    if face.presets(width)
+        && let Some(i) = (0..3).find(|i| preset(width, *i).contains(x, y))
+    {
+        return Some(Action::Start([15, 25, 50][i]));
     }
-    if y >= 49. {
-        return Some(Action::Seek(
-            (((x - 26.) / (width - 52.)).clamp(0., 1.) * 100.).round() as u8,
-        ));
+    if y >= 54. {
+        let bar = timeline(width);
+        if face.seekable(width) && y < 78. && x >= bar.x - 6. && x < bar.x + bar.w + 6. {
+            let part = ((x - bar.x) / bar.w).clamp(0., 1.);
+            return Some(Action::Seek((part * 100.).round() as u8));
+        }
+        return Some(Action::Cycle);
     }
     [Action::Prev, Action::Main, Action::Next]
         .into_iter()
@@ -163,128 +394,539 @@ pub fn hit(width: f64, x: f64, y: f64) -> Option<Action> {
         .find(|(i, _)| button(width, *i).contains(x, y))
         .map(|(_, a)| a)
 }
+
+/// Nodes before this index belong to the header and stay still between cards.
+pub const HEADER: usize = 8;
+
 pub fn draw(width: f64, face: &Face) -> Vec<Node> {
-    let mut n = Vec::with_capacity(19);
-    let c = face.color;
+    use Type::*;
+    let mut n = Vec::with_capacity(32);
     if width < 240. {
-        return vec![text(14., 55., width - 28., &face.title, 15., true, INK)];
+        let y = if face.banner { LANE - 46. } else { 70. };
+        return vec![text(
+            14.,
+            y,
+            width - 28.,
+            &face.title,
+            center(15., Strong),
+            INK,
+        )];
     }
-    let banner = face.banner;
-    let dy = if banner { -24. } else { 0. };
-    let label = if banner { "NOX" } else { face.page.name() };
+    if face.banner {
+        alert(&mut n, width, face);
+        return n;
+    }
+    let c = face.color;
+    let label = face.page.name().to_uppercase();
+    let first = tab(width, 0).x;
     n.push(text(
-        26.,
-        114. + dy,
-        tab(width, 0).x - 26.,
-        &label.to_uppercase(),
-        10.,
-        false,
+        EDGE + 1.,
+        127.,
+        first - EDGE - 5.,
+        &label,
+        left(10.5, Strong),
         c,
     ));
-    if !banner {
-        for (i, p) in Page::ALL.iter().enumerate() {
-            let target = tab(width, i);
-            let active = *p == face.page;
-            let w = if active { 14. } else { 5. };
-            n.push(pill(
-                target.x + (target.w - w) / 2.,
-                118.,
-                w,
-                5.,
-                if active { c } else { "55555F" },
-            ));
-        }
-    }
-    let music = face.page == Page::Music && !banner && width >= 300.;
-    let dx = if music { 51. } else { 0. };
-    if music {
-        let mut backing = pill(26., 69., 42., 42., "15302B");
-        backing.paint = Paint::Pill(10.);
-        n.push(backing);
-        for (i, h) in [9., 19., 25., 14., 8.].into_iter().enumerate() {
-            let mut bar = pill(33.5 + i as f64 * 6., 90. - h / 2., 3., h, MINT);
-            bar.paint = Paint::Wave(face.buttons[1] == "Pause");
-            n.push(bar);
-        }
-    }
-    let big = if matches!(face.page, Page::Focus | Page::Watch | Page::Home) && !banner {
-        21.
-    } else {
-        18.
-    };
-    n.push(text(
-        25. + dx,
-        85. + dy,
-        width - 50. - dx,
-        &face.title,
-        big,
-        false,
-        INK,
+    let active = Page::ALL.iter().position(|p| *p == face.page).unwrap_or(0);
+    let t = tab(width, active);
+    n.push(shape(
+        t.x + 1.,
+        t.y + 2.,
+        t.w - 2.,
+        22.,
+        Paint::Pill(8.),
+        shade(c),
     ));
-    n.push(text(
-        26. + dx,
-        69. + dy,
-        width - 52. - dx,
-        &face.detail,
-        12.,
-        false,
-        DIM,
-    ));
-    let y = 58. + dy;
-    n.push(pill(26., y, width - 52., 3., "303037"));
-    n.push(pill(26., y, ((width - 52.) * face.ratio).max(0.01), 3., c));
-    if !banner {
-        for (i, title) in face.buttons.iter().enumerate() {
-            let b = button(width, i);
-            n.push(pill(b.x, b.y, b.w, b.h, if i == 1 { c } else { "222227" }));
+    for (i, p) in Page::ALL.iter().enumerate() {
+        let t = tab(width, i);
+        let tint = if *p == face.page { c } else { FAINT };
+        n.push(icon(
+            t.x + t.w / 2.,
+            t.y + t.h / 2.,
+            14.,
+            tab_icon(*p),
+            tint,
+        ));
+    }
+    let halo = shape(8., 34., 196., 112., Paint::Aura, shade(c));
+    match face.page {
+        Page::Home if !face.task => {
+            n.push(halo);
+            clock(&mut n, width, face)
+        }
+        Page::Home | Page::Focus | Page::Watch => {
+            n.push(halo);
+            dial(&mut n, width, face)
+        }
+        Page::Music => {
+            n.push(halo);
+            player(&mut n, width, face)
+        }
+        Page::Agenda => {
+            n.push(halo);
+            event(&mut n, width, face)
+        }
+        Page::System => stats(&mut n, width, face),
+    }
+    let bare = face.buttons == ["Previous", "Pause", "Next"]
+        || face.buttons == ["Previous", "Play", "Next"];
+    for (i, title) in face.buttons.iter().enumerate() {
+        let b = button(width, i);
+        let main = i == 1;
+        n.push(if main {
+            shape(b.x, b.y, b.w, b.h, Paint::Blend(b.h / 2., depth(c)), c)
+        } else {
+            pill(b.x, b.y, b.w, b.h, KEY)
+        });
+        let ink = if main { NIGHT } else { INK };
+        let (glyph, title) = control(title);
+        let title = if bare { "" } else { title };
+        let side = if title.is_empty() { 18. } else { 14. };
+        let used = advance(title, 12.);
+        let gap = if title.is_empty() { 0. } else { 5. };
+        let shift = match glyph {
+            Some(g) if used + gap + side + 12. <= b.w => {
+                let start = b.x + (b.w - used - gap - side) / 2.;
+                n.push(icon(
+                    start + side / 2.,
+                    b.y + b.h / 2.,
+                    side,
+                    g,
+                    if main { NIGHT } else { c },
+                ));
+                side + gap
+            }
+            _ => 0.,
+        };
+        if !title.is_empty() {
+            // Centre the label in what the icon leaves, whatever its real width.
             n.push(text(
-                b.x,
-                b.y + 7.,
-                b.w,
+                b.x + shift,
+                b.y + 8.,
+                b.w - shift,
                 title,
-                12.,
-                true,
-                if i == 1 { "101015" } else { INK },
+                center(12., Strong),
+                ink,
             ));
         }
     }
     n
 }
+fn alert(n: &mut Vec<Node>, width: f64, face: &Face) {
+    let c = face.color;
+    let level = face.level();
+    let y = LANE - if level { 50. } else { 58. };
+    n.push(shape(8., LANE - HUD, 150., HUD, Paint::Aura, shade(c)));
+    n.push(shape(EDGE, y, 38., 38., Paint::Pill(12.), shade(c)));
+    n.push(icon(EDGE + 19., y + 19., 21., face.icon, c));
+    let x = EDGE + 50.;
+    let side = if level { 62. } else { 0. };
+    let w = width - EDGE - x - side;
+    n.push(text(
+        x,
+        y + 18.,
+        w,
+        &face.title,
+        left(15., Type::Strong),
+        INK,
+    ));
+    n.push(text(x, y + 1., w, &face.detail, left(12., Type::Body), DIM));
+    if level {
+        n.push(text(
+            width - EDGE - 64.,
+            y + 5.,
+            64.,
+            &format!("{:.0}%", face.ratio * 100.),
+            Font(21., Align::Right, Type::Digits),
+            INK,
+        ));
+        gauge(
+            n,
+            EDGE,
+            LANE - HUD + 14.,
+            width - 2. * EDGE,
+            5.,
+            face.ratio,
+            c,
+        );
+    }
+}
+fn clock(n: &mut Vec<Node>, width: f64, face: &Face) {
+    n.push(text(
+        EDGE - 1.,
+        57.,
+        126.,
+        &face.title,
+        left(43., Type::Digits),
+        INK,
+    ));
+    let battery = face.stats.first().filter(|_| width >= 350.);
+    let x = EDGE + 142.;
+    let side = if battery.is_some() { 56. } else { 0. };
+    let w = width - EDGE - x - side;
+    n.push(pill(x - 14., 71., 1.5, 35., TRACK));
+    let (day, date) = face.detail.split_once(", ").unwrap_or((&face.detail, ""));
+    n.push(text(x, 88., w, day, left(15., Type::Strong), INK));
+    n.push(text(x, 70., w, date, left(12.5, Type::Body), DIM));
+    if let Some(b) = battery {
+        let r = Box2 {
+            x: width - EDGE - 46.,
+            y: 65.,
+            w: 46.,
+            h: 46.,
+        };
+        ring(n, &r, 4., b.ratio, b.color);
+        n.push(icon(r.x + 23., r.y + 31., 13., b.icon, b.color));
+        n.push(text(
+            r.x,
+            r.y + 8.,
+            r.w,
+            b.value.trim_end_matches('%'),
+            center(12.5, Type::Digits),
+            INK,
+        ));
+    }
+}
+fn dial(n: &mut Vec<Node>, width: f64, face: &Face) {
+    let c = face.color;
+    ring(n, &HERO, 5., face.ratio, c);
+    let (cx, cy) = (HERO.x + HERO.w / 2., HERO.y + HERO.h / 2.);
+    n.push(icon(cx, cy, 21., face.icon, c));
+    let clock = face.title.starts_with(|c: char| c.is_ascii_digit());
+    let side = if face.presets(width) {
+        124.
+    } else if face.pair.is_some() && width >= 330. {
+        66.
+    } else {
+        0.
+    };
+    let w = width - EDGE - COLUMN - side;
+    let detail = if clock {
+        n.push(text(
+            COLUMN - 1.,
+            73.,
+            w,
+            &face.title,
+            left(35., Type::Digits),
+            INK,
+        ));
+        60.
+    } else {
+        n.push(text(
+            COLUMN,
+            87.,
+            w,
+            &face.title,
+            left(18., Type::Strong),
+            INK,
+        ));
+        69.
+    };
+    n.push(text(
+        COLUMN,
+        detail,
+        w,
+        &face.detail,
+        left(12., Type::Body),
+        DIM,
+    ));
+    if face.presets(width) {
+        for (i, minutes) in PRESETS.into_iter().enumerate() {
+            let b = preset(width, i);
+            let on = face.detail.starts_with(minutes);
+            n.push(shape(
+                b.x,
+                b.y,
+                b.w,
+                b.h,
+                Paint::Pill(10.),
+                if on { shade(c) } else { TILE },
+            ));
+            n.push(text(
+                b.x,
+                b.y + 5.,
+                b.w,
+                minutes,
+                center(13., Type::Digits),
+                if on { c } else { DIM },
+            ));
+        }
+        let b = preset(width, 0);
+        n.push(text(
+            b.x,
+            60.,
+            122.,
+            "minutes",
+            center(11., Type::Body),
+            FAINT,
+        ));
+    } else if side > 0.
+        && let Some((caption, value)) = &face.pair
+    {
+        let x = width - EDGE - 64.;
+        n.push(text(
+            x,
+            91.,
+            64.,
+            caption,
+            Font(9.5, Align::Right, Type::Strong),
+            FAINT,
+        ));
+        n.push(text(
+            x,
+            71.,
+            64.,
+            value,
+            Font(15., Align::Right, Type::Digits),
+            c,
+        ));
+    }
+}
+fn player(n: &mut Vec<Node>, width: f64, face: &Face) {
+    let c = face.color;
+    n.push(shape(
+        HERO.x,
+        HERO.y,
+        HERO.w,
+        HERO.h,
+        Paint::Blend(13., "0F2622"),
+        "235A4D",
+    ));
+    let (cx, cy) = (HERO.x + HERO.w / 2., HERO.y + HERO.h / 2.);
+    if face.pair.is_some() {
+        for (i, h) in [12., 24., 32., 18., 10.].into_iter().enumerate() {
+            let x = cx - 16. + i as f64 * 7.;
+            let wave = Paint::Wave(face.buttons[1] == "Pause");
+            n.push(shape(x, cy - h / 2., 4., h, wave, c));
+        }
+    } else {
+        n.push(icon(cx, cy, 26., Icon::Note, c));
+    }
+    let w = width - EDGE - COLUMN;
+    let seek = face.seekable(width);
+    let dy = if seek { 0. } else { -8. };
+    n.push(text(
+        COLUMN,
+        95. + dy,
+        w,
+        &face.title,
+        left(17., Type::Strong),
+        INK,
+    ));
+    n.push(text(
+        COLUMN,
+        78. + dy,
+        w,
+        &face.detail,
+        left(12.5, Type::Body),
+        DIM,
+    ));
+    if seek && let Some((at, end)) = &face.pair {
+        let b = timeline(width);
+        n.push(text(COLUMN, 59.5, 40., at, left(11., Type::Digits), DIM));
+        n.push(text(
+            width - EDGE - 40.,
+            59.5,
+            40.,
+            end,
+            Font(11., Align::Right, Type::Digits),
+            DIM,
+        ));
+        gauge(n, b.x, b.y, b.w, b.h, face.ratio, c);
+    }
+}
+fn event(n: &mut Vec<Node>, width: f64, face: &Face) {
+    let c = face.color;
+    n.push(shape(
+        HERO.x,
+        HERO.y,
+        HERO.w,
+        HERO.h,
+        Paint::Blend(13., "1A1A20"),
+        "2A2A32",
+    ));
+    if let Some((month, day)) = &face.pair {
+        n.push(text(
+            HERO.x,
+            HERO.y + 37.,
+            HERO.w,
+            &month.to_uppercase(),
+            center(10., Type::Strong),
+            c,
+        ));
+        n.push(text(
+            HERO.x,
+            HERO.y + 4.,
+            HERO.w,
+            day,
+            center(27., Type::Digits),
+            INK,
+        ));
+    }
+    let soon = face.ratio > 0.;
+    let w = width - EDGE - COLUMN;
+    let dy = if soon { 0. } else { -8. };
+    n.push(text(
+        COLUMN,
+        95. + dy,
+        w,
+        &face.title,
+        left(17., Type::Strong),
+        INK,
+    ));
+    let x = if soon {
+        n.push(icon(COLUMN + 6.5, 85.5, 13., Icon::Clock, c));
+        COLUMN + 19.
+    } else {
+        COLUMN
+    };
+    n.push(text(
+        x,
+        77. + dy,
+        w - (x - COLUMN),
+        &face.detail,
+        left(12.5, Type::Body),
+        if soon { c } else { DIM },
+    ));
+    if soon {
+        gauge(n, COLUMN, 64., w, 4., face.ratio, c);
+    }
+}
+fn stats(n: &mut Vec<Node>, width: f64, face: &Face) {
+    let shown = &face.stats[..face.stats.len().min(if width < 340. { 3 } else { 4 })];
+    if shown.is_empty() {
+        n.push(text(
+            EDGE,
+            87.,
+            width - 2. * EDGE,
+            &face.title,
+            left(18., Type::Strong),
+            INK,
+        ));
+        n.push(text(
+            EDGE,
+            69.,
+            width - 2. * EDGE,
+            &face.detail,
+            left(12., Type::Body),
+            DIM,
+        ));
+        return;
+    }
+    let count = shown.len() as f64;
+    let w = (width - 2. * EDGE + 8. - 8. * count) / count;
+    for (i, s) in shown.iter().enumerate() {
+        let x = EDGE + i as f64 * (w + 8.);
+        let inner = w - 18.;
+        n.push(shape(x, 58., w, 60., Paint::Pill(13.), TILE));
+        n.push(icon(x + 14.5, 106., 12., s.icon, s.color));
+        n.push(text(
+            x + 24.,
+            99.5,
+            w - 28.,
+            s.label,
+            left(9., Type::Strong),
+            DIM,
+        ));
+        if let Some(other) = &s.other {
+            for (y, value) in [(81., &s.value), (65., other)] {
+                n.push(text(
+                    x + 9.,
+                    y,
+                    w - 12.,
+                    value,
+                    left(10.5, Type::Digits),
+                    INK,
+                ));
+            }
+        } else {
+            n.push(text(
+                x + 9.,
+                75.,
+                w - 12.,
+                &s.value,
+                left(16., Type::Digits),
+                INK,
+            ));
+            gauge(n, x + 9., 66.5, inner, 4., s.ratio, s.color);
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn blank(page: Page) -> Face {
+        Face::new(page, "", "", 0., [""; 3], MINT)
+    }
+    fn playing() -> Face {
+        let mut f = Face::new(
+            Page::Music,
+            "A",
+            "B",
+            1.3,
+            ["Previous", "Pause", "Next"],
+            MINT,
+        );
+        f.pair = Some(("00:01".into(), "03:00".into()));
+        f
+    }
     #[test]
     fn hitboxes_follow_drawing() {
         for width in [260., 320., 368., 410.] {
+            let f = playing();
             for (i, act) in [Action::Prev, Action::Main, Action::Next]
                 .into_iter()
                 .enumerate()
             {
                 let b = button(width, i);
-                assert_eq!(hit(width, b.x + b.w / 2., b.y + 3.), Some(act));
+                assert_eq!(hit(width, &f, b.x + b.w / 2., b.y + 3.), Some(act));
             }
-            assert_eq!(hit(width, width / 2., 60.), Some(Action::Seek(50)));
-            assert_eq!(hit(width, width / 2., 115.), Some(Action::Cycle));
-            assert_eq!(hit(width, width / 2., 150.), None);
-            assert_eq!(hit(width, 1., 85.), None);
+            let b = timeline(width);
+            let middle = hit(width, &f, b.x + b.w / 2., b.y + 2.);
+            let drawn = draw(width, &f).iter().any(|n| n.frame == b);
+            assert_eq!(middle == Some(Action::Seek(50)), drawn);
+            assert_eq!(drawn, width >= 300.);
+            assert_eq!(hit(width, &f, width / 2., 100.), Some(Action::Cycle));
+            let other = blank(Page::Home);
+            let y = b.y + 2.;
+            assert_eq!(hit(width, &other, width / 2., y), Some(Action::Cycle));
+            assert_eq!(hit(width, &f, width / 2., LANE + 1.), None);
+            assert_eq!(hit(width, &f, 1., 85.), None);
+        }
+    }
+    #[test]
+    fn presets_exist_only_while_the_timer_waits() {
+        let mut f = blank(Page::Focus);
+        f.buttons[1] = "Start";
+        for (i, minutes) in [15, 25, 50].into_iter().enumerate() {
+            let b = preset(368., i);
+            let (x, y) = (b.x + b.w / 2., b.y + b.h / 2.);
+            assert_eq!(hit(368., &f, x, y), Some(Action::Start(minutes)));
+            assert!(draw(368., &f).iter().any(|n| n.frame == b));
+            f.buttons[1] = "Pause";
+            assert_eq!(hit(368., &f, x, y), Some(Action::Cycle));
+            assert!(draw(368., &f).iter().all(|n| n.frame != b));
+            f.buttons[1] = "Start";
         }
     }
     #[test]
     fn direct_selection_matches_every_marker() {
         for width in [240., 260., 368., 426.] {
             for page in Page::ALL {
-                let face = Face::new(page, "", "", 0., [""; 3], MINT);
-                let nodes = draw(width, &face);
+                let f = blank(page);
+                let nodes = draw(width, &f);
+                let capsule = &nodes[1].frame;
                 for (i, p) in Page::ALL.iter().enumerate() {
-                    let b = &nodes[i + 1].frame;
-                    assert_eq!(
-                        hit(width, b.x + b.w / 2., b.y + b.h / 2.),
-                        Some(Action::Select(*p))
-                    );
-                    assert_eq!(b.w > 5., *p == page);
+                    let node = &nodes[i + 2];
+                    let b = &node.frame;
+                    let (x, y) = (b.x + b.w / 2., b.y + b.h / 2.);
+                    assert_eq!(node.paint, Paint::Icon(tab_icon(*p)));
+                    assert_eq!(hit(width, &f, x, y), Some(Action::Select(*p)));
+                    assert_eq!(capsule.contains(x, y), *p == page);
                     assert!(nodes[0].frame.x + nodes[0].frame.w <= b.x);
                 }
+                assert_eq!(HEADER, 2 + Page::ALL.len());
             }
         }
     }
@@ -307,15 +949,32 @@ mod tests {
     }
     #[test]
     fn labels_and_progress_stay_inside() {
-        for width in [172., 260., 368.] {
-            let mut f = Face::new(Page::Music, "A", "B", 1.3, ["Back", "Pause", "Next"], MINT);
-            for b in [true, false] {
-                f.banner = b;
-                for n in draw(width, &f) {
-                    let r = n.frame;
-                    assert!(r.x >= 0. && r.x + r.w <= width && r.y >= 0. && r.y + r.h <= LANE);
+        let faces = crate::gallery::scenes().into_iter().map(|(_, f)| f);
+        for mut f in faces.chain([playing(), blank(Page::System)]) {
+            for width in [172., 240., 260., 300., 368., 426.] {
+                for ratio in [0., 0.5, 1.] {
+                    f.ratio = ratio;
+                    let floor = if f.banner { LANE - HUD } else { 0. };
+                    for n in draw(width, &f) {
+                        let r = n.frame;
+                        assert!(
+                            r.x >= 0. && r.w > 0. && r.x + r.w <= width,
+                            "{width} {:?} {:?}",
+                            f.page,
+                            n.paint
+                        );
+                        assert!(r.y >= floor && r.y + r.h <= LANE, "{r:?}");
+                    }
                 }
             }
         }
+    }
+    #[test]
+    fn alerts_show_a_level_only_for_quantities() {
+        assert!(Face::alert("Volume", "Speakers", 0.4).level());
+        assert!(!Face::alert("Muted", "Speakers", 0.).level());
+        assert!(!Face::alert("Time’s up", "", 1.).level());
+        assert!(!Face::alert("Drop on File Shelf", "", 1.).level());
+        assert_eq!(Face::alert("Music", "", 0.).icon, Icon::Note);
     }
 }

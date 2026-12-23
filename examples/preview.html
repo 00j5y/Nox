@@ -8,7 +8,7 @@ main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 24px}bu
 .wall:before,.wall:after{content:"";position:absolute;inset:40% -55% -160% -15%;border-radius:50%;background:linear-gradient(170deg,#fff3,transparent 20%,#05062770);transform:rotate(-18deg);box-shadow:0 -4px 24px #fff2,inset 0 2px 6px #fff4}
 .wall:after{inset:60% -30% -180% -40%;transform:rotate(15deg);background:linear-gradient(188deg,#10063355,transparent 35%);box-shadow:0 -1px 5px #fff3,inset 0 3px 4px #18082e22}
 .wall svg{position:relative;display:block;width:100%;z-index:2;filter:drop-shadow(0 6px 12px #10072130)}
-.pulse,.orb{transform-origin:center;transform-box:fill-box}.pulse{animation:eq var(--d) ease-in-out infinite alternate}.island{transform-origin:184px 0}.play .island{animation:open .72s both}.play .body{animation:fade .34s .085s both}.play .orb{animation:orb .55s .06s both}
+.digits{font-family:ui-rounded,'SF Pro Rounded',-apple-system,'Liberation Sans',sans-serif;font-variant-numeric:tabular-nums}.pulse,.orb{transform-origin:center;transform-box:fill-box}.pulse{animation:eq var(--d) ease-in-out infinite alternate}.island{transform-origin:184px 0}.play .island{animation:open .72s both}.play .body{animation:fade .34s .085s both}.play .orb{animation:orb .55s .06s both}
 @keyframes open{0%{transform:scale(.53,.18)}55%{transform:scale(1.012,1.023)}80%{transform:scale(.999,.998)}100%{transform:scale(1)}}@keyframes fade{from{opacity:0}to{opacity:1}}@keyframes orb{from{transform:scale(.48)}to{transform:scale(1)}}@keyframes eq{from{transform:scaleY(.35)}to{transform:scaleY(1)}}
 footer{padding-top:27px;font-size:12px;line-height:1.5;color:#bbb6cb}footer b{color:#d3c3ff}
 @media(max-width:700px){body{padding:24px 13px}main{grid-template-columns:1fr}h1{font-size:30px}header aside{font-size:10px}.wall{border-radius:15px}footer{display:block}}
@@ -21,7 +21,7 @@ h2{font-size:21px;letter-spacing:-.4px;margin:0 0 16px}
 </style>
 <header><h1><img alt="" width="36" height="36" src="<!--orb-->">Nox</h1><aside><b>Aperçu du design</b><br>Démo hors ligne</aside></header>
 <section aria-label="Simulateur"><div id="stage" class="wall"></div><nav aria-label="Choisir une carte"></nav><p id="note" aria-live="polite"></p></section>
-<h2>Les dix scènes</h2><main><!--cards--></main>
+<h2>Les douze scènes</h2><main><!--cards--></main>
 <footer><div><b>Less memory. More magic.</b><br>Scènes Rust illustrées avec des données fictives. Animation indicative, sans mesure macOS.</div></footer>
 <script>for(const el of document.querySelectorAll("main button"))el.onclick=()=>{el.classList.remove("play");void el.offsetWidth;el.classList.add("play")};</script>
 <script><!--demo--></script>

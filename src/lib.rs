@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 pub mod activity;
 pub mod files;
+pub mod icon;
 pub mod scene;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size {

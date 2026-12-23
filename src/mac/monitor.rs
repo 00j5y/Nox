@@ -1,5 +1,6 @@
 //! On-demand CPU, memory and network reading. No timer, thread or subprocess.
 //! State is one small snapshot, refreshed only when the caller asks for it.
+use nox::{icon::Icon, scene::Stat};
 use std::{
     fmt::Write,
     time::{Duration, Instant},
@@ -34,12 +35,21 @@ struct Snapshot {
     ticks: Option<Ticks>,
     links: Option<Vec<Link>>,
     cpu: Option<f64>,
-    shown: (String, String, f64),
+    shown: Shown,
 }
 
-/// Title, subtitle and whole-machine CPU load in 0..=1. Main thread or any other.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Shown {
+    pub title: String,
+    pub detail: String,
+    /// Whole-machine CPU load in 0..=1.
+    pub load: f64,
+    pub stats: Vec<Stat>,
+}
+
+/// Current reading, as text and as gauges. Main thread or any other.
 #[cfg(target_os = "macos")]
-pub(super) fn sample() -> (String, String, f64) {
+pub(super) fn sample() -> Shown {
     use std::sync::{Mutex, PoisonError};
     static LAST: Mutex<Option<Snapshot>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
@@ -73,20 +83,47 @@ fn advance(previous: Option<Snapshot>, now: Instant, new: Reading) -> Snapshot {
         Some(v) => format!("CPU {:.0}%", v * 100.),
         None => "CPU …".into(),
     };
-    let mut text = match new.memory {
+    let mut stats = vec![Stat::gauge(
+        Icon::Chip,
+        "CPU",
+        cpu.map_or("…".into(), |v| format!("{:.0}%", v * 100.)),
+        cpu.unwrap_or(0.),
+    )];
+    if let Some((used, total)) = new.memory {
+        let value = format!("{:.1} GB", gib(used));
+        let ratio = used as f64 / total as f64;
+        stats.push(Stat::gauge(Icon::Memory, "RAM", value, ratio));
+    }
+    if new.links.is_some() {
+        let (down, up) = rate.map_or(("…".into(), "…".into()), |(down, up)| {
+            (speed(down), speed(up))
+        });
+        stats.push(Stat::pair(
+            Icon::Traffic,
+            "NET",
+            format!("↓ {down}"),
+            format!("↑ {up}"),
+        ));
+    }
+    let mut detail = match new.memory {
         Some((used, total)) => format!("RAM {:.1}/{:.0} GB", gib(used), gib(total)),
         None => "RAM n/a".into(),
     };
     if let Some((down, up)) = rate {
         // Writing to a String cannot fail.
-        let _ = write!(text, " · ↓{} ↑{}", speed(down), speed(up));
+        let _ = write!(detail, " · ↓{} ↑{}", speed(down), speed(up));
     }
     Snapshot {
         at: now,
         ticks: new.ticks,
         links: new.links,
         cpu,
-        shown: (title, text, cpu.unwrap_or(0.)),
+        shown: Shown {
+            title,
+            detail,
+            load: cpu.unwrap_or(0.),
+            stats,
+        },
     }
 }
 
@@ -330,7 +367,10 @@ mod tests {
     #[test]
     fn first_reading_has_no_invented_rate() {
         let s = advance(None, Instant::now(), reading([9, 9, 9, 9], 5, 5));
-        assert_eq!(s.shown, ("CPU …".into(), "RAM 10.0/16 GB".into(), 0.));
+        assert_eq!(s.shown.title, "CPU …");
+        assert_eq!(s.shown.detail, "RAM 10.0/16 GB");
+        assert_eq!(s.shown.load, 0.);
+        assert_eq!(s.shown.stats[2].value, "↓ …");
     }
     #[test]
     fn second_reading_uses_real_elapsed_time() {
@@ -338,9 +378,12 @@ mod tests {
         let s = advance(None, t, reading([0; 4], 0, 0));
         let new = reading([20, 5, 75, 0], 2_400_000, 160_000);
         let s = advance(Some(s), t + Duration::from_secs(2), new);
-        assert_eq!(s.shown.0, "CPU 25%");
-        assert_eq!(s.shown.1, "RAM 10.0/16 GB · ↓1.2 MB/s ↑80 KB/s");
-        assert_eq!(s.shown.2, 0.25);
+        assert_eq!(s.shown.title, "CPU 25%");
+        assert_eq!(s.shown.detail, "RAM 10.0/16 GB · ↓1.2 MB/s ↑80 KB/s");
+        assert_eq!(s.shown.load, 0.25);
+        let values: Vec<_> = s.shown.stats.iter().map(|s| s.value.as_str()).collect();
+        assert_eq!(values, ["25%", "10.0 GB", "↓ 1.2 MB/s"]);
+        assert_eq!(s.shown.stats[2].other.as_deref(), Some("↑ 80 KB/s"));
     }
     #[test]
     fn hidden_period_is_not_averaged() {
@@ -348,8 +391,8 @@ mod tests {
         let s = advance(None, t, reading([0; 4], 0, 0));
         let new = reading([50, 0, 50, 0], 9000, 0);
         let s = advance(Some(s), t + Duration::from_secs(60), new);
-        assert_eq!(s.shown.0, "CPU …");
-        assert!(!s.shown.1.contains('↓'));
+        assert_eq!(s.shown.title, "CPU …");
+        assert!(!s.shown.detail.contains('↓'));
     }
     #[test]
     fn cached_counters_keep_last_load_but_failure_does_not() {
@@ -358,9 +401,10 @@ mod tests {
         let s = advance(None, t, reading([0; 4], 0, 0));
         let s = advance(Some(s), at(2), reading([50, 0, 50, 0], 0, 0));
         let s = advance(Some(s), at(4), reading([50, 0, 50, 0], 0, 0));
-        assert_eq!(s.shown.2, 0.5);
+        assert_eq!(s.shown.load, 0.5);
         let s = advance(Some(s), at(6), Reading::default());
-        assert_eq!(s.shown, ("CPU …".into(), "RAM n/a".into(), 0.));
+        assert_eq!(s.shown.detail, "RAM n/a");
+        assert_eq!((s.shown.load, s.shown.stats.len()), (0., 1));
     }
     #[test]
     fn counters_wrap_and_reject_regressions() {
@@ -426,11 +470,16 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn live_reading_on_this_mac() {
-        let (_, text, _) = sample();
+        let text = sample().detail;
         assert!(text.contains(" GB"), "{text}");
         for _ in 0..5 {
             std::thread::sleep(REUSE + Duration::from_millis(100));
-            let (title, text, load) = sample();
+            let Shown {
+                title,
+                detail: text,
+                load,
+                ..
+            } = sample();
             assert!((0. ..=1.).contains(&load) && text.contains('↓'), "{text}");
             if title.ends_with('%') {
                 return;
