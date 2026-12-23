@@ -1,6 +1,6 @@
 # Phase 1 · Fiche d’essai Mac
 
-**État** · Code source du prototype. Sur le serveur Linux, tests du cœur Rust, analyse Clippy de la cible macOS et production d’un objet Mach-O arm64 sans édition de liens. Aucune exécution graphique ou mesure de consommation sur Mac à ce stade.
+**État** · Application universelle construite, testée et lancée sur un Mac virtuel GitHub sous macOS 15.8.3. Animation d’ouverture, survol, démarrage d’une session par un clic, compte à rebours compact et fermeture filmés. Premiers relevés courts autour de 10 Mo d’empreinte, sans réveil notable une fois l’activité de lancement retombée. Aucun essai sur un Mac physique, une encoche réelle, un écran 120 Hz ou un Mac Intel à ce stade.
 
 ## Contrôle local
 

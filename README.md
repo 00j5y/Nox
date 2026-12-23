@@ -1,39 +1,124 @@
-# Nox
+<div align="center">
 
-**Less memory. More magic.**
+<img src="docs/assets/banner.png" alt="Nox" width="100%">
 
-Nox is a native macOS menu bar utility written in Rust with AppKit and Core Animation. It places an interactive panel beneath the camera or creates a virtual notch. The application is still in development. Linking, launch, permissions, display behavior and resource use need validation on macOS.
+<h3>Less memory. More magic.</h3>
 
-## Try the design without a Mac
+<p>Your Mac's notch, awake when you need it and silent when you don't.<br>
+Native from end to end: Rust, AppKit and Core Animation. No web view, no account, no telemetry.</p>
 
-```sh
-cargo run --locked --example preview > Nox.html
-```
+<p>
+<img alt="macOS 14 or newer" src="https://img.shields.io/badge/macOS-14%2B-0b0b12?style=flat-square&logo=apple&logoColor=white">
+<img alt="Apple silicon and Intel" src="https://img.shields.io/badge/Universal-Apple%20silicon%20%2B%20Intel-0b0b12?style=flat-square">
+<img alt="Written in Rust" src="https://img.shields.io/badge/Rust-2024-0b0b12?style=flat-square&logo=rust&logoColor=white">
+<img alt="Development preview" src="https://img.shields.io/badge/Status-0.1%20preview-c6b2ff?style=flat-square">
+</p>
 
-Open Nox.html to try the six cards, run a sample timer or stopwatch and scrub the silent demo track. Tap any scene below to replay its opening. The standalone preview uses the same Rust drawing instructions for the cards, synthetic data and approximate CSS motion. It never accesses files, music, the calendar or the clipboard.
+<p><a href="#install">Install</a> · <a href="#six-cards-one-notch">Cards</a> · <a href="#light-by-design">Footprint</a> · <a href="#privacy">Privacy</a> · <a href="#build-it-yourself">Build</a> · <a href="#status">Status</a></p>
 
-## Build locally on Apple Silicon
+<img src="docs/assets/nox.gif" alt="Nox launches, opens under the pointer, starts a focus session and closes with the countdown still visible" width="700">
 
-Use macOS 14 or newer, Apple command line tools and current stable Rust. Run from the repository root.
+<sub>Recorded on macOS 15. Launch, hover, one click, and the countdown stays in the notch.</sub>
+
+</div>
+
+## Six cards, one notch
+
+Hover to open. Swipe, click a page marker or click the title to move between cards.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/cards/today.png" alt="Today card"><br><b>Today</b><br>Time, date and one-click starts.</td>
+<td width="50%"><img src="docs/assets/cards/focus.png" alt="Focus card"><br><b>Focus</b><br>A 25-minute session you can pause, reset or extend.</td>
+</tr>
+<tr>
+<td><img src="docs/assets/cards/stopwatch.png" alt="Stopwatch card"><br><b>Stopwatch</b><br>Keeps counting while the Mac sleeps.</td>
+<td><img src="docs/assets/cards/music.png" alt="Music card"><br><b>Music</b><br>Apple Music or Spotify, with scrubbing.</td>
+</tr>
+<tr>
+<td><img src="docs/assets/cards/system.png" alt="System card"><br><b>System</b><br>CPU, memory, network and battery, sampled only while visible.</td>
+<td><img src="docs/assets/cards/calendar.png" alt="Calendar card"><br><b>Agenda</b><br>Your next event, a countdown and the meeting link.</td>
+</tr>
+</table>
+
+<sub>Rendered by the app's own macOS drawing code, with sample data.</sub>
+
+### And around them
+
+| | |
+|---|---|
+| **File Shelf** | Drop files on the notch, then preview, share or drag them back out. Originals stay in place. |
+| **Clipboard** | Off by default. Saves an entry only when you press Capture. |
+| **Live indicators** | Optional alerts for volume, charging, low battery and Bluetooth audio. |
+| **Any display** | Follows the real notch, or draws a virtual one on screens without it. |
+| **Local progress** | Cooperating apps can show a download, build or transfer. Opt-in. |
+| **Calm motion** | Animations reverse mid-flight and respect Reduce Motion. |
+
+## Install
+
+Nox needs **macOS 14 or newer**. One app covers Apple silicon and Intel.
+
+1. Open `Nox.dmg` and drag **Nox** to **Applications**. With `Nox.zip`, unzip it first.
+2. Open Nox. macOS blocks this first launch because the preview is not notarized by Apple.
+3. Go to **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
+4. Move the pointer to the top center of the screen.
+
+You only do this once per version. Leave Gatekeeper on, and only open a copy you received from the project.
+
+Nox has no Dock icon. Look for **Nox** in the menu bar to open Settings or quit.
+
+> [!NOTE]
+> Launch asks for no permission. macOS asks for calendar or player access only when you press Connect.
+
+## Light by design
+
+Nothing runs just to look alive. Core Animation handles the motion, cards refresh only while visible, and the app sleeps between events.
+
+| At rest | Goal | First reading |
+|---|---:|---:|
+| Memory footprint | ≤ 15 MB | **about 10 MB** |
+| CPU, once settled | < 0.1 % of a core | **about 0 %** |
+| Wakeups, once settled | < 1 per second | **about 0** |
+| App on disk | | **2.5 MB** |
+
+<sub>Short samples on a GitHub-hosted virtual Mac running macOS 15.8, main process only, with no player or calendar connected. Launch activity settled within about 15 seconds. This is an early indication, not a benchmark. The <a href="docs/03-validation.md">full protocol</a> still has to run on a physical Mac.</sub>
+
+## Privacy
+
+- No account, analytics, advertising or cloud service.
+- The clipboard is never read in the background.
+- The calendar is only read, never edited.
+- File Shelf stores references and never moves or deletes your files.
+
+## Build it yourself
+
+You need macOS 14 or newer, the Apple command line tools and current stable Rust.
 
 ```sh
 cargo test --locked --all-features
 scripts/build-mac.sh
 ```
 
-Open Nox.app at the printed path. Each build creates a new folder under dist with a local app, a ZIP and a DMG. The ad hoc signature is only for local testing. Keep Gatekeeper enabled. No Developer ID, notarization or automatic update service is configured.
+The script prints a new folder in `dist` holding the app, a ZIP and a DMG. For one app that runs on both processor families:
 
-## Use Nox
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+NOX_UNIVERSAL=1 scripts/build-mac.sh
+```
 
-- Hover over the island. Click a page marker to jump directly to a card, swipe horizontally on the trackpad or click the title to cycle through Today, Focus, Stopwatch, Music, System and Agenda. The Nox menu offers the same three contextual controls as the active card.
-- Open a player and select Connect Apple Music or Connect Spotify. Automation access may be required. The selected player is remembered for this session only.
-- Drop local files on the island. Use File Shelf to drag them back out, preview, share or forget them.
-- Open Clipboard, enable history and use Capture for each entry. Calendar requests access from Connect. These tools can be cleared and disabled in Settings.
-- Settings includes display selection, reduced motion, energy saving and optional alerts for audio, Bluetooth audio and power. Local progress reports require opt-in and a cooperating application.
+<details>
+<summary><b>Try the design without a Mac</b></summary>
 
-See [implementation status and limits](docs/06-etat.md) and [Mac checks](docs/05-mac.md) before testing.
+```sh
+cargo run --locked --example preview > Nox.html
+```
 
-## Diagnostics
+Open `Nox.html` in a browser. It uses the same card drawing instructions, sample data and approximate motion.
+
+</details>
+
+<details>
+<summary><b>Checks and diagnostics</b></summary>
 
 ```sh
 cargo fmt --check
@@ -42,20 +127,38 @@ cargo test --locked --all-features
 python3 -m unittest discover -s benchmarks/tests
 ```
 
-On a fresh Mac test session the following two commands exercise the native renderer and the actual panel. The first requires a new output directory named nox-gallery. Neither captures the desktop.
+On a Mac, these exercise the native renderer and the real panel. The first needs `nox-gallery` not to exist yet.
 
 ```sh
 cargo run --locked --features gallery -- --render-gallery
 cargo run --locked --features gallery -- --smoke
 ```
 
-The [manual macOS workflow](.github/workflows/mac.yml) checks the build, exercises the panel and exports ten sample scenes. No job runs on push. Private macOS runners may incur costs.
+The [macOS workflow](.github/workflows/mac.yml) runs by hand or on a `build-*` tag, never on an ordinary push. It tests, builds, measures and films the app, then saves the result to the private `builds` branch. macOS runner minutes may be billed.
+
+</details>
+
+## Status
+
+Nox 0.1 is a development preview.
+
+| Seen working on macOS 15 | Still to check on a physical Mac |
+|---|---|
+| Launch and welcome animation | A real camera notch and several displays |
+| Hover to open, leave to close | 120 Hz smoothness and trackpad swipes |
+| Starting a focus session with a click | Apple Music, Spotify and calendar access |
+| Compact countdown in the notch | File Shelf, clipboard and Bluetooth alerts |
+| Virtual notch and menu bar item | Intel Macs, sleep and long sessions |
+
+Nox is not notarized and does not update itself. Details are in [features and limits](docs/06-etat.md).
 
 ## Project notes
 
-- [Product brief](docs/brief.txt)
-- [Technical decision](docs/01-decision.md)
-- [Architecture and interactions](docs/02-architecture.md)
-- [Measurement plan](docs/03-validation.md) and [reporting](benchmarks/ANALYZE.md)
-- [Decision log](docs/04-suivi.md)
-- [Optional offline verification](docs/07-distribution.md)
+[Product brief](docs/brief.txt) · [Technical decision](docs/01-decision.md) · [Architecture](docs/02-architecture.md) · [Measurement plan](docs/03-validation.md) · [Report guide](benchmarks/ANALYZE.md) · [Decision log](docs/04-suivi.md) · [Mac checklist](docs/05-mac.md) · [Distribution](docs/07-distribution.md)
+
+<div align="center">
+<br>
+<img src="docs/assets/logo.png" alt="Nox logo" width="88">
+<br>
+<sub><b>Nox</b> · Less memory. More magic.</sub>
+</div>

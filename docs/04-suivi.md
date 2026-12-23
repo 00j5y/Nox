@@ -28,4 +28,4 @@
 | Vector | Mesures intégrées dans src/mac/monitor.rs et benchmarks | Comparaison avec les outils système |
 | Atlas | Cartes, animations, réglages, intégrations, tests et paquet local | Exécution native, mémoire, énergie et validation graphique |
 
-Le détail des limites est dans [l’état du produit](06-etat.md). Aucun chiffre de performance n’a été mesuré sur Mac.
+Le détail des limites est dans [l’état du produit](06-etat.md). Les premiers relevés viennent d’un Mac virtuel GitHub et restent indicatifs. Aucune série du protocole n’a encore été menée sur un Mac physique.

@@ -1,6 +1,6 @@
 # Nox · Version de développement du 23 décembre 2026
 
-Les contrôles sur Linux couvrent la logique portable, l’analyse statique macOS et la génération de fichiers objets Apple Silicon. Le rendu HTML est un aperçu. Une session graphique avec le SDK Apple est indispensable pour vérifier l’application.
+L’application se construit, passe ses tests et se lance sur un Mac virtuel GitHub sous macOS 15.8.3. L’ouverture, le survol, un clic et la fermeture y ont été filmés. Le rendu HTML reste un aperçu. Les autorisations, les lecteurs, les fichiers, les écrans multiples et l’encoche réelle demandent encore un Mac physique.
 
 ## Ce qui est intégré au code
 
