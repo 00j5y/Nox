@@ -1,0 +1,503 @@
+NOX — Premium macOS Dynamic Island
+
+1. Project overview
+
+I want to build Nox, a premium, ultra-lightweight, native macOS application that transforms the MacBook notch into an interactive Dynamic Island.
+
+The project combines three fundamental principles:
+
+* The visual elegance, fluidity, and premium user experience of Alcove.
+* The extensive functionality of Boring Notch.
+* An exceptionally optimized native architecture designed to consume significantly fewer system resources than existing alternatives.
+
+Nox is intended to become a commercial product, not an experimental GitHub project.
+
+Tagline: Less memory. More magic.
+
+2. Programming language and architecture
+
+The application must primarily be written in either Rust or Blood (by Anomaly).
+
+Before implementing anything, conduct a detailed technical investigation comparing both languages for this specific project.
+
+Evaluate:
+
+* Native macOS API interoperability.
+* AppKit and Objective-C interoperability.
+* Core Animation integration.
+* Memory management and allocation overhead.
+* Binary size.
+* Compilation performance.
+* Runtime performance.
+* Language maturity and stability.
+* Accessibility API integration.
+* macOS application packaging, signing and notarization.
+* Long-term maintainability.
+
+Investigate Blood’s actual capabilities using its latest documentation and source code:
+https://github.com/anomalyco/blood
+
+Do not choose Blood simply because it is a newer language. If its current limitations prevent a reliable production implementation, use Rust.
+
+A minimal Objective-C or Swift interoperability layer is acceptable when necessary, but the application core should remain in the selected language.
+
+Do not use Electron, Chromium, WebKit-based interfaces, React, or unnecessary heavyweight frameworks.
+
+3. Design philosophy
+
+Alcove is the primary visual and UX reference:
+https://tryalcove.com/
+
+Boring Notch is the primary functional reference:
+https://github.com/TheBoredTeam/boring.notch
+
+Study both applications carefully before designing Nox.
+
+Nox should feel like a feature designed by Apple itself rather than a third-party overlay.
+
+The design must feature:
+
+* A seamless integration with the physical MacBook notch.
+* Smooth, interruptible spring animations.
+* Carefully designed corner geometry.
+* Deep black surfaces.
+* Minimalist typography.
+* Natural expansion and contraction.
+* Consistent spacing and alignment.
+* Subtle visual feedback.
+* Fluid transitions between different activity states.
+* ProMotion support up to 120 Hz where supported.
+
+Avoid generic dashboard designs, excessive gradients, unnecessary borders, oversized icons, and visually distracting effects.
+
+Create original assets and an independent implementation. Do not copy proprietary code or graphical resources from Alcove, and respect Boring Notch’s GPL license.
+
+4. Core notch behavior
+
+Implement a state-driven notch system supporting:
+
+* Closed state.
+* Hover state.
+* Compact activity state.
+* Expanded state.
+* Notification state.
+* Temporary HUD state.
+* Multiple simultaneous activities.
+* Drag-and-drop state.
+* Idle state.
+
+Transitions must be interruptible without visual glitches, flickering, or abrupt geometry changes.
+
+The notch should adapt its dimensions dynamically according to its current content.
+
+Implement an activity-priority system that determines which activity is displayed when multiple events occur simultaneously.
+
+5. Features
+
+Media integration
+
+* Apple Music support.
+* Spotify support.
+* Additional media applications where supported by macOS.
+* Album artwork.
+* Song title and artist.
+* Playback controls.
+* Interactive progress bar.
+* Audio output information.
+* Animated audio visualization.
+* Automatic media application detection.
+* Smooth artwork transitions.
+
+System HUD
+
+Create native-style notch indicators for:
+
+* Volume.
+* Brightness.
+* Keyboard brightness.
+* Muting.
+* Battery charging.
+* Low battery.
+* Audio device changes.
+* AirPods connections.
+* Bluetooth accessories.
+
+Investigate which system HUDs can be replaced using supported macOS APIs. Do not rely on disabling system security protections.
+
+Live Activities
+
+Implement an extensible Live Activities system supporting:
+
+* Timers.
+* Stopwatches.
+* Downloads.
+* File transfers.
+* Calendar events.
+* Upcoming meetings.
+* Battery charging.
+* Music playback.
+* Background tasks.
+* Optional coding agent integrations.
+
+Activities should update through events whenever possible instead of continuous polling.
+
+File shelf
+
+Allow users to:
+
+* Drag files into the notch.
+* Temporarily store multiple files.
+* Drag files back into other applications.
+* Preview stored files.
+* Share files through native macOS mechanisms.
+* Clear individual files or the entire shelf.
+
+Clipboard
+
+Implement an optional local clipboard manager supporting:
+
+* Text history.
+* Images.
+* Files.
+* Search.
+* Pinned items.
+* Configurable retention limits.
+* Sensitive application exclusions.
+
+Clipboard data must remain local, and the feature must be disabled until explicitly enabled by the user.
+
+Calendar
+
+* Upcoming events.
+* Meeting countdowns.
+* Daily schedule.
+* Quick meeting access.
+* Native calendar integration.
+* Proper permission handling.
+
+System monitoring
+
+Provide optional lightweight monitoring for:
+
+* CPU usage.
+* GPU usage where supported.
+* Memory usage.
+* Network activity.
+* Battery status.
+* Temperature where reliably available.
+
+Monitoring must automatically reduce or suspend its activity when the information is not visible.
+
+External display support
+
+Nox must support:
+
+* MacBooks with physical notches.
+* MacBooks without notches.
+* Mac mini.
+* Mac Studio.
+* External monitors.
+* Multiple displays.
+* Different resolutions and scaling configurations.
+* Different refresh rates.
+* Full-screen applications.
+* macOS Spaces.
+
+Users must be able to configure a virtual notch on displays without a physical notch.
+
+6. Performance requirements
+
+Performance is the primary competitive advantage of Nox.
+
+The objective is to achieve up to 10x lower memory consumption than comparable applications under equivalent conditions.
+
+Initial engineering targets:
+
+Metric	Target
+Idle memory footprint	5–15 MB
+Active memory footprint	Below 30 MB
+Idle CPU usage	Below 0.1%
+Cold startup	Below 300 ms
+Animation refresh rate	Up to 120 FPS
+Application size	Below 10 MB
+Mandatory network connections	Zero
+Mandatory background services	Zero
+
+These are ambitious engineering targets, not guaranteed results. Validate their feasibility through real benchmarks.
+
+Do not manipulate measurement methods to artificially achieve these targets.
+
+Optimization principles
+
+* Use event-driven architecture.
+* Avoid unnecessary heap allocations.
+* Avoid excessive memory copying.
+* Avoid permanent polling loops.
+* Avoid unnecessary threads.
+* Avoid rendering invisible components.
+* Suspend animations when not visible.
+* Lazily initialize optional modules.
+* Release unused graphical resources.
+* Implement bounded image caches.
+* Minimize dependencies.
+* Use native GPU-accelerated compositing where appropriate.
+* Avoid unnecessary background wakeups.
+* Minimize energy consumption.
+* Avoid loading unused frameworks.
+
+The application should remain responsive even when the system is under heavy load.
+
+7. Rendering and animation engine
+
+Investigate the most efficient native rendering approach using AppKit, Core Animation, Core Graphics, and Metal only where justified.
+
+The animation system must support:
+
+* Spring-based transitions.
+* Dynamic geometry interpolation.
+* Interruptible animations.
+* Variable refresh rates.
+* Opacity transitions.
+* Content morphing.
+* Frame synchronization.
+* Reduced-motion accessibility settings.
+
+Do not implement a continuously running rendering loop when the notch is idle.
+
+Prioritize native compositing over custom GPU rendering unless benchmarks demonstrate a clear advantage.
+
+8. Settings application
+
+Build a premium native settings interface with the following sections:
+
+* General.
+* Appearance.
+* Animations.
+* Media.
+* Live Activities.
+* System HUD.
+* File Shelf.
+* Clipboard.
+* Calendar.
+* Displays.
+* Performance.
+* Privacy.
+* Advanced.
+* About and License.
+
+Allow users to configure:
+
+* Notch dimensions.
+* Animation speed.
+* Hover sensitivity.
+* Display selection.
+* Enabled modules.
+* Activity priorities.
+* Keyboard shortcuts.
+* Startup behavior.
+* Energy-saving mode.
+
+Changes should apply immediately without restarting the application.
+
+9. Modular architecture
+
+Design the application around independent modules:
+
+* Core runtime.
+* macOS interoperability.
+* Window management.
+* Rendering engine.
+* Animation engine.
+* Notch state machine.
+* Activity manager.
+* Event dispatcher.
+* Media integration.
+* System integration.
+* Display manager.
+* File shelf.
+* Clipboard manager.
+* Settings.
+* Performance diagnostics.
+* Licensing and updates.
+
+Every optional module must be capable of being disabled without leaving unnecessary background processes or timers running.
+
+Keep platform-specific integrations isolated from business logic.
+
+10. Privacy and security
+
+Nox must be privacy-first.
+
+* No telemetry by default.
+* No advertising.
+* No unnecessary network requests.
+* No mandatory account.
+* No cloud dependency for core functionality.
+* No unnecessary administrator privileges.
+* No requirement to disable SIP or Gatekeeper.
+* Secure local storage.
+* Minimal macOS permissions.
+* Clear explanations for requested permissions.
+* Signed and verified software updates.
+
+Prefer documented macOS APIs. If a feature depends on a private or unstable API, explicitly document the limitation and implement graceful degradation.
+
+11. Benchmarking
+
+Create a reproducible benchmarking suite comparing Nox against Boring Notch and Alcove.
+
+Measure:
+
+* Physical memory footprint.
+* Resident memory.
+* Idle CPU usage.
+* Active CPU usage.
+* GPU usage where available.
+* Energy impact.
+* Background wakeups.
+* Cold and warm startup times.
+* Animation frame times.
+* Memory growth over extended sessions.
+* Performance across multiple displays.
+
+Test equivalent features under identical conditions.
+
+Include scenarios for:
+
+* Idle notch.
+* Music playback.
+* Expanded notch.
+* Continuous animations.
+* File dragging.
+* Multiple active modules.
+* Extended background operation.
+* Sleep and wake cycles.
+
+Generate detailed benchmark reports.
+
+Never claim that Nox is 10x more efficient until reproducible measurements support that claim.
+
+12. Commercial distribution
+
+Nox should be designed for eventual commercial distribution.
+
+Planned business model:
+
+* One-time purchase.
+* Approximately €7.99–€12.99.
+* Optional free trial.
+* No mandatory subscription.
+* No mandatory online account.
+
+Prepare the architecture for:
+
+* Native macOS application bundles.
+* DMG distribution.
+* Developer ID signing.
+* Apple notarization.
+* Secure automatic updates.
+* License activation.
+* Offline license validation where practical.
+
+The licensing system must not negatively affect startup performance or idle resource consumption.
+
+13. Development roadmap
+
+Phase 0 — Technical research
+
+* Compare Rust and Blood.
+* Investigate native macOS APIs.
+* Study competitor functionality and UX.
+* Identify technical limitations.
+* Review licensing requirements.
+* Produce an architecture decision document.
+
+Phase 1 — Native proof of concept
+
+* Create a native notch window.
+* Detect physical notch geometry.
+* Support external displays.
+* Implement hover detection.
+* Implement expansion and contraction.
+* Benchmark the empty application.
+
+Phase 2 — Rendering foundation
+
+* Build the animation engine.
+* Implement the notch state machine.
+* Create the original visual identity.
+* Implement compact and expanded states.
+* Validate frame pacing and memory usage.
+
+Phase 3 — Core functionality
+
+* Media controls.
+* System HUD.
+* Battery indicators.
+* AirPods integration.
+* Activity manager.
+
+Phase 4 — Advanced functionality
+
+* File shelf.
+* Clipboard.
+* Calendar.
+* System monitoring.
+* Live Activities.
+
+Phase 5 — Productization
+
+* Settings interface.
+* Accessibility.
+* Multi-display reliability.
+* Licensing.
+* Updates.
+* Packaging.
+* Error handling.
+
+Phase 6 — Optimization and release
+
+* Profile every module.
+* Eliminate memory leaks.
+* Reduce idle wakeups.
+* Perform extended stability testing.
+* Publish reproducible benchmarks.
+* Prepare the commercial release.
+
+14. Instructions for the development agent
+
+Act as a senior macOS systems engineer, performance engineer, software architect, and product designer.
+
+Do not blindly generate a large codebase.
+
+Before implementation:
+
+1. Research the actual capabilities of Rust and Blood.
+2. Inspect relevant documentation and existing open-source implementations.
+3. Identify the best native macOS integration strategy.
+4. Explain the language selection with concrete technical evidence.
+5. Produce a complete architecture proposal.
+6. Identify technical risks and possible alternatives.
+7. Define measurable performance budgets.
+8. Establish a testing and benchmarking strategy.
+
+Then begin implementing Phase 1.
+
+Build incrementally, compile frequently, and test actual behavior on macOS.
+
+Do not invent APIs, fabricate benchmark results, introduce unnecessary dependencies, or implement placeholder functionality while claiming that it works.
+
+Maintain clear technical documentation throughout development.
+
+Every architectural decision must prioritize:
+
+1. Reliability.
+2. Performance.
+3. Visual quality.
+4. Maintainability.
+5. Privacy.
+6. Feature completeness.
+
+The final goal is to create one of the most lightweight, polished, and feature-rich Dynamic Island applications available for macOS.
+
+Nox should not merely compete with existing notch applications. It should establish a new standard for how efficient a native macOS utility can be.
