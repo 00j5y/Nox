@@ -7,6 +7,38 @@ struct Tile {
     layer: Retained<CALayer>,
 }
 
+impl Tile {
+    // On a running clock or progress update, retain the text layer, font
+    // and backing geometry. Do not retain tiles once the panel is closed.
+    fn update(&self, new: &Node) -> bool {
+        if &self.node == new {
+            return true;
+        }
+        if self.node.color != new.color {
+            return false;
+        }
+        let b = &new.frame;
+        match (&self.node.paint, &new.paint) {
+            (Paint::Text(_, size, center), Paint::Text(text, pt, aligned))
+                if size == pt && center == aligned && self.node.frame == *b =>
+            {
+                let Some(label) = self.layer.downcast_ref::<CATextLayer>() else {
+                    return false;
+                };
+                // SAFETY: CATextLayer copies the supplied NSString.
+                unsafe { label.setString(Some(&NSString::from_str(text))) };
+                true
+            }
+            (Paint::Pill(_), Paint::Pill(r)) => {
+                self.layer.setFrame(frame(b.x, b.y, b.w, b.h));
+                self.layer.setCornerRadius(*r);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 use objc2_core_graphics::{CGMutablePath as Path, CGPath};
 use std::ptr::null;
 
@@ -304,7 +336,10 @@ impl Surface {
             }
         }
         for (i, node) in nodes.into_iter().enumerate() {
-            if tiles.get(i).is_some_and(|t| t.node == node) {
+            if let Some(tile) = tiles.get_mut(i)
+                && tile.update(&node)
+            {
+                tile.node = node;
                 continue;
             }
             let b = &node.frame;
@@ -351,11 +386,13 @@ impl Surface {
                     l
                 }
             };
-            self.card.addSublayer(&layer);
             if i < tiles.len() {
-                tiles[i].layer.removeFromSuperlayer();
+                // SAFETY: every tile remains a direct child of card until removed.
+                // Keep backgrounds behind reused foreground layers across pages.
+                unsafe { self.card.replaceSublayer_with(&tiles[i].layer, &layer) };
                 tiles[i] = Tile { node, layer }
             } else {
+                self.card.addSublayer(&layer);
                 tiles.push(Tile { node, layer })
             }
         }
@@ -474,6 +511,28 @@ pub(super) fn render_gallery() -> Option<()> {
         surface.place(layout.open);
         surface.transition(true, true, face.is_none());
         surface.paint(face, true);
+        if let Some(f) = face.filter(|f| f.page == Page::Focus) {
+            let mut tick = f.clone();
+            tick.title = "16:31".into();
+            tick.ratio += 1. / 1500.;
+            let before: Vec<_> = surface
+                .tiles
+                .borrow()
+                .iter()
+                .map(|t| t.layer.clone())
+                .collect();
+            surface.paint(Some(&tick), true);
+            let tiles = surface.tiles.borrow();
+            assert_eq!(before.len(), tiles.len());
+            assert!(
+                before
+                    .iter()
+                    .zip(tiles.iter())
+                    .all(|(a, t)| std::ptr::eq(&**a, &*t.layer))
+            );
+            drop(tiles);
+            surface.paint(face, true);
+        }
         CATransaction::commit();
         // SAFETY: CoreGraphics allocates its own data. RGBA 8 bits per channel.
         let ctx = unsafe {

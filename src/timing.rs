@@ -62,6 +62,22 @@ pub fn next_update(deck: &Deck, now: u64, wall_ms: u64, display: Display) -> Opt
     }
     next
 }
+/// Keep only the earliest pending main-loop callback. A stream of progress
+/// messages must never push a timer or the first progress frame into the future.
+#[derive(Default, Debug)]
+pub struct Wakeup(std::cell::Cell<Option<u64>>);
+impl Wakeup {
+    pub fn request(&self, at: u64) -> bool {
+        if self.0.get().is_some_and(|pending| pending <= at) {
+            return false;
+        }
+        self.0.set(Some(at));
+        true
+    }
+    pub fn clear(&self) {
+        self.0.set(None)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,6 +89,19 @@ mod tests {
             stats: true,
             saving: false,
         }
+    }
+    #[test]
+    fn progress_bursts_never_postpone_a_pending_frame() {
+        let w = Wakeup::default();
+        assert!(w.request(1000));
+        assert!(w.request(30));
+        for n in 30..200 {
+            assert!(!w.request(n))
+        }
+        assert!(w.request(8));
+        assert!(!w.request(30));
+        w.clear();
+        assert!(w.request(30));
     }
     #[test]
     fn wall_changes_move_calendar_only() {

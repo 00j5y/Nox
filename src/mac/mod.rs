@@ -275,6 +275,7 @@ impl Island {
 
 #[derive(Default)]
 struct AppData {
+    wakeup: nox::timing::Wakeup,
     #[cfg(feature = "gallery")]
     smoke_stage: Cell<u8>,
     hidden_displays: RefCell<std::collections::BTreeSet<u32>>,

@@ -297,6 +297,10 @@ impl Delegate {
         self.pump();
     }
     pub(super) fn schedule(&self, seconds: f64) {
+        let at = now().saturating_add((seconds * 1000.).round() as u64);
+        if !self.ivars().wakeup.request(at) {
+            return;
+        }
         // SAFETY: registered single-argument selector on main run loop.
         unsafe {
             NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(
@@ -310,6 +314,7 @@ impl Delegate {
     pub(super) fn pump(&self) {
         let t = now();
         let data = self.ivars();
+        data.wakeup.clear();
         // SAFETY: only cancellation of our private selector.
         unsafe {
             NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(
@@ -409,7 +414,7 @@ impl Delegate {
         };
         let deadline = next_update(&deck, t, wall, display);
         if let Some(d) = deadline {
-            self.schedule(d.saturating_sub(t).max(10) as f64 / 1000.)
+            self.schedule(d.saturating_sub(now()).max(10) as f64 / 1000.)
         }
     }
 }
