@@ -133,7 +133,7 @@ fn face(deck: &Deck, t: u64, notice: bool) -> Face {
                 Face::new(
                     Music,
                     "Nothing playing",
-                    "Choose a player in the Nox menu",
+                    &signals::audio_label().unwrap_or_else(|| "No output detected".into()),
                     0.,
                     ["Today", "Focus", "Timer"],
                     MINT,
@@ -164,6 +164,9 @@ fn face(deck: &Deck, t: u64, notice: bool) -> Face {
         }
         System => {
             let (title, details, value) = monitor::sample();
+            let title = signals::power_label()
+                .map(|p| format!("{title}  ·  {p}"))
+                .unwrap_or(title);
             Face::new(
                 System,
                 &title,

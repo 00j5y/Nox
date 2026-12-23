@@ -13,6 +13,7 @@ mod clipboard;
 mod controller;
 mod monitor;
 mod settings;
+mod signals;
 mod surface;
 use nox::activity::{Action, Deck, Page};
 use surface::Surface;
@@ -238,6 +239,7 @@ impl Island {
 
 #[derive(Default)]
 struct AppData {
+    sources: RefCell<signals::Sources>,
     settings: OnceCell<Retained<NSWindow>>,
     deck: RefCell<Deck>,
     islands: RefCell<Vec<Retained<Island>>>,
@@ -256,6 +258,7 @@ define_class!(
         fn launched(&self,_notification:&NSNotification){
             self.ivars().deck.borrow_mut().prefer_music=settings::on("MusicFirst");
             self.menu();
+            if !std::env::args_os().any(|a|a=="--baseline"){self.ivars().sources.borrow_mut().configure();}
             self.rebuild(!settings::on("SkipIntro") && !std::env::args_os().any(|arg|arg=="--no-intro"));
             // SAFETY: both centers invoke a one-notification selector. Delegate
             // is retained for the duration of the application run loop.

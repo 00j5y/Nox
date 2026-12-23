@@ -33,3 +33,7 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 ] }
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std","SMAppService","objc2","objc2-foundation"] }
 libc = "0.2"
+dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std","CFNumber","CFRunLoop","CFString","CFArray","CFDictionary"] }
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std","AudioHardware","objc2-core-audio-types"] }
+objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std","ps"] }

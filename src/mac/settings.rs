@@ -3,6 +3,8 @@ use super::*;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 const OPTIONS: &[(&str, &str)] = &[
     ("Login", "Open Nox at login"),
+    ("PowerHUD", "Charging and low battery alerts"),
+    ("AudioHUD", "Volume, mute and output changes"),
     ("SkipIntro", "Skip the welcome animation"),
     ("MainOnly", "Use only the primary display"),
     ("Wide", "Wider island when open"),
@@ -61,8 +63,8 @@ impl Delegate {
         for (i, (key, name)) in OPTIONS.iter().enumerate() {
             let section = match i {
                 0 => "General & displays",
-                3 => "Appearance & motion",
-                7 => "Live activities & performance",
+                5 => "Appearance & motion",
+                9 => "Live activities & performance",
                 _ => "",
             };
             if !section.is_empty() {
@@ -83,7 +85,7 @@ impl Delegate {
             b.setFrame(bounds(28., y, 410., 24.));
             b.setState(on(key) as isize);
             v.addSubview(&b);
-            y -= 26.;
+            y -= 23.;
         }
         label(&v, "Privacy", 68., 14.);
         label(
@@ -129,6 +131,9 @@ impl Delegate {
         }
         NSUserDefaults::standardUserDefaults().setBool_forKey(set, &NSString::from_str(key));
         self.ivars().deck.borrow_mut().prefer_music = on("MusicFirst");
+        if matches!(*key, "PowerHUD" | "AudioHUD") {
+            self.ivars().sources.borrow_mut().configure();
+        }
         self.rebuild(false);
     }
 }
