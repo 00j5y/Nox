@@ -18,7 +18,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSObject", "NSRunLoop", "NSString", "NSUserDefaults", "NSValue", "objc2-core-foundation"
 ] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
-  "std","NSDragging","NSScrollView","NSSharingService","NSTableColumn","NSTableView","NSUserInterfaceItemIdentification","NSParagraphStyle","NSAppearance", "NSPasteboard", "NSPasteboardItem", "NSWindowRestoration", "NSAccessibilityProtocols","NSAccessibilityConstants","NSAccessibility", "NSApplication", "NSButton", "NSCell", "NSColor",
+  "std","NSDragging","NSScrollView","NSSharingService","NSTableColumn","NSTableView","NSUserInterfaceItemIdentification","NSParagraphStyle","NSAppearance", "NSOpenPanel","NSSavePanel","NSPasteboard", "NSPasteboardItem", "NSWindowRestoration", "NSAccessibilityProtocols","NSAccessibilityConstants","NSAccessibility", "NSApplication", "NSButton", "NSCell", "NSColor",
   "NSControl", "NSText","NSTextField", "NSFont", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSPanel",
   "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar",
   "NSStatusBarButton", "NSStatusItem", "NSTrackingArea", "NSView", "NSWindow",
@@ -41,5 +41,7 @@ objc2-event-kit = { version = "0.3.2", default-features = false, features = ["st
 block2 = "0.6.2"
 objc2-image-io = { version = "0.3.2", default-features = false, features = ["std","CGImageDestination","CGImageSource","objc2-core-graphics"] }
 
+objc2-security = { version = "0.3.2", default-features = false, features = ["std","SecBase","SecKey","SecItem"], optional = true }
 [features]
 gallery = []
+distribution = ["dep:objc2-security"]

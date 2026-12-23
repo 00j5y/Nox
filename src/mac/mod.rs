@@ -12,6 +12,8 @@ use std::cell::{Cell, OnceCell, RefCell};
 mod calendar;
 mod clipboard;
 mod controller;
+#[cfg(feature = "distribution")]
+mod distribution;
 mod jobs;
 mod media;
 mod monitor;
@@ -273,6 +275,8 @@ impl Island {
 struct AppData {
     hidden_displays: RefCell<std::collections::BTreeSet<u32>>,
     pane: Cell<usize>,
+    #[cfg(feature = "distribution")]
+    receipt_rejected: Cell<bool>,
     controls: Cell<Option<(Page, [&'static str; 3])>>,
     media: media::Transport,
     sources: RefCell<signals::Sources>,
@@ -529,6 +533,18 @@ impl Delegate {
     }
 }
 pub fn run() {
+    #[cfg(feature = "distribution")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--verify-update")
+    {
+        if distribution::update().is_none() {
+            eprintln!("Update verification failed or public keys missing.");
+            std::process::exit(2)
+        }
+        println!("Local digest and signed manifest match. No installation performed.");
+        return;
+    }
     #[cfg(feature = "gallery")]
     if std::env::args_os()
         .nth(1)

@@ -246,6 +246,10 @@ impl Delegate {
                 y -= 38.;
             }
         }
+        #[cfg(feature = "distribution")]
+        if index == 13 && distribution::available() {
+            button("Import license…", 112, 209., y, 225., false);
+        }
         let notes = match index {
             3 | 5 => {
                 let mut lines = vec![format!(
@@ -312,7 +316,17 @@ impl Delegate {
             12 => vec!["Digits   1  2  3  4  5  6     /     Letters   T  F  S  M  Y  A".into()],
             13 => vec![
                 format!("Developer build   ·   {}", env!("CARGO_PKG_VERSION")),
+                #[cfg(not(feature = "distribution"))]
                 "Local testing only. No license required.".into(),
+                #[cfg(feature = "distribution")]
+                distribution::status().into(),
+                #[cfg(feature = "distribution")]
+                if self.ivars().receipt_rejected.get() {
+                    "Import failed. Existing receipt unchanged."
+                } else {
+                    ""
+                }
+                .into(),
                 "Automatic updates are off in this build.".into(),
             ],
             _ => vec![],
@@ -338,6 +352,13 @@ impl Delegate {
             9 => self.act(Action::Start(25)),
             10 => self.act(Action::Select(Page::Watch)),
             11 => self.act(Action::Select(Page::System)),
+            #[cfg(feature = "distribution")]
+            12 => {
+                if let Some(ok) = distribution::import(self.mtm()) {
+                    self.ivars().receipt_rejected.set(!ok);
+                    self.preferences_at(13);
+                }
+            }
             _ => {}
         }
         if matches!(tag, 5 | 6 | 9..=11) {

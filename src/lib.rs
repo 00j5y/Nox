@@ -251,6 +251,7 @@ mod tests {
     }
 }
 pub mod agenda;
+pub mod distribution;
 pub mod gallery;
 pub mod jobs;
 pub mod media;
