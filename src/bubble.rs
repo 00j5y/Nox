@@ -82,7 +82,8 @@ pub fn running(deck: &Deck, now: u64) -> Vec<Live> {
 }
 
 /// Second and third activities, left then right. The first one keeps the notch.
-/// A single clock with music already shares the notch and needs no bubble.
+/// A single clock with music needs no bubble: both share the notch, or music
+/// keeps it alone when it goes before timers.
 fn split(list: &[Live]) -> [Option<Live>; 2] {
     let mut sides = [None; 2];
     if list.len() == 2 && list.contains(&Live::Music) && list.iter().any(|l| l.clock()) {

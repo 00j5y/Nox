@@ -45,7 +45,7 @@ Short news stays level with the menu bar, on each side of the camera, then folds
 </tr>
 </table>
 
-**Three at once.** When more is running, the most important activity keeps the notch and up to two others wait in small round bubbles, time on the left, music and progress on the right. Click a bubble to open its card. Music and a single clock still share the notch. Turn this off in **Settings → Live Activities → Side bubbles**.
+**Three at once.** When more is running, the most important activity keeps the notch and up to two others wait in small round bubbles, time on the left, music and progress on the right. Click a bubble to open its card. Music and a single clock need no bubble: they share the notch, or music keeps it alone with **Music before timers**. Turn this off in **Settings → Live Activities → Side bubbles**.
 
 ## Six cards, one notch
 
