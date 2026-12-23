@@ -101,6 +101,11 @@ const OPTIONS: &[(usize, &str, &str)] = &[
     ),
     (5, "AudioHUD", "Volume, mute and output changes"),
     (6, "NoDrop", "Disable dropping onto the island"),
+    (
+        8,
+        "CalendarAtLaunch",
+        "Load upcoming events at launch if authorized",
+    ),
     (9, "MainOnly", "Use only the primary display"),
     (9, "HideVirtual", "Hide virtual notches"),
     (10, "SavePower", "Energy saver · fewer live updates"),
@@ -348,7 +353,14 @@ impl Delegate {
             0 => clipboard::show(self.mtm()),
             1 => clipboard::disable(),
             2 => calendar::show(self.mtm()),
-            3 => calendar::disable(),
+            3 => {
+                calendar::disable();
+                if self.ivars().pane.get() == 8
+                    && self.ivars().settings.get().is_some_and(|w| w.isVisible())
+                {
+                    self.preferences_at(8)
+                }
+            }
             4 => shelf::show(self.mtm()),
             5 => self.player(Some(Player::Music)),
             6 => self.player(Some(Player::Spotify)),
@@ -402,6 +414,14 @@ impl Delegate {
         self.ivars().deck.borrow_mut().prefer_music = on("MusicFirst");
         if matches!(*key, "PowerHUD" | "AudioHUD" | "BluetoothHUD") {
             self.ivars().sources.borrow_mut().configure();
+        }
+        if *key == "CalendarAtLaunch" {
+            if set {
+                calendar::restore(self.mtm())
+            } else {
+                calendar::disable()
+            }
+            return;
         }
         if *key == "LocalEvents" {
             self.jobs();

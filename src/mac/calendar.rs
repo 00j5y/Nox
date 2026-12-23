@@ -11,7 +11,7 @@ use objc2_app_kit::*;
 use objc2_event_kit::*;
 use objc2_foundation::*;
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     ptr::NonNull,
     sync::{Arc, Weak},
     time::{SystemTime, UNIX_EPOCH},
@@ -45,18 +45,30 @@ fn configured() -> bool {
         })
 }
 
-/// Present from a menu or settings action. Only the Connect button can prompt.
-pub(super) fn show(mtm: MainThreadMarker) {
-    let owner = AGENDA.with_borrow(Clone::clone).unwrap_or_else(|| {
+fn owner(mtm: MainThreadMarker) -> Retained<NoxAgenda> {
+    AGENDA.with_borrow(Clone::clone).unwrap_or_else(|| {
         let owner = NoxAgenda::new(mtm);
         AGENDA.replace(Some(owner.clone()));
         owner
-    });
+    })
+}
+/// Do not even query EventKit for an unconfigured or disabled module.
+pub(super) fn restore(mtm: MainThreadMarker) {
+    if !super::settings::on("CalendarAtLaunch") || !configured() {
+        return;
+    }
+    if access() == EKAuthorizationStatus::FullAccess {
+        owner(mtm).refresh()
+    }
+}
+/// Present from a menu or settings action. Only the Connect button can prompt.
+pub(super) fn show(mtm: MainThreadMarker) {
+    let owner = owner(mtm);
     let d = owner.ivars();
     d.open.set(true);
     owner.refresh();
     NSApplication::sharedApplication(mtm).activate();
-    d.window.makeKeyAndOrderFront(None);
+    owner.window().makeKeyAndOrderFront(None);
     owner.tick();
 }
 
@@ -79,13 +91,16 @@ pub(super) fn disable() {
         DispatchQueue::main().exec_async(disable);
         return;
     }
+    NSUserDefaults::standardUserDefaults().removeObjectForKey(ns_string!("CalendarAtLaunch"));
     if let Some(owner) = AGENDA.take() {
         let d = owner.ivars();
         d.open.set(false);
         owner.revoke();
-        d.window.setDelegate(None);
-        d.window.setContentView(None);
-        d.window.close();
+        if let Some(window) = d.window.get() {
+            window.setDelegate(None);
+            window.setContentView(None);
+            window.close();
+        }
     }
 }
 
@@ -126,7 +141,7 @@ fn on_main(id: Weak<()>, action: impl FnOnce(&NoxAgenda) + Send + 'static) {
 }
 
 struct AgendaData {
-    window: Retained<NSWindow>,
+    window: OnceCell<Retained<NSWindow>>,
     open: Cell<bool>,
     waiting: Cell<bool>,
     session: RefCell<Session>,
@@ -151,7 +166,7 @@ define_class!(
             self.stop_tick();
             d.banner.take();
             d.events.borrow_mut().iter_mut().for_each(|e| e.link = None);
-            d.window.setContentView(None);
+            if let Some(window)=d.window.get(){window.setContentView(None);}
         }
         #[unsafe(method(windowDidChangeOcclusionState:))]
         fn visibility(&self, _: &NSNotification) {
@@ -176,27 +191,8 @@ define_class!(
 
 impl NoxAgenda {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        // SAFETY: Main thread, valid style and content bounds. Disable automatic release below.
-        let window = unsafe {
-            NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(mtm),
-                frame(0., 0., 500., 456.),
-                NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
-                NSBackingStoreType::Buffered,
-                false,
-            )
-        };
-        // SAFETY: Rust owns the window until disable, including after a close.
-        unsafe {
-            window.setReleasedWhenClosed(false);
-            window
-                .setAppearance(NSAppearance::appearanceNamed(NSAppearanceNameDarkAqua).as_deref());
-        }
-        window.setTitle(ns_string!("Nox · Calendar"));
-        window.setBackgroundColor(Some(&NSColor::blackColor()));
-        window.center();
         let this = Self::alloc(mtm).set_ivars(AgendaData {
-            window,
+            window: OnceCell::new(),
             open: Cell::new(false),
             waiting: Cell::new(false),
             session: RefCell::default(),
@@ -206,12 +202,35 @@ impl NoxAgenda {
             message: Cell::new(""),
         });
         // SAFETY: initialized NSObject subclass, weak delegate backed by AGENDA.
-        let owner: Retained<Self> = unsafe { msg_send![super(this), init] };
-        owner
-            .ivars()
-            .window
-            .setDelegate(Some(ProtocolObject::from_ref(&*owner)));
-        owner
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn window(&self) -> &NSWindow {
+        self.ivars().window.get_or_init(|| {
+            // SAFETY: Main thread, valid style and content bounds. Disable automatic release below.
+            let window = unsafe {
+                NSWindow::initWithContentRect_styleMask_backing_defer(
+                    NSWindow::alloc(self.mtm()),
+                    frame(0., 0., 500., 456.),
+                    NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
+                    NSBackingStoreType::Buffered,
+                    false,
+                )
+            };
+            // SAFETY: Rust owns the window until disable, including after a close.
+            unsafe {
+                window.setReleasedWhenClosed(false);
+                window.setAppearance(
+                    NSAppearance::appearanceNamed(NSAppearanceNameDarkAqua).as_deref(),
+                );
+            }
+            window.setTitle(ns_string!("Nox · Calendar"));
+            window.setBackgroundColor(Some(&NSColor::blackColor()));
+            window.center();
+
+            window.setDelegate(Some(ProtocolObject::from_ref(self)));
+            window
+        })
     }
 
     fn request(&self) {
@@ -624,7 +643,7 @@ impl NoxAgenda {
                 .setEnabled(page + 1 < pages);
             }
         }
-        d.window.setContentView(Some(&view));
+        self.window().setContentView(Some(&view));
         self.tick();
     }
 
@@ -637,8 +656,8 @@ impl NoxAgenda {
         self.stop_tick();
         let d = self.ivars();
         if !d.open.get()
-            || !d
-                .window
+            || !self
+                .window()
                 .occlusionState()
                 .contains(NSWindowOcclusionState::Visible)
         {

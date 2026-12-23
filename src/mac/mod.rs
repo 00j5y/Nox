@@ -313,7 +313,7 @@ define_class!(
                 return
             }
             if settings::on("LocalEvents")&&!std::env::args_os().any(|a|a=="--baseline"){self.jobs()}
-            if !std::env::args_os().any(|a|a=="--baseline"){self.ivars().sources.borrow_mut().configure();}
+            if !std::env::args_os().any(|a|a=="--baseline"){self.ivars().sources.borrow_mut().configure();calendar::restore(self.mtm());}
             self.rebuild(!settings::on("SkipIntro") && !std::env::args_os().any(|arg|arg=="--no-intro"));
             // SAFETY: both centers invoke a one-notification selector. Delegate
             // is retained for the duration of the application run loop.

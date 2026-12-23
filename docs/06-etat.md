@@ -37,3 +37,7 @@ Les catégories sont `download`, `transfer`, `build`, `agent`, `brightness` et `
 3. Tester des fichiers jetables, les doublons, le retrait, le déplacement et le partage annulé. Pour le presse-papiers, employer uniquement des exemples fictifs, vérifier les exclusions, les quotas, l’expiration et l’effacement.
 4. Activer les indicateurs un par un. Tester un ordinateur sans batterie, une sortie sans volume, des écouteurs Bluetooth et le retour aux haut-parleurs. Vérifier l’absence de bannière répétée à l’identique.
 5. Suivre la [fiche de mesure](05-mac.md) et le [protocole comparatif](03-validation.md). Ne publier aucun résultat avant validation du matériel, des versions et des profils équivalents.
+
+## Reprise facultative de l’agenda
+
+Dans Settings → Calendar, l’option **Load upcoming events at launch if authorized** est désactivée par défaut. Si elle est cochée et que l’accès complet a déjà été accordé, Nox recharge le planning sans ouvrir de fenêtre. La fenêtre est créée à la première consultation. Les liens ne sont recherchés que pour une fenêtre ouverte. Désactiver l’option ou choisir **Clear & disable calendar** efface le cache de la session et désactive la reprise. Sur Mac, vérifier trois démarrages avec l’option désactivée, activée après autorisation et activée après révocation. Aucune demande d’accès ne doit apparaître au lancement.
