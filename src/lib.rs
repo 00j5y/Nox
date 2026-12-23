@@ -95,6 +95,7 @@ pub enum State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Launch,
+    Peek,
     DragEnter,
     DragExit,
     ShowHud,
@@ -119,6 +120,7 @@ impl State {
             (_, Open) | (Hud, Enter) => Expanded,
             (Closed, Enter) => Hover,
             (Intro | Leaving, Enter) | (Hover, Timeout) => Expanded,
+            (Expanded, Peek) => Leaving,
             (Expanded, Exit) => Leaving,
             (Hover, Exit) | (Leaving | Intro, Timeout) | (Intro, ReduceMotion) => Closed,
             _ => self,

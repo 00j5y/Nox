@@ -203,6 +203,8 @@ impl Island {
                     None,
                     if new == State::Hover && settings::on("Instant") {
                         0.
+                    } else if event == Event::Peek {
+                        2.8
                     } else {
                         ms as f64 / 1000.
                     },
@@ -273,6 +275,12 @@ define_class!(
     #[ivars = AppData]
     struct Delegate;
     unsafe impl NSObjectProtocol for Delegate {}
+    unsafe impl NSWindowDelegate for Delegate {
+        #[unsafe(method(windowWillClose:))]
+        fn settings_close(&self,_note:&NSNotification){
+            if let Some(w)=self.ivars().settings.get(){w.setContentView(None);}
+        }
+    }
     unsafe impl NSApplicationDelegate for Delegate{
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn launched(&self,_notification:&NSNotification){
@@ -303,15 +311,11 @@ define_class!(
         fn read_music(&self,_sender:Option<&AnyObject>){self.transport(None)}
         #[unsafe(method(noxTool:))]
         fn tool(&self,item:&NSMenuItem){
-            match item.tag(){
-                0 => clipboard::show(self.mtm()),
-                1 => clipboard::disable(),
-                2 => calendar::show(self.mtm()),
-                3 => calendar::disable(),
-                4=>shelf::show(self.mtm()),
-                5=>self.player(Some(Player::Music)),6=>self.player(Some(Player::Spotify)),7=>self.player(None),
-                _=>{}
-            }
+            self.tool_action(item.tag())
+        }
+        #[unsafe(method(noxSection:))]
+        fn section(&self,b:&NSButton){
+            if b.tag()>=100{self.tool_action(b.tag()-100)}else{self.preferences_at(b.tag() as usize)}
         }
         #[unsafe(method(noxSettings:))]
         fn prefs(&self,_sender:&NSMenuItem){self.preferences()}
@@ -327,6 +331,7 @@ define_class!(
                 n=>Action::Start(n as u64)
             };
             self.act(a);
+            if item.tag()<=5 {self.peek();return}
             let t=controller::now();
             let mut deck=self.ivars().deck.borrow_mut();
             let name=deck.page.name();
@@ -368,6 +373,11 @@ impl Delegate {
             }
             let screen = screens.objectAtIndex(i);
             if let Some(mut layout) = geometry(&screen, show_virtual) {
+                if settings::on("Tall") && !layout.physical {
+                    layout.open.h = (layout.open.h + 8.)
+                        .min(screen.frame().size.height - screen.safeAreaInsets().top);
+                    layout.closed.h += 8.;
+                }
                 if settings::on("Wide") {
                     let f = screen.frame();
                     let distance = layout.center - f.origin.x;
@@ -414,7 +424,11 @@ impl Delegate {
                 let item = menu.addItemWithTitle_action_keyEquivalent(
                     &NSString::from_str(name),
                     Some(sel!(noxAction:)),
-                    &NSString::from_str(key),
+                    &NSString::from_str(if id < 6 {
+                        settings::shortcut(id as usize)
+                    } else {
+                        key
+                    }),
                 );
                 item.setTag(id);
                 item.setTarget(Some(self));
@@ -445,6 +459,7 @@ impl Delegate {
                 ns_string!(""),
             );
             toggle.setTarget(Some(self));
+            toggle.setTag(85);
             toggle.setState(virtual_enabled() as isize);
             let prefs = menu.addItemWithTitle_action_keyEquivalent(
                 ns_string!("Settings…"),

@@ -156,7 +156,11 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
                 let left = ts.saturating_sub(t);
                 Face::new(
                     Agenda,
-                    title,
+                    if settings::on("Redact") {
+                        "Upcoming event"
+                    } else {
+                        title
+                    },
                     &format!("In {} min", left.div_ceil(60_000)),
                     1. - fraction(left, 3_600_000),
                     ["Today", "Schedule", "Focus"],
@@ -174,7 +178,11 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
             }
         }
         System => {
-            let (title, details, value) = monitor::sample();
+            let (title, details, value) = if settings::on("NoStats") {
+                ("System".into(), "Sampling disabled".into(), 0.)
+            } else {
+                monitor::sample()
+            };
             let title = signals::power_label()
                 .map(|p| format!("{title}  ·  {p}"))
                 .unwrap_or(title);
@@ -222,7 +230,7 @@ impl Delegate {
             }
             if a == Action::Main {
                 drop(deck);
-                self.preferences();
+                self.preferences_at(3);
                 return;
             }
         }
@@ -266,8 +274,16 @@ impl Delegate {
         let mut deck = data.deck.borrow_mut();
         deck.meeting = calendar::next_event().map(|(title, s)| (title, s.saturating_mul(1000)));
         deck.advance(t);
+        if settings::on("Quiet") && deck.banner.as_ref().is_some_and(|b| b.title == "Time’s up") {
+            deck.banner = None;
+        }
         let mut deadline = deck.deadline(t);
-        let value = badge(&deck, t);
+        let badges = !settings::on("NoBadge");
+        let value = if badges {
+            badge(&deck, t)
+        } else {
+            String::new()
+        };
         let mut active = false;
         let reduced = motion_reduced();
         let mut regular = None;
@@ -308,7 +324,8 @@ impl Delegate {
             CATransaction::commit();
         }
         let visible = !data.islands.borrow().is_empty();
-        let ticking = visible && matches!(deck.compact(t), Some(Page::Focus | Page::Watch));
+        let ticking =
+            visible && badges && matches!(deck.compact(t), Some(Page::Focus | Page::Watch));
         let next = if ticking
             || (active
                 && match deck.page {
@@ -321,7 +338,7 @@ impl Delegate {
         } else if active {
             match deck.page {
                 Page::Home | Page::Agenda => Some(60_000),
-                Page::System => Some(2000),
+                Page::System if !settings::on("NoStats") => Some(2000),
                 _ => None,
             }
         } else {
