@@ -88,10 +88,7 @@ define_class!(
             if !d.retired.get() && !d.state.get().expanded(){d.closing.set(false);d.resize(false);if let Some(s)=&d.surface{s.paint(None,true);s.rested()}}
         }
         #[unsafe(method(noxLand:))]
-        fn land(&self,_sender:Option<&AnyObject>){
-            let d=self.ivars();
-            d.beads.land(&d.panel)
-        }
+        fn land(&self,_sender:Option<&AnyObject>){self.ivars().beads.land()}
     }
 );
 

@@ -1,8 +1,7 @@
-//! One small panel per bubble, which lives only while its bubble shows. At
-//! rest it covers less than one point of the gap beside the notch, from whole
-//! points, but the transparent corners of the notch panel cover the gap: they
-//! also cover a sliver of each bubble. So a bubble at rest stands in front of
-//! the notch, and behind it while it moves.
+//! One small panel per bubble, always behind the notch, which lives only while
+//! its bubble shows. At rest it never meets the panel of the notch: between them
+//! a part of the gap has no window. The transparent corner of the notch panel
+//! covers the rest of the gap.
 use super::surface::{Tile, as_object, clear, frame, path_of, rect_of, sync};
 use super::*;
 use nox::bubble::{Bubble, Motion, Pose, Side, Spot, Zone, cover, outline, strip, travel, window};
@@ -176,9 +175,8 @@ impl Bead {
         d.content
             .setPosition(NSPoint::new(self.middle(at, pose), at.y));
     }
-    /// At rest the panel is no larger than the bubble. It takes clicks, before
-    /// the transparent corner of the notch.
-    fn rest(&self, panel: &NSPanel, notch: &NSPanel) {
+    /// At rest the panel is no larger than the bubble and takes clicks.
+    fn rest(&self, panel: &NSPanel) {
         let d = self.ivars();
         let pose = d.motion.get().target();
         let near = pose.flank + travel(&d.spot, pose);
@@ -189,13 +187,12 @@ impl Bead {
         let at = self.fit(panel, (near, near + pose.width));
         self.draw(at, pose);
         CATransaction::commit();
-        panel.orderWindow_relativeTo(NSWindowOrderingMode::Above, notch.windowNumber());
         panel.setIgnoresMouseEvents(false)
     }
     /// Turns towards `to` from the place on screen, at any moment. The panel
     /// covers the whole path, even the part behind the notch, and lets clicks
     /// through until the end.
-    fn go(&self, panel: &NSPanel, notch: &NSPanel, surface: &Surface, to: Pose) {
+    fn go(&self, panel: &NSPanel, surface: &Surface, to: Pose) {
         let d = self.ivars();
         panel.setIgnoresMouseEvents(true);
         let time = media_time();
@@ -222,9 +219,7 @@ impl Bead {
             .map(|p| NSNumber::numberWithDouble(self.middle(at, *p)))
             .collect();
         let places: Vec<_> = places.iter().map(|n| (**n).as_ref()).collect();
-        run(&d.content, ns_string!("position.x"), &places);
-        // Behind the notch, so that a bubble really comes out of it.
-        panel.orderWindow_relativeTo(NSWindowOrderingMode::Below, notch.windowNumber());
+        run(&d.content, ns_string!("position.x"), &places)
     }
 }
 
@@ -288,15 +283,19 @@ impl Beads {
                 continue;
             }
             if !reduced {
-                bead.go(panel, notch, surface, to);
+                bead.go(panel, surface, to);
                 moved = true
             } else if bubble.is_some() {
                 motion.set(Motion::still(to));
-                bead.rest(panel, notch)
+                bead.rest(panel)
             } else {
                 panel.orderOut(None);
-                *slot = None
+                *slot = None;
+                continue;
             }
+            // Behind the notch, so that a bubble really comes out of it. Said
+            // again each time: a click can bring a panel to the front.
+            panel.orderWindow_relativeTo(NSWindowOrderingMode::Below, notch.windowNumber())
         }
         // The other bubble may still be on its way, at another speed.
         moved.then(|| {
@@ -306,13 +305,13 @@ impl Beads {
         })
     }
     /// Every movement is over: hidden bubbles leave no panel behind.
-    pub(super) fn land(&self, notch: &NSPanel) {
+    pub(super) fn land(&self) {
         for slot in self.slots.borrow_mut().iter_mut() {
             let Some(Slot { panel, bead }) = slot else {
                 continue;
             };
             if bead.ivars().motion.get().target().out > 0. {
-                bead.rest(panel, notch)
+                bead.rest(panel)
             } else {
                 panel.orderOut(None);
                 *slot = None

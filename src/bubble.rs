@@ -105,7 +105,7 @@ fn split(list: &[Live]) -> [Option<Live>; 2] {
 /// Width of a bubble with an album cover. The other ones are discs.
 const WIDE: f64 = 1.23;
 /// Free space on the centre line, between the visible sides.
-const GAP: f64 = 0.164;
+const GAP: f64 = 0.328;
 const COVER: f64 = 0.6;
 /// Corners of the cover, as a share of its side.
 const ROUND: f64 = 0.23;
@@ -220,8 +220,8 @@ impl Spot {
         (self.height * 0.18).min(7.)
     }
     /// Between the visible side of the notch and a detached bubble. It is
-    /// narrower than the concave corner, which ends far above the bubble's
-    /// nearest point.
+    /// wider than the concave corner: a bubble at rest never meets the panel
+    /// of the notch.
     pub fn gap(&self) -> f64 {
         self.height * GAP
     }
@@ -230,8 +230,7 @@ impl Spot {
         self.flank - self.lip() + self.gap()
     }
     /// What a point touches: `x` from the camera, `y` down from the top.
-    /// `shown` holds the width of each visible bubble. The square window of the
-    /// notch covers the gap and a sliver of a bubble, so the bubble goes first.
+    /// `shown` holds the width of each visible bubble. The gap touches nothing.
     pub fn hit(&self, shown: [Option<f64>; 2], x: f64, y: f64) -> Option<Zone> {
         let r = self.radius();
         let bubble = Side::BOTH.into_iter().find(|&side| {
@@ -722,7 +721,7 @@ mod tests {
                     assert!(near(b.width(h), if wide { 1.23 * h } else { h }));
                     // From the visible side, not from the concave corner.
                     let (s, n) = (row.spot.unwrap(), b.draw(h));
-                    assert!(near(s.near() - (s.flank - s.lip()), 0.164 * h));
+                    assert!(near(s.near() - (s.flank - s.lip()), 0.328 * h));
                     assert!(near(s.radius() * 2., h));
                     let f = &n[0].frame;
                     match b.mark {
@@ -798,7 +797,7 @@ mod tests {
             }
         }
         // The notch stays centred: the nearest side of the screen decides.
-        for (w, wings) in [(280., false), (284., true), (420., true), (900., true)] {
+        for (w, wings) in [(288., false), (289., true), (420., true), (900., true)] {
             let screen = Screen {
                 size: Size { w, h: 800. },
                 inset: 0.,
@@ -809,6 +808,22 @@ mod tests {
             assert_eq!(Spot::new(&l, 60., 22. * WIDE).is_some(), wings, "{w}");
             if let Some(s) = Spot::new(&l, 60., 22. * WIDE) {
                 assert!(s.near() + 22. * WIDE <= w / 2.);
+            }
+        }
+    }
+    /// So one order of the panels is enough, the bubbles behind the notch.
+    #[test]
+    fn a_bubble_at_rest_never_meets_the_panel_of_the_notch() {
+        for l in layouts() {
+            for side in 0..=86 {
+                let s = Spot::new(&l, f64::from(side), l.closed.h * WIDE).unwrap();
+                for width in [l.closed.h, l.closed.h * WIDE] {
+                    let ends = (s.near(), s.near() + width);
+                    let [left, right] = Side::BOTH.map(|side| window(&l, side, ends));
+                    // One point is left to a notch panel on whole points.
+                    assert!(left.x + left.w < l.center - s.flank - 1.);
+                    assert!(right.x > l.center + s.flank + 1.);
+                }
             }
         }
     }
@@ -868,8 +883,7 @@ mod tests {
                         let gap = x(body + s.gap() * f64::from(step) / 20.);
                         assert_eq!(s.hit(both, gap, r), None);
                     }
-                    // Both round ends and all that lies between them, even
-                    // under the transparent corner of the notch.
+                    // Both round ends and all that lies between them.
                     for away in [0.1, r, width / 2., width - r, width - 0.1] {
                         assert_eq!(s.hit(both, x(s.near() + away), r), bubble);
                     }
@@ -877,12 +891,12 @@ mod tests {
                         assert_eq!(s.hit(both, x(s.near() + width / 2.), y), bubble);
                     }
                     assert_eq!(s.hit(both, x(s.near() + width + 0.1), r), None);
-                    // Corners of the square window around the bubble. The first
-                    // one at the top can touch the concave corner of the notch.
+                    // Corners of the square window around the bubble.
                     for y in [0.5, h - 0.5] {
-                        assert_eq!(s.hit(both, x(s.near() + width - 0.5), y), None);
+                        for away in [0.5, width - 0.5] {
+                            assert_eq!(s.hit(both, x(s.near() + away), y), None);
+                        }
                     }
-                    assert_eq!(s.hit(both, x(s.near() + 0.5), h - 0.5), None);
                     // The visible part of the concave corner is the notch.
                     assert_eq!(s.hit(both, x(s.flank - 0.1), 0.), Some(Zone::Notch));
                     let mut shown = both;
@@ -995,7 +1009,7 @@ mod tests {
                 }
                 let near = travel(&s, pose(width, 1.));
                 assert!((s.flank + near - s.near()).abs() < 1e-9);
-                assert!((near - wall - 0.164 * h).abs() < 1e-9);
+                assert!((near - wall - 0.328 * h).abs() < 1e-9);
                 for [x, y] in trace(&end[..11]) {
                     let middle = x.clamp(near + r, near + width - r);
                     let away = (x - middle).hypot(y);
