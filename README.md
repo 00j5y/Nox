@@ -14,7 +14,7 @@ Native from end to end: Rust, AppKit and Core Animation. No web view, no account
 <img alt="Development preview" src="https://img.shields.io/badge/Status-0.1%20preview-c6b2ff?style=flat-square">
 </p>
 
-<p><a href="#install">Install</a> · <a href="#six-cards-one-notch">Cards</a> · <a href="#light-by-design">Footprint</a> · <a href="#privacy">Privacy</a> · <a href="#build-it-yourself">Build</a> · <a href="#status">Status</a></p>
+<p><a href="#install">Install</a> · <a href="#beside-the-camera">Notch</a> · <a href="#six-cards-one-notch">Cards</a> · <a href="#light-by-design">Footprint</a> · <a href="#privacy">Privacy</a> · <a href="#build-it-yourself">Build</a> · <a href="#status">Status</a></p>
 
 <img src="docs/assets/nox.gif" alt="Nox launches, opens under the pointer, starts a focus session and closes with the countdown still visible" width="700">
 
@@ -22,13 +22,36 @@ Native from end to end: Rust, AppKit and Core Animation. No web view, no account
 
 </div>
 
+## Beside the camera
+
+Short news stays level with the menu bar, on each side of the camera, then folds away.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/wings/lock.png" alt="Closed padlock beside the camera"><br><b>Lock</b><br>The shackle drops shut. Every private activity hides behind it.</td>
+<td width="50%"><img src="docs/assets/wings/unlock.png" alt="Open padlock beside the camera"><br><b>Unlock</b><br>The shackle springs open, then your activity comes back.</td>
+</tr>
+<tr>
+<td><img src="docs/assets/wings/volume.png" alt="Volume level beside the camera"><br><b>Volume</b><br>Level, mute and unmute.</td>
+<td><img src="docs/assets/wings/charging.png" alt="Charging state beside the camera"><br><b>Power</b><br>Charging, charged or on battery.</td>
+</tr>
+<tr>
+<td><img src="docs/assets/wings/focus.png" alt="Focus countdown beside the camera"><br><b>Running clock</b><br>A focus session or the stopwatch, always in sight.</td>
+<td><img src="docs/assets/wings/music-timer.png" alt="Album cover and countdown share the notch"><br><b>Two at once</b><br>Music on one side, your countdown on the other.</td>
+</tr>
+<tr>
+<td><img src="docs/assets/wings/airpods.png" alt="AirPods Pro card with left, right and case levels"><br><b>AirPods</b><br>Your model, with left, right and case levels.</td>
+<td><img src="docs/assets/wings/low-battery.png" alt="Low battery card"><br><b>Low battery</b><br>A larger card, because this one matters.</td>
+</tr>
+</table>
+
 ## Six cards, one notch
 
 Hover to open. Swipe, click a page marker or click the title to move between cards.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/assets/cards/today.png" alt="Today card"><br><b>Today</b><br>Time, date and one-click starts.</td>
+<td width="50%"><img src="docs/assets/cards/today.png" alt="Today card"><br><b>Today</b><br>Time, date, Mac and AirPods batteries, one-click starts.</td>
 <td width="50%"><img src="docs/assets/cards/focus.png" alt="Focus card"><br><b>Focus</b><br>A 25-minute session you can pause, reset or extend.</td>
 </tr>
 <tr>
@@ -43,13 +66,28 @@ Hover to open. Swipe, click a page marker or click the title to move between car
 
 <sub>Rendered by the app's own macOS drawing code, with sample data.</sub>
 
-### And around them
+## Windows that match
+
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/windows/settings.png" alt="Settings window"><br><b>Settings</b></td>
+<td width="50%"><img src="docs/assets/windows/shelf.png" alt="File Shelf window"><br><b>File Shelf</b></td>
+</tr>
+<tr>
+<td><img src="docs/assets/windows/calendar.png" alt="Calendar window"><br><b>Calendar</b></td>
+<td><img src="docs/assets/windows/clipboard.png" alt="Clipboard window"><br><b>Clipboard</b></td>
+</tr>
+</table>
+
+<sub>Photographed on macOS 15 with sample content. Each window is built when you open it.</sub>
+
+### Good to know
 
 | | |
 |---|---|
 | **File Shelf** | Drop files on the notch, then preview, share or drag them back out. Originals stay in place. |
 | **Clipboard** | Off by default. Saves an entry only when you press Capture. |
-| **Live indicators** | Optional alerts for volume, charging, low battery and Bluetooth audio. |
+| **System alerts** | Padlock, volume, charging, low battery and Bluetooth audio, each with its own switch. The macOS indicators stay in place. |
 | **Any display** | Follows the real notch, or draws a virtual one on screens without it. |
 | **Local progress** | Cooperating apps can show a download, build or transfer. Opt-in. |
 | **Calm motion** | Animations reverse mid-flight and respect Reduce Motion. |
@@ -76,7 +114,7 @@ Nothing runs just to look alive. Core Animation handles the motion, cards refres
 
 | At rest | Goal | First reading |
 |---|---:|---:|
-| Memory footprint | ≤ 15 MB | **about 10 MB** |
+| Memory footprint | ≤ 15 MB | **about 12 MB** |
 | CPU, once settled | < 0.1 % of a core | **about 0 %** |
 | Wakeups, once settled | < 1 per second | **about 0** |
 | App on disk | | **2.5 MB** |
@@ -89,6 +127,7 @@ Nothing runs just to look alive. Core Animation handles the motion, cards refres
 - The clipboard is never read in the background.
 - The calendar is only read, never edited.
 - File Shelf stores references and never moves or deletes your files.
+- While the Mac is locked, the notch shows a padlock and nothing else.
 
 ## Build it yourself
 
@@ -147,8 +186,10 @@ Nox 0.1 is a development preview.
 | Launch and welcome animation | A real camera notch and several displays |
 | Hover to open, leave to close | 120 Hz smoothness and trackpad swipes |
 | Starting a focus session with a click | Apple Music, Spotify and calendar access |
-| Compact countdown in the notch | File Shelf, clipboard and Bluetooth alerts |
-| Virtual notch and menu bar item | Intel Macs, sleep and long sessions |
+| Padlock animation, with simulated lock events | The padlock above the real lock screen |
+| AirPods card, with sample levels | Levels from real AirPods |
+| Compact countdown in the notch | File Shelf drops and a real clipboard |
+| Virtual notch, menu bar item and every window | Intel Macs, sleep and long sessions |
 
 Nox is not notarized and does not update itself. Details are in [features and limits](docs/06-etat.md).
 
