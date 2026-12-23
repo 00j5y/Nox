@@ -281,6 +281,13 @@ impl Surface {
         self.lockup.removeAllAnimations();
         self.lockup.setOpacity(0.);
         self.card.setHidden(false);
+        let reversing = self.card.opacity() == 0.;
+        let prior = if reversing {
+            unsafe { self.card.presentationLayer() }.map_or(0., |p| p.opacity())
+        } else {
+            0.
+        };
+        self.card.setOpacity(1.);
         let mut tiles = self.tiles.borrow_mut();
         let nodes = scene::draw(self.layout.open.w, face);
         let refresh = tiles.is_empty() || tiles.first().map(|t| &t.node) != nodes.first();
@@ -345,8 +352,8 @@ impl Surface {
                 tiles.push(Tile { node, layer })
             }
         }
-        if refresh && !reduced {
-            number_animation(&self.card, ns_string!("opacity"), 0., 1., 0.19)
+        if (refresh || reversing) && !reduced {
+            number_animation(&self.card, ns_string!("opacity"), prior, 1., 0.19)
         }
     }
     pub(super) fn place(&self, size: Size) {
@@ -378,6 +385,12 @@ impl Surface {
             self.lockup.removeAllAnimations();
             self.moon.removeAllAnimations();
             return 0.;
+        }
+        if !open && !self.card.isHidden() {
+            let alpha = unsafe { self.card.presentationLayer() }
+                .map_or(self.card.opacity(), |p| p.opacity());
+            self.card.setOpacity(0.);
+            number_animation(&self.card, ns_string!("opacity"), alpha, 0., 0.105);
         }
         let a = spring(ns_string!("path"));
         if self.refresh > 60. && !settings::on("SavePower") {

@@ -39,19 +39,25 @@ define_class!(
     impl Canvas{
         #[unsafe(method(acceptsFirstMouse:))]
         fn first(&self,_event:Option<&NSEvent>)->bool{true}
+        #[unsafe(method(accessibilityPerformPress))]
+        fn press(&self)->bool{
+            with_owner(|d|d.peek());
+            true
+        }
         #[unsafe(method(mouseDown:))]
         fn click(&self,event:&NSEvent){
-            let point=event.locationInWindow();
-            let size=self.frame().size;
-            if size.height<scene::LANE{
-                with_owner(|d|{
-                    if let Some(window)=self.window(){
-                        let list=d.ivars().islands.borrow().clone();
-                        for i in list{if i.ivars().panel.windowNumber()==window.windowNumber(){i.send(Event::Open)}}
+            let Some(window)=self.window() else{return};
+            with_owner(|d|{
+                let list=d.ivars().islands.borrow().clone();
+                if let Some(i)=list.iter().find(|i|i.ivars().panel.windowNumber()==window.windowNumber()){
+                    if !matches!(i.ivars().state.get(),State::Expanded|State::Leaving){
+                        i.send(Event::Open);
+                        return
                     }
-                });return
-            }
-            if let Some(action)=scene::hit(size.width,point.x,point.y){with_owner(|d|d.act(action));}
+                    let p=event.locationInWindow();
+                    if let Some(action)=scene::hit(self.frame().size.width,p.x,p.y){d.act(action)}
+                }
+            });
         }
     }
 );
@@ -59,7 +65,12 @@ define_class!(
 impl Canvas {
     pub(super) fn make(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
         // SAFETY: Standard designated initializer, no added instance variables.
-        unsafe { msg_send![Self::alloc(mtm),initWithFrame:frame] }
+        let view: Retained<Self> = unsafe { msg_send![Self::alloc(mtm),initWithFrame:frame] };
+        view.setAccessibilityElement(true);
+        view.setAccessibilityRole(Some(unsafe { NSAccessibilityButtonRole }));
+        view.setAccessibilityLabel(Some(ns_string!("Nox · Show activity")));
+        view.setAccessibilityHelp(Some(ns_string!("Use the Nox menu for controls.")));
+        view
     }
 }
 
@@ -82,7 +93,7 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
             j.title(),
             &format!("Local event   ·   {}%", j.percent),
             j.ratio(),
-            ["Stopwatch", "Focus 25m", "Music"],
+            deck.controls(),
             MINT,
         ),
         Home => Face::new(
@@ -90,7 +101,7 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
             &date(ns_string!("HH:mm")),
             &date(ns_string!("EEEE, d MMMM")),
             0.,
-            ["Stopwatch", "Focus 25m", "Music"],
+            deck.controls(),
             GLOW,
         ),
         Focus => Face::new(
@@ -98,15 +109,7 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
             &duration(deck.remaining(t).div_ceil(1000) * 1000),
             &format!("{} minute session", deck.length / 60_000),
             fraction(deck.focus.value(t), deck.length),
-            [
-                "Reset",
-                if deck.focus.running() {
-                    "Pause"
-                } else {
-                    "Start"
-                },
-                "+1 min",
-            ],
+            deck.controls(),
             GLOW,
         ),
         Watch => Face::new(
@@ -114,15 +117,7 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
             &duration(deck.watch.value(t)),
             "Elapsed time",
             fraction(deck.watch.value(t) % 60_000, 60_000),
-            [
-                "Reset",
-                if deck.watch.running() {
-                    "Pause"
-                } else {
-                    "Start"
-                },
-                "Focus",
-            ],
+            deck.controls(),
             PEACH,
         ),
         Music => {
@@ -137,11 +132,7 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
                         duration(track.duration)
                     ),
                     fraction(track.at(t), track.duration),
-                    [
-                        "Previous",
-                        if track.playing { "Pause" } else { "Play" },
-                        "Next",
-                    ],
+                    deck.controls(),
                     MINT,
                 )
             } else {
@@ -154,7 +145,7 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
                         media.status.get()
                     },
                     0.,
-                    ["Today", "Connect", "Focus"],
+                    deck.controls(),
                     MINT,
                 )
             }
@@ -171,7 +162,7 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
                     },
                     &format!("In {} min", left.div_ceil(60_000)),
                     1. - fraction(left, 3_600_000),
-                    ["Today", "Schedule", "Focus"],
+                    deck.controls(),
                     PEACH,
                 )
             } else {
@@ -180,7 +171,7 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
                     "Your day",
                     "Open the schedule to load events",
                     0.,
-                    ["Today", "Schedule", "Focus"],
+                    deck.controls(),
                     PEACH,
                 )
             }
@@ -194,14 +185,7 @@ fn face(deck: &Deck, t: u64, notice: bool, media: &media::Transport) -> Face {
             let title = signals::power_label()
                 .map(|p| format!("{title}  ·  {p}"))
                 .unwrap_or(title);
-            Face::new(
-                System,
-                &title,
-                &details,
-                value,
-                ["Today", "Stopwatch", "Focus"],
-                MINT,
-            )
+            Face::new(System, &title, &details, value, deck.controls(), MINT)
         }
     }
 }
@@ -288,6 +272,20 @@ impl Delegate {
         if settings::on("Quiet") && deck.banner.as_ref().is_some_and(|b| b.title == "Time’s up") {
             deck.banner = None;
         }
+        let buttons = deck.controls();
+        if data.controls.replace(Some((deck.page, buttons))) != Some((deck.page, buttons))
+            && let Some(menu) = data.status.get().and_then(|s| s.menu(self.mtm()))
+        {
+            for (index, title) in buttons.iter().enumerate() {
+                if let Some(item) = menu.itemAtIndex(6 + index as isize) {
+                    item.setTitle(&NSString::from_str(&format!(
+                        "{}  ·  {}",
+                        deck.page.name(),
+                        title
+                    )));
+                }
+            }
+        }
         let mut deadline = deck.deadline(t);
         let badges = !settings::on("NoBadge");
         let value = if badges {
@@ -314,6 +312,14 @@ impl Delegate {
                 State::Expanded | State::Leaving => {
                     active = true;
                     let card = regular.get_or_insert_with(|| face(&deck, t, false, &data.media));
+                    if let Some(canvas) = &d.canvas {
+                        canvas.setAccessibilityLabel(Some(&NSString::from_str(&format!(
+                            "Nox · {} · {} · {}",
+                            deck.page.name(),
+                            card.title,
+                            card.detail
+                        ))));
+                    }
                     surface.paint(Some(card), reduced);
                     surface.cover(card, &data.media, reduced);
                 }
@@ -330,7 +336,8 @@ impl Delegate {
                     surface.paint(Some(&target), reduced)
                 }
                 State::Hud => surface.paint(Some(&face(&deck, t, true, &data.media)), reduced),
-                _ => surface.paint(None, reduced),
+                _ if !d.closing.get() => surface.paint(None, reduced),
+                _ => {}
             }
             CATransaction::commit();
         }
@@ -342,7 +349,10 @@ impl Delegate {
                 && match deck.page {
                     Page::Watch => deck.watch.running(),
                     Page::Focus => deck.focus.running(),
-                    Page::Music => deck.track.as_ref().is_some_and(|v| v.playing),
+                    Page::Music => deck
+                        .track
+                        .as_ref()
+                        .is_some_and(|v| v.playing && v.at(t) < v.duration),
                     _ => false,
                 }) {
             Some(1000)

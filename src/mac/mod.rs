@@ -48,6 +48,8 @@ fn geometry(screen: &NSScreen, virtual_notch: bool) -> Option<Layout> {
 
 struct IslandData {
     panel: Retained<NSPanel>,
+    closing: Cell<bool>,
+    canvas: Option<Retained<controller::Canvas>>,
     surface: Option<Surface>,
     layout: Layout,
     state: Cell<State>,
@@ -72,7 +74,7 @@ define_class!(
         #[unsafe(method(noxTrim:))]
         fn trim(&self,_sender:Option<&AnyObject>){
             let d=self.ivars();
-            if !d.retired.get() && !d.state.get().expanded(){d.resize(false)}
+            if !d.retired.get() && !d.state.get().expanded(){d.closing.set(false);d.resize(false);if let Some(s)=&d.surface{s.paint(None,true)}}
         }
     }
 );
@@ -124,6 +126,7 @@ impl Island {
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
         let view = panel.contentView().expect("content view");
+        let mut canvas_ref = None;
         let surface = if baseline {
             panel.setBackgroundColor(Some(&NSColor::blackColor()));
             panel.setIgnoresMouseEvents(true);
@@ -139,10 +142,13 @@ impl Island {
             if !settings::on("NoDrop") {
                 shelf::install(&view);
             }
+            canvas_ref = Some(canvas);
             Some(surface)
         };
         let this = Self::alloc(mtm).set_ivars(IslandData {
             panel,
+            closing: Cell::new(false),
+            canvas: canvas_ref,
             surface,
             layout,
             state: Cell::new(State::Closed),
@@ -227,6 +233,10 @@ impl Island {
         };
         CATransaction::begin();
         CATransaction::setDisableActions(true);
+        d.closing.set(!open && !reduced);
+        if !open && let Some(view) = &d.canvas {
+            view.setAccessibilityLabel(Some(ns_string!("Nox · Show activity")));
+        }
         if open {
             d.resize(true)
         }
@@ -261,6 +271,7 @@ impl Island {
 
 #[derive(Default)]
 struct AppData {
+    controls: Cell<Option<(Page, [&'static str; 3])>>,
     media: media::Transport,
     sources: RefCell<signals::Sources>,
     settings: OnceCell<Retained<NSWindow>>,

@@ -129,6 +129,37 @@ pub fn fraction(n: u64, d: u64) -> f64 {
 }
 
 impl Deck {
+    pub fn controls(&self) -> [&'static str; 3] {
+        match self.page {
+            Page::Home => ["Stopwatch", "Focus 25m", "Music"],
+            Page::Focus => [
+                "Reset",
+                if self.focus.running() {
+                    "Pause"
+                } else {
+                    "Start"
+                },
+                "+1 min",
+            ],
+            Page::Watch => [
+                "Reset",
+                if self.watch.running() {
+                    "Pause"
+                } else {
+                    "Start"
+                },
+                "Focus",
+            ],
+            Page::Music => self
+                .track
+                .as_ref()
+                .map_or(["Today", "Connect", "Focus"], |t| {
+                    ["Previous", if t.playing { "Pause" } else { "Play" }, "Next"]
+                }),
+            Page::Agenda => ["Today", "Schedule", "Focus"],
+            Page::System => ["Today", "Stopwatch", "Focus"],
+        }
+    }
     pub fn remaining(&self, now: u64) -> u64 {
         self.length.saturating_sub(self.focus.value(now))
     }
@@ -241,6 +272,21 @@ impl Deck {
 mod tests {
     use super::*;
     use Action::*;
+    #[test]
+    fn controls_follow_the_current_activity() {
+        let mut d = Deck::default();
+        d.apply(Start(1), 0);
+        assert_eq!(d.controls()[1], "Pause");
+        d.apply(Main, 400);
+        assert_eq!(d.controls()[1], "Start");
+        d.apply(Select(Page::Music), 900);
+        assert_eq!(d.controls()[1], "Connect");
+        d.track = Some(Track {
+            playing: true,
+            ..Default::default()
+        });
+        assert_eq!(d.controls(), ["Previous", "Pause", "Next"]);
+    }
     #[test]
     fn suspend_and_resume() {
         let mut d = Deck::default();
