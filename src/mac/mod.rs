@@ -9,7 +9,9 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_quartz_core::*;
 use std::cell::{Cell, OnceCell, RefCell};
+mod clipboard;
 mod controller;
+mod monitor;
 mod settings;
 mod surface;
 use nox::activity::{Action, Deck, Page};
@@ -267,6 +269,14 @@ define_class!(
         }
     }
     impl Delegate{
+        #[unsafe(method(noxTool:))]
+        fn tool(&self,item:&NSMenuItem){
+            match item.tag(){
+                0 => clipboard::show(self.mtm()),
+                1 => clipboard::disable(),
+                _=>{}
+            }
+        }
         #[unsafe(method(noxSettings:))]
         fn prefs(&self,_sender:&NSMenuItem){self.preferences()}
         #[unsafe(method(noxPref:))]
@@ -356,6 +366,7 @@ impl Delegate {
                 (1, "Focus", "2"),
                 (2, "Stopwatch", "3"),
                 (3, "Music", "4"),
+                (4, "System", "5"),
                 (6, "Previous / Reset", ""),
                 (7, "Start / Pause", ""),
                 (8, "Next / +1 minute", ""),
@@ -370,6 +381,16 @@ impl Delegate {
                 );
                 item.setTag(id);
                 item.setTarget(Some(self));
+            }
+            menu.addItem(&NSMenuItem::separatorItem(mtm));
+            for (tag, title) in [(0, "Clipboard…"), (1, "Clear & disable clipboard")] {
+                let item = menu.addItemWithTitle_action_keyEquivalent(
+                    &NSString::from_str(title),
+                    Some(sel!(noxTool:)),
+                    ns_string!(""),
+                );
+                item.setTarget(Some(self));
+                item.setTag(tag);
             }
             menu.addItem(&NSMenuItem::separatorItem(mtm));
             let toggle = menu.addItemWithTitle_action_keyEquivalent(

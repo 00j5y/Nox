@@ -162,14 +162,17 @@ fn face(deck: &Deck, t: u64, notice: bool) -> Face {
                 )
             }
         }
-        System => Face::new(
-            System,
-            "This display",
-            "Uses native animation",
-            0.,
-            ["Today", "Clock", "Focus"],
-            MINT,
-        ),
+        System => {
+            let (title, details, value) = monitor::sample();
+            Face::new(
+                System,
+                &title,
+                &details,
+                value,
+                ["Today", "Stopwatch", "Focus"],
+                MINT,
+            )
+        }
     }
 }
 
@@ -192,7 +195,7 @@ impl Delegate {
         }
         let a = match (deck.page, a) {
             (Page::Music, Action::Main) if deck.track.is_none() => Action::Select(Page::Focus),
-            (Page::System, Action::Main) => Action::Select(Page::Home),
+            (Page::System, Action::Main) => Action::Select(Page::Watch),
             _ => a,
         };
         deck.apply(a, t);
@@ -273,7 +276,7 @@ impl Delegate {
         };
         if let Some(period) = next {
             let period = if settings::on("SavePower") {
-                period.max(5000)
+                period.max(4000)
             } else {
                 period
             };
