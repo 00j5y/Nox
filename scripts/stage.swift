@@ -23,6 +23,8 @@ case "click":
                 mouseButton: .left)?.post(tap: .cghidEventTap)
         usleep(60_000)
     }
+case "motion":
+    print("reduce motion", NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
 case "leave": glide(mid, 500)
 default: exit(2)
 }

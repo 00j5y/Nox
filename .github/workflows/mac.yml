@@ -93,25 +93,45 @@ jobs:
           stage="$RUNNER_TEMP/stage"
           swiftc -O scripts/stage.swift -o "$stage"
           "$stage" wallpaper "$PWD/docs/assets/wallpaper.jpg"
+          # Runner images ship with Reduce Motion on, which rightly skips the intro.
+          "$stage" motion | tee report/motion.log
+          defaults write com.apple.universalaccess reduceMotion -bool false || true
+          defaults write com.apple.Accessibility ReduceMotionEnabled -bool false || true
+          killall cfprefsd || true
+          sleep 1
+          "$stage" motion | tee -a report/motion.log
           "$stage" leave
           sleep 2
           shot() { screencapture -x "report/screens/$1.png"; }
           (for i in 01 02 03 04 05 06 07 08 09 10 11 12; do shot "launch-$i"; done) &
           open dist/local.*/Nox.app
           wait
-          sleep 1
+          sleep 2
           shot rest
           "$stage" hover
           sleep 1
           shot hover
-          "$stage" click 0 143
-          sleep 1
+          "$stage" click 0 124
+          sleep 2
           shot focus
           "$stage" leave
           sleep 2
           shot left
           pgrep -lx Nox | tee report/launch.log
           pkill -x Nox
+          sleep 1
+          # Films the launch, a hover, one click and the exit.
+          screencapture -v -V 10 report/nox.mov & film=$!
+          sleep 2
+          open dist/local.*/Nox.app
+          sleep 3
+          "$stage" hover
+          sleep 1
+          "$stage" click 0 124
+          sleep 1
+          "$stage" leave
+          wait "$film" || true
+          pkill -x Nox || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
