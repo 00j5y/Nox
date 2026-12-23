@@ -39,6 +39,7 @@ jobs:
           name: Nox-macOS-arm64-local
           path: |
             dist/local.*/Nox.zip
+            dist/local.*/Nox.dmg
             nox-gallery/*.png
           retention-days: 14
           if-no-files-found: error
