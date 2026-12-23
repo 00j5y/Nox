@@ -10,7 +10,7 @@ Nox is a native macOS menu bar utility written in Rust with AppKit and Core Anim
 cargo run --locked --example preview > Nox.html
 ```
 
-Open Nox.html and tap any scene to replay it. The standalone preview uses the same Rust drawing instructions for the cards, synthetic data and approximate CSS motion. It never accesses files, music, the calendar or the clipboard.
+Open Nox.html to try the six cards, run a sample timer or stopwatch and scrub the silent demo track. Tap any scene below to replay its opening. The standalone preview uses the same Rust drawing instructions for the cards, synthetic data and approximate CSS motion. It never accesses files, music, the calendar or the clipboard.
 
 ## Build locally on Apple Silicon
 

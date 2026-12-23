@@ -68,6 +68,8 @@ fn main() {
     }
     println!(
         "{}",
-        include_str!("preview.html").replace("<!--cards-->", &cards)
+        include_str!("preview.html")
+            .replace("<!--cards-->", &cards)
+            .replace("<!--demo-->", include_str!("try.js"))
     );
 }

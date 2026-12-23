@@ -13,9 +13,16 @@ main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 24px}bu
 footer{padding-top:27px;font-size:12px;line-height:1.5;color:#bbb6cb}footer b{color:#d3c3ff}
 @media(max-width:700px){body{padding:24px 13px}main{grid-template-columns:1fr}h1{font-size:30px}header aside{font-size:10px}.wall{border-radius:15px}footer{display:block}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
+section{margin:0 auto 32px;width:min(100%,575px);text-align:center}
+nav{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;margin:12px auto}nav button{display:block;text-align:center;border-radius:12px;background:#1a1921;padding:12px 0;font-size:13px;color:#c5c1d5}nav button[aria-pressed=true]{color:#150e2c;background:#c9baff;font-weight:600}
+#note{font-size:13px;color:#c2bed2;line-height:1.55;margin:9px auto}#stage{touch-action:pan-y;user-select:none}#stage rect[role=button]{cursor:pointer}#stage rect:focus-visible{outline:2px solid #fff}
+h2{font-size:21px;letter-spacing:-.4px;margin:0 0 16px}
+@media(max-width:520px){nav{grid-template-columns:repeat(3,1fr)}nav button{padding:14px 0}section{margin-bottom:26px}}
 </style>
-<header><h1><svg viewBox="0 0 36 36"><path fill="#C9BAFF" transform="translate(0 36) scale(1 -1)" d="M19 34C-4 34 -4 2 18 2C26 2 32 7 34 15C19 7 6 24 19 34Z M27 34L28.5 29.5 33 28 28.5 26.5 27 22 25.5 26.5 21 28 25.5 29.5Z"/></svg>Nox</h1><aside><b>Aperçu du design</b><br>Toucher une vue pour rejouer l’ouverture</aside></header>
-<main><!--cards--></main>
+<header><h1><svg viewBox="0 0 36 36"><path fill="#C9BAFF" transform="translate(0 36) scale(1 -1)" d="M19 34C-4 34 -4 2 18 2C26 2 32 7 34 15C19 7 6 24 19 34Z M27 34L28.5 29.5 33 28 28.5 26.5 27 22 25.5 26.5 21 28 25.5 29.5Z"/></svg>Nox</h1><aside><b>Aperçu du design</b><br>Démo hors ligne</aside></header>
+<section aria-label="Simulateur"><div id="stage" class="wall"></div><nav aria-label="Choisir une carte"></nav><p id="note" aria-live="polite"></p></section>
+<h2>Les dix scènes</h2><main><!--cards--></main>
 <footer><div><b>Less memory. More magic.</b><br>Scènes Rust illustrées avec des données fictives. Animation indicative, sans mesure macOS.</div></footer>
-<script>for(const el of document.querySelectorAll("button"))el.onclick=()=>{el.classList.remove("play");void el.offsetWidth;el.classList.add("play")};</script>
+<script>for(const el of document.querySelectorAll("main button"))el.onclick=()=>{el.classList.remove("play");void el.offsetWidth;el.classList.add("play")};</script>
+<script><!--demo--></script>
 </html>
