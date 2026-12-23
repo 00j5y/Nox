@@ -93,7 +93,7 @@ impl Delegate {
             self.levels(name, false)
         }
     }
-    fn ears_card(&self, here: bool, ms: u64) {
+    pub(super) fn ears_card(&self, here: bool, ms: u64) {
         let ears = &self.ivars().ears;
         let Some(name) = ears.pods.borrow().as_ref().map(|p| p.name.clone()) else {
             return;

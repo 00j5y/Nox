@@ -6,7 +6,7 @@ use crate::{
     wing::{self, Wing},
 };
 /// Invented levels. No real device.
-fn pods() -> Pods {
+pub fn pods() -> Pods {
     Pods {
         name: "AirPods Pro".into(),
         product: 0x2024,

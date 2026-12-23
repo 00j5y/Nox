@@ -36,11 +36,19 @@ fn now() -> u64 {
 }
 
 fn access() -> EKAuthorizationStatus {
+    #[cfg(feature = "gallery")]
+    if STAGED.get() {
+        return EKAuthorizationStatus::FullAccess;
+    }
     // SAFETY: static, non-prompting query for the events entity.
     unsafe { EKEventStore::authorizationStatusForEntityType(EKEntityType::Event) }
 }
 
 fn configured() -> bool {
+    #[cfg(feature = "gallery")]
+    if STAGED.get() {
+        return true;
+    }
     NSBundle::mainBundle()
         .objectForInfoDictionaryKey(ns_string!("NSCalendarsFullAccessUsageDescription"))
         .is_some_and(|v| {
@@ -55,6 +63,43 @@ fn owner(mtm: MainThreadMarker) -> Retained<NoxAgenda> {
         AGENDA.replace(Some(owner.clone()));
         owner
     })
+}
+#[cfg(feature = "gallery")]
+thread_local! {
+    static STAGED: Cell<bool> = const { Cell::new(false) };
+}
+/// Photo studio only: invented events, no access to the real calendar.
+#[cfg(feature = "gallery")]
+pub(super) fn sample(mtm: MainThreadMarker) {
+    STAGED.set(true);
+    let owner = owner(mtm);
+    let d = owner.ivars();
+    let time = now();
+    let event = |from: i64, minutes: u64, title: &str, when: &str, link| {
+        let start = time.saturating_add_signed(from * 60);
+        Event {
+            start,
+            end: start + minutes * 60,
+            all_day: minutes >= 1440,
+            title: title.into(),
+            when: when.into(),
+            link,
+        }
+    };
+    let link = |s: &'static str| Some((s, "https://example.com".to_owned()));
+    d.events.replace(vec![
+        event(-300, 1440, "Release week", "Today · All day", None),
+        event(-150, 30, "Morning stand-up", "Today · 09:30", None),
+        event(-12, 45, "Design review", "Today · 11:45", link("Meet")),
+        event(64, 60, "Lunch with Camille", "Today · 13:00", None),
+        event(185, 90, "Roadmap workshop", "Today · 15:00", link("Zoom")),
+        event(1290, 25, "Coffee chat", "Tomorrow · 09:30", None),
+        event(1500, 25, "Retrospective", "Tomorrow · 13:00", None),
+    ]);
+    d.open.set(true);
+    owner.render();
+    NSApplication::sharedApplication(mtm).activate();
+    owner.window().makeKeyAndOrderFront(None);
 }
 /// Do not even query EventKit for an unconfigured or disabled module.
 pub(super) fn restore(mtm: MainThreadMarker) {

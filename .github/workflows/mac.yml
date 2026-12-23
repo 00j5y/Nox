@@ -50,7 +50,7 @@ jobs:
         run: |
           {
             cargo run --locked --features gallery -- --render-gallery
-            test "$(find nox-gallery -name '*.png' | wc -l)" -eq 10
+            test "$(find nox-gallery -name '*.png' | wc -l)" -ge 24
             cp -R nox-gallery report/scenes
           } 2>&1 | tee report/scenes.log
       - name: Exercise panel lifecycle with a deadline
@@ -111,27 +111,58 @@ jobs:
           "$stage" hover
           sleep 1
           shot hover
-          "$stage" click 0 124
+          "$stage" click 0 142
           sleep 2
           shot focus
           "$stage" leave
           sleep 2
           shot left
+          "$stage" lock
+          for i in 1 2 3 4; do shot "lock-$i"; done
+          sleep 1
+          shot locked
+          "$stage" unlock
+          for i in 1 2 3 4 5 6; do shot "unlock-$i"; done
+          sleep 2
+          shot unlocked
           pgrep -lx Nox | tee report/launch.log
           pkill -x Nox
           sleep 1
           # Films the launch, a hover, one click and the exit.
-          screencapture -v -V 10 report/nox.mov & film=$!
+          screencapture -v -V 15 report/nox.mov & film=$!
           sleep 2
           open dist/local.*/Nox.app
           sleep 3
           "$stage" hover
           sleep 1
-          "$stage" click 0 124
+          "$stage" click 0 142
           sleep 1
           "$stage" leave
+          sleep 2
+          "$stage" lock
+          sleep 2
+          "$stage" unlock
           wait "$film" || true
           pkill -x Nox || true
+      - name: Photograph every window with invented content
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          mkdir -p report/windows
+          stage="$RUNNER_TEMP/stage"
+          "$stage" leave
+          for name in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 \
+              shelf shelf-empty clipboard clipboard-off calendar calendar-off; do
+            target/debug/nox --show="$name" & pid=$!
+            sleep 2
+            screencapture -x "report/windows/$name.png"
+            kill "$pid"; wait "$pid" || true
+          done
+          target/debug/nox --show=pods & pid=$!
+          sleep 0.6
+          for i in 1 2 3 4 5 6 7 8; do screencapture -x "report/windows/pods-$i.png"; done
+          kill "$pid"; wait "$pid" || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

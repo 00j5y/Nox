@@ -388,6 +388,12 @@ define_class!(
                 self.exercise_panel();
                 return
             }
+            #[cfg(feature="gallery")]
+            if let Some(name)=std::env::args().find_map(|a|a.strip_prefix("--show=").map(str::to_owned)){
+                self.rebuild(false);
+                self.studio(&name);
+                return
+            }
             if settings::on("LocalEvents")&&!std::env::args_os().any(|a|a=="--baseline"){self.jobs()}
             if !std::env::args_os().any(|a|a=="--baseline"){self.ivars().sources.borrow_mut().configure();calendar::restore(self.mtm());}
             self.rebuild(!settings::on("SkipIntro") && !std::env::args_os().any(|arg|arg=="--no-intro"));
@@ -733,6 +739,24 @@ pub fn run() {
 
 #[cfg(feature = "gallery")]
 impl Delegate {
+    /// Opens one window with invented content, for photos.
+    fn studio(&self, name: &str) {
+        let mtm = self.mtm();
+        match name {
+            "shelf" => shelf::sample(mtm),
+            "shelf-empty" => shelf::show(mtm),
+            "clipboard" => clipboard::sample(mtm),
+            "clipboard-off" => clipboard::show(mtm),
+            "calendar" => calendar::sample(mtm),
+            "calendar-off" => calendar::show(mtm),
+            "pods" => {
+                self.ivars().ears.pods.replace(Some(nox::gallery::pods()));
+                self.ivars().ears.here.set(true);
+                self.ears_card(true, 3800);
+            }
+            pane => self.preferences_at(pane.parse().unwrap_or(0)),
+        }
+    }
     /// On a clean Mac runner only. No simulated global input or system settings.
     fn exercise_panel(&self) {
         let data = self.ivars();

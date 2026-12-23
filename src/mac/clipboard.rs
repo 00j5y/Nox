@@ -369,6 +369,11 @@ pub(super) fn disable() {
     native::disable();
 }
 
+#[cfg(feature = "gallery")]
+pub(super) fn sample(mtm: objc2::MainThreadMarker) {
+    native::sample(mtm);
+}
+
 #[cfg(target_os = "macos")]
 mod native {
     use super::model::*;
@@ -711,6 +716,33 @@ mod native {
         let panel = &controller.ivars().ui.panel;
         panel.makeKeyAndOrderFront(None);
         controller.refresh();
+    }
+
+    /// Photo studio only: the history of a test, never the real clipboard.
+    #[cfg(feature = "gallery")]
+    pub(super) fn sample(mtm: MainThreadMarker) {
+        show(mtm);
+        let owner = WINDOW.with(|slot| slot.borrow().clone());
+        let Some(owner) = owner else { return };
+        let state = owner.ivars();
+        let mut h = state.history.borrow_mut();
+        h.enabled = true;
+        for text in [
+            "Less memory. More magic.",
+            "https://www.rust-lang.org/learn",
+            "Bring the slides for the 14:00 design review",
+        ] {
+            let _ = h.capture(Clip::Text(text.into()), SystemTime::now());
+        }
+        if let Some(entry) = h.entries.first_mut() {
+            entry.pinned = true
+        }
+        drop(h);
+        state
+            .ui
+            .status
+            .setStringValue(ns_string!("Saved locally in memory."));
+        owner.refresh();
     }
 
     pub(super) fn disable() {

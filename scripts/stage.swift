@@ -25,6 +25,11 @@ case "click":
     }
 case "motion":
     print("reduce motion", NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+case "lock", "unlock":
+    // The same messages macOS sends. The screen itself is not locked.
+    let name = args[1] == "lock" ? "com.apple.screenIsLocked" : "com.apple.screenIsUnlocked"
+    DistributedNotificationCenter.default().postNotificationName(
+        Notification.Name(name), object: nil, userInfo: nil, deliverImmediately: true)
 case "leave": glide(mid, 500)
 default: exit(2)
 }

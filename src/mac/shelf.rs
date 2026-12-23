@@ -630,3 +630,20 @@ fn drag(view: &NSView, start: bool) {
         });
     }
 }
+
+/// Photo studio only: system files that exist on every Mac.
+#[cfg(feature = "gallery")]
+pub(super) fn sample(mtm: MainThreadMarker) {
+    let owner = shelf(mtm);
+    let files = [
+        "/System/Applications/Music.app",
+        "/System/Library/CoreServices/DefaultDesktop.heic",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/etc/hosts",
+        "/Library",
+    ]
+    .map(|p| NSURL::fileURLWithPath(&NSString::from_str(p)));
+    merge(&mut owner.ivars().files.borrow_mut(), files.to_vec());
+    owner.ivars().reload(Some(1));
+    show(mtm);
+}

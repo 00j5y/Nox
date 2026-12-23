@@ -936,6 +936,70 @@ pub(super) fn render_gallery() -> Option<()> {
     let w = layout.open.w;
     let h = layout.open.h;
     let scenes = nox::gallery::scenes();
+    let export = |surface: &Surface, name: &str| -> Option<()> {
+        // SAFETY: CoreGraphics allocates its own data. RGBA 8 bits per channel.
+        let ctx = unsafe {
+            CGBitmapContextCreate(
+                std::ptr::null_mut(),
+                w as usize * 2,
+                h as usize * 2,
+                8,
+                0,
+                Some(&space),
+                CGImageAlphaInfo::PremultipliedLast.0,
+            )
+        }?;
+        CGContext::scale_ctm(Some(&ctx), 2., 2.);
+        CGContext::clear_rect(Some(&ctx), frame(0., 0., w, h));
+        for tile in surface
+            .tiles
+            .borrow()
+            .iter()
+            .chain(surface.marks.borrow().iter())
+        {
+            tile.layer.displayIfNeeded()
+        }
+        surface.body.renderInContext(&ctx);
+        // Validate the active pixels before encoding, excluding row padding.
+        let stride = CGBitmapContextGetBytesPerRow(Some(&ctx));
+        let height = CGBitmapContextGetHeight(Some(&ctx));
+        let ptr = CGBitmapContextGetData(Some(&ctx));
+        if ptr.is_null() || stride < (w as usize) * 8 || height == 0 {
+            return None;
+        }
+        // SAFETY: CGContext owns the bitmap until this iteration ends. No
+        // changes to the context occur while reading the initialized rows.
+        let visible = (0..height)
+            .map(|row| {
+                let pixels = unsafe {
+                    std::slice::from_raw_parts(ptr.cast::<u8>().add(row * stride), w as usize * 8)
+                };
+                pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| p[1] > 100 && p[2] > 100)
+                    .count()
+            })
+            .sum::<usize>();
+        if visible < 50 {
+            eprintln!("Empty scene {name}");
+            return None;
+        }
+
+        let image = CGBitmapContextCreateImage(Some(&ctx))?;
+        let path = CFURL::from_file_path(dir.join(format!("{name}.png")))?;
+        // SAFETY: single PNG image, no options dictionary.
+        unsafe {
+            let out =
+                CGImageDestination::with_url(&path, &CFString::from_str("public.png"), 1, None)?;
+            out.add_image(&image, None);
+            if !out.finalize() {
+                return None;
+            }
+        }
+        Some(())
+    };
     for (i, face) in std::iter::once(None)
         .chain(scenes.iter().map(|(_, f)| Some(f)))
         .enumerate()
@@ -971,62 +1035,19 @@ pub(super) fn render_gallery() -> Option<()> {
             surface.paint(face, true);
         }
         CATransaction::commit();
-        // SAFETY: CoreGraphics allocates its own data. RGBA 8 bits per channel.
-        let ctx = unsafe {
-            CGBitmapContextCreate(
-                std::ptr::null_mut(),
-                w as usize * 2,
-                h as usize * 2,
-                8,
-                0,
-                Some(&space),
-                CGImageAlphaInfo::PremultipliedLast.0,
-            )
-        }?;
-        CGContext::scale_ctm(Some(&ctx), 2., 2.);
-        CGContext::clear_rect(Some(&ctx), frame(0., 0., w, h));
-        for tile in surface.tiles.borrow().iter() {
-            tile.layer.displayIfNeeded()
-        }
-        surface.body.renderInContext(&ctx);
-        // Validate the active pixels before encoding, excluding row padding.
-        let stride = CGBitmapContextGetBytesPerRow(Some(&ctx));
-        let height = CGBitmapContextGetHeight(Some(&ctx));
-        let ptr = CGBitmapContextGetData(Some(&ctx));
-        if ptr.is_null() || stride < (w as usize) * 8 || height == 0 {
-            return None;
-        }
-        // SAFETY: CGContext owns the bitmap until this iteration ends. No
-        // changes to the context occur while reading the initialized rows.
-        let visible = (0..height)
-            .map(|row| {
-                let pixels = unsafe {
-                    std::slice::from_raw_parts(ptr.cast::<u8>().add(row * stride), w as usize * 8)
-                };
-                pixels
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .filter(|p| p[1] > 100 && p[2] > 100)
-                    .count()
-            })
-            .sum::<usize>();
-        if visible < 50 {
-            eprintln!("Empty scene {}", i + 1);
-            return None;
-        }
-
-        let image = CGBitmapContextCreateImage(Some(&ctx))?;
-        let path = CFURL::from_file_path(dir.join(format!("{:02}.png", i + 1)))?;
-        // SAFETY: single PNG image, no options dictionary.
-        unsafe {
-            let out =
-                CGImageDestination::with_url(&path, &CFString::from_str("public.png"), 1, None)?;
-            out.add_image(&image, None);
-            if !out.finalize() {
-                return None;
-            }
-        }
+        export(&surface, &format!("{:02}", i + 1))?;
+    }
+    for (i, (name, wing)) in nox::gallery::wings().into_iter().enumerate() {
+        let view = NSView::initWithFrame(NSView::alloc(mtm), frame(0., 0., w, h));
+        let surface = Surface::new(&view, layout, 2.);
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        surface.wings(Some(wing), false, &media::Transport::default(), true, true);
+        surface.place(layout.open);
+        surface.transition(false, true, false);
+        CATransaction::commit();
+        println!("wing {:02} {name}", i + 1);
+        export(&surface, &format!("wing-{:02}", i + 1))?;
     }
     Some(())
 }
