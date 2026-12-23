@@ -10,12 +10,13 @@ use objc2_foundation::*;
 use objc2_quartz_core::*;
 use std::cell::{Cell, OnceCell, RefCell};
 mod controller;
+mod settings;
 mod surface;
 use nox::activity::{Action, Deck, Page};
 use surface::Surface;
 
 fn motion_reduced() -> bool {
-    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+    settings::on("Still") || NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
 fn geometry(screen: &NSScreen, virtual_notch: bool) -> Option<Layout> {
@@ -178,7 +179,11 @@ impl Island {
                 self.performSelector_withObject_afterDelay(
                     sel!(noxTimeout:),
                     None,
-                    ms as f64 / 1000.,
+                    if new == State::Hover && settings::on("Instant") {
+                        0.
+                    } else {
+                        ms as f64 / 1000.
+                    },
                 );
             }
         }
@@ -231,6 +236,7 @@ impl Island {
 
 #[derive(Default)]
 struct AppData {
+    settings: OnceCell<Retained<NSWindow>>,
     deck: RefCell<Deck>,
     islands: RefCell<Vec<Retained<Island>>>,
     status: OnceCell<Retained<NSStatusItem>>,
@@ -246,8 +252,9 @@ define_class!(
     unsafe impl NSApplicationDelegate for Delegate{
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn launched(&self,_notification:&NSNotification){
+            self.ivars().deck.borrow_mut().prefer_music=settings::on("MusicFirst");
             self.menu();
-            self.rebuild(!std::env::args_os().any(|arg|arg=="--no-intro"));
+            self.rebuild(!settings::on("SkipIntro") && !std::env::args_os().any(|arg|arg=="--no-intro"));
             // SAFETY: both centers invoke a one-notification selector. Delegate
             // is retained for the duration of the application run loop.
             unsafe {
@@ -260,6 +267,10 @@ define_class!(
         }
     }
     impl Delegate{
+        #[unsafe(method(noxSettings:))]
+        fn prefs(&self,_sender:&NSMenuItem){self.preferences()}
+        #[unsafe(method(noxPref:))]
+        fn pref(&self,b:&NSButton){self.preference(b)}
         #[unsafe(method(noxPump:))]
         fn tick(&self,_sender:Option<&AnyObject>){self.pump()}
         #[unsafe(method(noxAction:))]
@@ -306,8 +317,19 @@ impl Delegate {
         let show_virtual = virtual_enabled();
         let baseline = std::env::args_os().any(|arg| arg == "--baseline");
         for i in 0..screens.count() {
+            if i > 0 && settings::on("MainOnly") {
+                break;
+            }
             let screen = screens.objectAtIndex(i);
-            if let Some(layout) = geometry(&screen, show_virtual) {
+            if let Some(mut layout) = geometry(&screen, show_virtual) {
+                if settings::on("Wide") {
+                    let f = screen.frame();
+                    let distance = layout.center - f.origin.x;
+                    layout.open.w = layout
+                        .open
+                        .w
+                        .max(426_f64.min(2. * distance.min(f.size.width - distance)));
+                }
                 let island = Island::new(mtm, layout, screen.backingScaleFactor(), baseline);
                 if !baseline && intro && !motion_reduced() {
                     island.send(Event::Launch)
@@ -357,6 +379,12 @@ impl Delegate {
             );
             toggle.setTarget(Some(self));
             toggle.setState(virtual_enabled() as isize);
+            let prefs = menu.addItemWithTitle_action_keyEquivalent(
+                ns_string!("Settings…"),
+                Some(sel!(noxSettings:)),
+                ns_string!(","),
+            );
+            prefs.setTarget(Some(self));
             let replay = menu.addItemWithTitle_action_keyEquivalent(
                 ns_string!("Replay intro"),
                 Some(sel!(noxReplay:)),

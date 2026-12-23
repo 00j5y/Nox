@@ -105,6 +105,10 @@ fn spring(key: &NSString) -> Retained<CASpringAnimation> {
     a.setMass(1.);
     a.setStiffness(340.);
     a.setDamping(32.);
+    if settings::on("Fast") {
+        a.setStiffness(640.);
+        a.setDamping(46.);
+    }
     a.setDuration(a.settlingDuration());
     a
 }

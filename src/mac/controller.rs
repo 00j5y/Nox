@@ -272,6 +272,11 @@ impl Delegate {
             None
         };
         if let Some(period) = next {
+            let period = if settings::on("SavePower") {
+                period.max(5000)
+            } else {
+                period
+            };
             let tick = t + period - t % period;
             deadline = Some(deadline.map_or(tick, |d| tick.min(d)))
         }
