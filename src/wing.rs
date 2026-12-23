@@ -1,0 +1,337 @@
+//! What the resting notch shows on each side of the camera. One wing per side,
+//! of equal width: the black shape stays centred on the camera.
+use crate::{
+    Size,
+    activity::{Banner, Deck, Lock, NoticeKind, Page, duration, fraction},
+    scene::{
+        self, Align, Box2, Font, GLOW, INK, Icon, MINT, Node, PEACH, Paint, TRACK, Type, icon,
+        pill, shape, text,
+    },
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    None,
+    Icon(Icon),
+    /// Progress around a small icon.
+    Ring(Icon, f64),
+    /// Album cover. A note stands in until the app draws the picture.
+    Cover,
+    /// Padlock, open or closed.
+    Lock(bool),
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tail {
+    None,
+    Text(String),
+    Level(f64),
+    /// Battery outline with its fill and its percentage.
+    Cell(u8),
+    Wave,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wing {
+    pub mark: Mark,
+    pub word: String,
+    pub tail: Tail,
+    pub color: &'static str,
+}
+const EDGE: f64 = 17.;
+const INNER: f64 = 5.;
+const CELL: f64 = 26.;
+const BAR: f64 = 46.;
+
+impl Wing {
+    fn new(mark: Mark, word: &str, tail: Tail, color: &'static str) -> Self {
+        Self {
+            mark,
+            word: word.into(),
+            tail,
+            color,
+        }
+    }
+    /// Two wings with the same key only differ by a value: update in place.
+    pub fn same_kind(&self, other: &Self) -> bool {
+        use std::mem::discriminant as kind;
+        let icon = |m: &Mark| match m {
+            Mark::Icon(i) | Mark::Ring(i, _) => Some(*i),
+            _ => None,
+        };
+        kind(&self.mark) == kind(&other.mark)
+            && kind(&self.tail) == kind(&other.tail)
+            && icon(&self.mark) == icon(&other.mark)
+            && self.word.is_empty() == other.word.is_empty()
+    }
+    /// Room needed on each side, in points.
+    pub fn side(&self) -> f64 {
+        let mark = match self.mark {
+            Mark::None => 0.,
+            Mark::Icon(_) | Mark::Lock(_) => 15.,
+            Mark::Ring(..) => 18.,
+            Mark::Cover => 20.,
+        };
+        let gap = if mark > 0. { 5. } else { 0. };
+        let word = match self.tail {
+            // A moving volume never resizes the notch.
+            Tail::Level(_) => gap + width("100%").max(width("Muted")),
+            _ if self.word.is_empty() => 0.,
+            _ => gap + width(&self.word),
+        };
+        let tail = match &self.tail {
+            Tail::None => 0.,
+            Tail::Text(t) => width(t),
+            Tail::Level(_) => BAR,
+            Tail::Cell(p) => width(&format!("{p}%")) + 5. + CELL,
+            Tail::Wave => 20.,
+        };
+        (EDGE + (mark + word).max(tail) + INNER).ceil()
+    }
+    /// Boxes from the lower left corner of a panel of `closed` plus both wings.
+    pub fn draw(&self, closed: Size) -> Vec<Node> {
+        let side = self.side();
+        let w = closed.w + 2. * side;
+        let y = (closed.h / 2.).round();
+        let c = self.color;
+        let mut n = Vec::with_capacity(8);
+        let mut x = EDGE;
+        match self.mark {
+            Mark::None => {}
+            Mark::Icon(i) => {
+                n.push(icon(x + 7.5, y, 15., i, c));
+                x += 20.;
+            }
+            Mark::Ring(i, ratio) => {
+                let b = |paint, tint| shape(x, y - 9., 18., 18., paint, tint);
+                n.push(b(Paint::Ring(1., 2.2), TRACK));
+                n.push(b(Paint::Ring(ratio.clamp(0., 1.), 2.2), c));
+                n.push(icon(x + 9., y, 9.5, i, c));
+                x += 23.;
+            }
+            Mark::Cover => {
+                let b = cover(closed);
+                n.push(shape(
+                    b.x,
+                    b.y,
+                    b.w,
+                    b.h,
+                    Paint::Blend(5., "0F2622"),
+                    "2C6A5B",
+                ));
+                n.push(icon(b.x + b.w / 2., y, b.w * 0.6, Icon::Note, c));
+                x += b.w + 5.;
+            }
+            Mark::Lock(open) => {
+                let part = |i| icon(x + 7.5, y + 0.5, 17., i, c);
+                n.push(part(if open { Icon::Loose } else { Icon::Shackle }));
+                n.push(part(Icon::Lock));
+                x += 20.;
+            }
+        }
+        if !self.word.is_empty() {
+            let room = side - INNER - x + 8.;
+            n.push(text(x, y - 8., room, &self.word, FONT, INK));
+        }
+        let end = w - EDGE;
+        match &self.tail {
+            Tail::None => {}
+            Tail::Text(t) => {
+                let room = side - EDGE;
+                let font = Font(12., Align::Right, Type::Digits);
+                n.push(text(end - room, y - 8., room, t, font, c));
+            }
+            Tail::Level(ratio) => scene::gauge(&mut n, end - BAR, y - 2.5, BAR, 5., *ratio, c),
+            Tail::Cell(percent) => {
+                let ratio = f64::from((*percent).min(100)) / 100.;
+                let x = end - CELL;
+                n.push(shape(x, y - 6., 23.5, 12., Paint::Pill(4.), "45454F"));
+                n.push(pill(x + 24.5, y - 2., 1.5, 4., "45454F"));
+                let fill = (19.5 * ratio).max(3.);
+                n.push(shape(x + 2., y - 4., fill, 8., Paint::Pill(2.2), c));
+                let room = side - EDGE - CELL - 5.;
+                let font = Font(12., Align::Right, Type::Digits);
+                let value = format!("{percent}%");
+                n.push(text(x - 5. - room, y - 8., room, &value, font, INK));
+            }
+            Tail::Wave => {
+                for (i, h) in [7., 12., 15., 10., 6.].into_iter().enumerate() {
+                    let h = f64::min(h, closed.h - 8.);
+                    let x = end - 20. + i as f64 * 4.4;
+                    n.push(shape(x, y - h / 2., 2.4, h, Paint::Wave(true), c));
+                }
+            }
+        }
+        n
+    }
+}
+const FONT: Font = Font(12., Align::Left, Type::Strong);
+fn width(value: &str) -> f64 {
+    scene::advance(value, 12.) + 4.
+}
+/// Where the app draws the album picture.
+pub fn cover(closed: Size) -> Box2 {
+    let side = (closed.h - 8.).min(20.);
+    Box2 {
+        x: EDGE,
+        y: (closed.h / 2.).round() - side / 2.,
+        w: side,
+        h: side,
+    }
+}
+
+/// Short news that needs no panel: it lives beside the camera.
+pub fn glance(b: &Banner) -> Option<Wing> {
+    if b.kind != NoticeKind::Status {
+        return None;
+    }
+    let percent = (b.ratio * 100.).round() as u8;
+    Some(match b.title.as_str() {
+        "Volume" => Wing::new(
+            Mark::Icon(Icon::Speaker),
+            &format!("{percent}%"),
+            Tail::Level(b.ratio),
+            INK,
+        ),
+        "Muted" => Wing::new(Mark::Icon(Icon::Mute), "Muted", Tail::Level(0.), PEACH),
+        "Power" => {
+            let state = b.detail.rsplit(" · ").next().unwrap_or_default();
+            let (word, color) = match state {
+                "Charging" => ("Charging", MINT),
+                "Plugged in" if percent >= 100 => ("Charged", MINT),
+                "Plugged in" => ("Plugged in", MINT),
+                _ => ("On battery", if percent <= 20 { PEACH } else { INK }),
+            };
+            Wing::new(Mark::None, word, Tail::Cell(percent), color)
+        }
+        _ => return None,
+    })
+}
+
+/// The padlock comes first, then short news, then the running activity.
+pub fn current(deck: &Deck, now: u64, activities: bool) -> Option<Wing> {
+    let lock = |open| Some(Wing::new(Mark::Lock(open), "", Tail::None, INK));
+    match deck.lock {
+        Lock::Closing(_) => return lock(true),
+        Lock::Closed => return lock(false),
+        // The shackle jumps up at once, stays open, then the wing folds away.
+        Lock::Opening(_) => return lock(true),
+        Lock::Off => {}
+    }
+    if let Some(wing) = deck.banner.as_ref().and_then(glance) {
+        return Some(wing);
+    }
+    if !activities {
+        return None;
+    }
+    let music = deck.track.as_ref().is_some_and(|t| t.playing);
+    let timer = |icon, ratio, value: String, color| {
+        // Music shares the notch with a clock: cover on one side, time on the other.
+        let mark = if music {
+            Mark::Cover
+        } else {
+            Mark::Ring(icon, ratio)
+        };
+        Wing::new(mark, "", Tail::Text(value), color)
+    };
+    Some(match deck.compact(now) {
+        Some(Page::Focus) => timer(
+            Icon::Moon,
+            fraction(deck.focus.value(now), deck.length),
+            duration(deck.remaining(now).div_ceil(1000) * 1000),
+            GLOW,
+        ),
+        Some(Page::Watch) => {
+            let value = deck.watch.value(now);
+            let turn = fraction(value % 60_000, 60_000);
+            timer(Icon::Stopwatch, turn, duration(value), PEACH)
+        }
+        Some(Page::Music) => Wing::new(Mark::Cover, "", Tail::Wave, MINT),
+        Some(Page::Agenda) => {
+            let start = deck.meeting.as_ref().map_or(now, |(_, t)| *t);
+            let left = start.saturating_sub(now).div_ceil(60_000);
+            let mark = Mark::Icon(Icon::Calendar);
+            Wing::new(mark, "", Tail::Text(format!("{left} min")), PEACH)
+        }
+        _ => {
+            let j = deck.jobs.visible(now)?;
+            let mark = Mark::Ring(Icon::Transfer, j.ratio());
+            Wing::new(mark, "", Tail::Text(format!("{}%", j.percent)), MINT)
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activity::{Action, Track};
+    const NOTCHES: [Size; 3] = [
+        Size { w: 104., h: 22. },
+        Size { w: 196., h: 37. },
+        Size { w: 198., h: 43. },
+    ];
+    #[test]
+    fn wings_never_cover_the_camera_nor_leave_the_shape() {
+        for (_, wing) in crate::gallery::wings() {
+            for closed in NOTCHES {
+                let side = wing.side();
+                // Room between the camera and the open panel on a 14 inch screen.
+                assert!((30.0..=86.).contains(&side), "{side} {wing:?}");
+                for n in wing.draw(closed) {
+                    let b = n.frame;
+                    let left = b.x >= EDGE - 1.5 && b.x + b.w <= side + 6.;
+                    let end = closed.w + 2. * side;
+                    let right = b.x >= closed.w + side - 6. && b.x + b.w <= end - EDGE + 1.5;
+                    assert!(left || right, "{closed:?} {b:?} {wing:?}");
+                    assert!(b.y >= 1. && b.y + b.h <= closed.h, "{closed:?} {b:?}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn padlock_hides_every_private_activity() {
+        let mut d = Deck::default();
+        d.apply(Action::Start(25), 0);
+        d.track = Some(Track {
+            playing: true,
+            ..Track::default()
+        });
+        d.session(10, true);
+        for now in [10, 400, 90_000] {
+            d.advance(now);
+            let wing = current(&d, now, true).unwrap();
+            assert!(matches!(wing.mark, Mark::Lock(_)));
+            assert_eq!((wing.tail, wing.word.as_str()), (Tail::None, ""));
+        }
+        d.session(100_000, false);
+        assert_eq!(current(&d, 100_000, true).unwrap().mark, Mark::Lock(true));
+        d.advance(101_700);
+        assert_eq!(current(&d, 101_700, true).unwrap().mark, Mark::Cover);
+    }
+    #[test]
+    fn short_news_stays_in_the_wings_and_long_news_does_not() {
+        let mut d = Deck::default();
+        let mut show = |title: &str, detail: &str, ratio| {
+            d.notice(0, title.into(), detail.into(), ratio, 1000);
+            current(&d, 0, false)
+        };
+        assert_eq!(show("Volume", "Speakers", 0.4).unwrap().word, "40%");
+        assert_eq!(
+            show("Power", "72% · Charging", 0.72).unwrap().word,
+            "Charging"
+        );
+        assert_eq!(
+            show("Power", "72% · Battery", 0.72).unwrap().word,
+            "On battery"
+        );
+        assert_eq!(show("Low battery", "9% · Battery", 0.09), None);
+        assert_eq!(show("Audio output", "Speakers", 0.4), None);
+    }
+    #[test]
+    fn a_running_clock_updates_in_place() {
+        let mut d = Deck::default();
+        d.apply(Action::Start(25), 0);
+        let a = current(&d, 0, true).unwrap();
+        let b = current(&d, 1000, true).unwrap();
+        assert!(a != b && a.same_kind(&b) && a.side() == b.side());
+        assert!(current(&d, 0, false).is_none());
+    }
+}

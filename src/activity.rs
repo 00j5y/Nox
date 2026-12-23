@@ -92,8 +92,18 @@ impl Track {
         self.position.saturating_add(delta).min(self.duration)
     }
 }
+/// The padlock beside the camera. Times are the end of each short movement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lock {
+    #[default]
+    Off,
+    Closing(u64),
+    Closed,
+    Opening(u64),
+}
 #[derive(Debug)]
 pub struct Deck {
+    pub lock: Lock,
     pub jobs: crate::jobs::Jobs,
     pub page: Page,
     pub focus: Clock,
@@ -107,6 +117,7 @@ pub struct Deck {
 impl Default for Deck {
     fn default() -> Self {
         Self {
+            lock: Lock::Off,
             jobs: Default::default(),
             page: Page::Home,
             focus: Clock::default(),
@@ -198,7 +209,29 @@ impl Deck {
             until: now.saturating_add(ms),
         });
     }
+    /// Follows the session. A second message of the same kind changes nothing.
+    pub fn session(&mut self, now: u64, locked: bool) {
+        let shut = matches!(self.lock, Lock::Closing(_) | Lock::Closed);
+        if locked && !shut {
+            self.lock = Lock::Closing(now.saturating_add(260))
+        } else if !locked && shut {
+            self.lock = Lock::Opening(now.saturating_add(1700))
+        }
+    }
     pub fn advance(&mut self, now: u64) {
+        self.lock = match self.lock {
+            Lock::Closing(end) if end <= now => Lock::Closed,
+            Lock::Opening(end) if end <= now => Lock::Off,
+            other => other,
+        };
+        if self.lock != Lock::Off
+            && self
+                .banner
+                .as_ref()
+                .is_some_and(|b| b.kind != NoticeKind::Timer)
+        {
+            self.banner = None;
+        }
         if let Some(track) = &mut self.track
             && track.playing
             && track.duration > 0
@@ -254,7 +287,12 @@ impl Deck {
                 None
             }
         });
+        let lock = match self.lock {
+            Lock::Closing(end) | Lock::Opening(end) => Some(end),
+            _ => None,
+        };
         [
+            lock,
             self.banner.as_ref().map(|b| b.until),
             self.focus
                 .running()
@@ -433,6 +471,27 @@ mod tests {
         assert_eq!(d.compact(100_000), Some(Page::Agenda));
         assert_eq!(d.deadline(105_000), Some(400_000));
         assert_eq!(d.deadline(400_000), None);
+    }
+    #[test]
+    fn padlock_closes_then_opens_once_and_hides_notices() {
+        let mut d = Deck::default();
+        d.session(0, false);
+        assert_eq!(d.lock, Lock::Off);
+        d.session(0, true);
+        d.session(100, true);
+        assert_eq!(d.deadline(100), Some(260));
+        d.advance(260);
+        assert_eq!((d.lock, d.deadline(260)), (Lock::Closed, None));
+        d.notice(300, "Volume".into(), String::new(), 0.5, 1450);
+        d.advance(300);
+        assert!(d.banner.is_none());
+        d.session(5000, false);
+        assert_eq!(d.lock, Lock::Opening(6700));
+        d.session(5100, true);
+        assert_eq!(d.lock, Lock::Closing(5360));
+        d.session(5200, false);
+        d.advance(6900);
+        assert_eq!(d.lock, Lock::Off);
     }
     #[test]
     fn wrap_and_bounds() {

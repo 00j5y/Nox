@@ -1,7 +1,7 @@
 // Offline interaction study. The SVGs come from Rust with example data only.
 const examples = [...document.querySelectorAll('main button')];
 const stage = document.querySelector('#stage');
-const pages = [1,3,4,2,8,5];
+const pages = [1,3,4,2,9,5];
 const names = ['Accueil','Focus','Chrono','Musique','Système','Agenda'];
 const nav = document.querySelector('nav');
 const note = document.querySelector('#note');

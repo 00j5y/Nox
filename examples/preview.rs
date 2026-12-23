@@ -1,7 +1,8 @@
 //! Offline design sheet. Uses the exact vector nodes and layout of the app.
 use nox::{
     Layout, Screen, Size,
-    scene::{self, Align, Face, Icon, Paint, Type},
+    scene::{self, Align, Face, Icon, Node, Paint, Type},
+    wing::Wing,
 };
 use std::fmt::Write;
 const EAR: f64 = 7.;
@@ -35,7 +36,29 @@ fn svg(index: usize, face: Option<&Face>) -> String {
         s.push_str(r##"<image class="orb" x="84" y="79" width="36" height="36" href="<!--orb-->"/><text x="130" y="97" fill="white" font-size="19" font-weight="600">Nox</text><text x="130" y="114" fill="#bababa" font-size="11">Less memory. More magic.</text></g></g></svg>"##);
         return s;
     };
-    for (i, node) in scene::draw(w, face).into_iter().enumerate() {
+    paint(&mut s, scene::draw(w, face), h, &index.to_string());
+    s.push_str("</g></g></svg>");
+    s
+}
+/// The notch at rest on a menu bar, with its two wings.
+fn rest(index: usize, wing: &Wing) -> String {
+    let closed = Size { w: 164., h: 34. };
+    let side = wing.side();
+    let (w, h) = (closed.w + 2. * side, closed.h);
+    let (l, r, b) = (7., w - 7., h - 15.);
+    let mut s = format!(
+        r##"<svg viewBox="{} 0 368 74" xmlns="http://www.w3.org/2000/svg"><rect x="-200" width="900" height="30" fill="#fff" opacity=".16"/><g class="island" style="transform-origin:{}px 0"><path d="M0 0Q{l} 0 {l} 7V{b}Q{l} {h} {} {h}H{}Q{r} {h} {r} {b}V7Q{r} 0 {w} 0Z" fill="black"/><g class="body">"##,
+        (w - 368.) / 2.,
+        w / 2.,
+        l + 15.,
+        r - 15.,
+    );
+    paint(&mut s, wing.draw(closed), h, &format!("w{index}"));
+    s.push_str("</g></g></svg>");
+    s
+}
+fn paint(s: &mut String, nodes: Vec<Node>, h: f64, index: &str) {
+    for (i, node) in nodes.into_iter().enumerate() {
         let b = node.frame;
         let x = b.x;
         let y = h - b.h - b.y;
@@ -63,6 +86,9 @@ fn svg(index: usize, face: Option<&Face>) -> String {
                 write!(s, r##"<path class="icon" transform="translate({x} {y}) scale({k})" d="{}" fill="#{fill}" stroke="#{tint}" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round"/>"##, icon.data(), icon.stroke()).unwrap();
             }
             Paint::Ring(ratio, stroke) => {
+                if ratio < 0.004 {
+                    continue;
+                }
                 let r = (b.w - stroke) / 2.;
                 let (cx, cy) = (x + b.w / 2., y + b.h / 2.);
                 write!(s, r##"<circle class="ring" cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="#{tint}" stroke-width="{stroke}" stroke-linecap="round" pathLength="100" stroke-dasharray="{} 200" transform="rotate(-90 {cx} {cy})"/>"##, ratio * 100.).unwrap();
@@ -95,8 +121,6 @@ fn svg(index: usize, face: Option<&Face>) -> String {
             }
         }
     }
-    s.push_str("</g></g></svg>");
-    s
 }
 fn main() {
     let mut cards = String::new();
@@ -107,9 +131,14 @@ fn main() {
     {
         write!(cards,r#"<button aria-label="Rejouer {name}"><span><small>{:02}</small>{name}</span><div class="wall w{}">{}</div></button>"#,i+1,i%4,svg(i, f)).unwrap();
     }
+    let mut wings = String::new();
+    for (i, (name, wing)) in nox::gallery::wings().iter().enumerate() {
+        write!(wings,r#"<button aria-label="Rejouer {name}"><span>{name}</span><div class="wall w{}">{}</div></button>"#,i%4,rest(i, wing)).unwrap();
+    }
     println!(
         "{}",
         include_str!("preview.html")
+            .replace("<!--wings-->", &wings)
             .replace("<!--cards-->", &cards)
             .replace("<!--orb-->", include_str!("orb.txt").trim())
             .replace("<!--demo-->", include_str!("try.js"))

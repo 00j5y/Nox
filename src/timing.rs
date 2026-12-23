@@ -34,6 +34,13 @@ pub fn next_update(deck: &Deck, now: u64, wall_ms: u64, display: Display) -> Opt
         match deck.compact(now) {
             Some(Page::Focus) => add(next_step(deck.focus.value(now), step)),
             Some(Page::Watch) => add(next_step(deck.watch.value(now), step)),
+            Some(Page::Agenda) => {
+                if let Some((_, start)) = &deck.meeting
+                    && *start > now
+                {
+                    add((*start - now - 1) % 60_000 + 1)
+                }
+            }
             _ => {}
         }
     }

@@ -27,6 +27,13 @@ pub enum Icon {
     Link,
     Clock,
     Spark,
+    Lock,
+    Shackle,
+    Loose,
+    Pods,
+    Buds,
+    Max,
+    Case,
 }
 /// One drawing step, absolute coordinates. The native and web renderers share it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,15 +72,36 @@ impl Icon {
         Icon::Link,
         Icon::Clock,
         Icon::Spark,
+        Icon::Lock,
+        Icon::Shackle,
+        Icon::Loose,
+        Icon::Pods,
+        Icon::Buds,
+        Icon::Max,
+        Icon::Case,
     ];
     /// Solid shapes are filled. The others are stroked with round caps.
     pub fn solid(self) -> bool {
         use Icon::*;
-        matches!(self, Play | Pause | Back | Forward | Bolt | Spark)
+        matches!(
+            self,
+            Play | Pause | Back | Forward | Bolt | Spark | Lock | Pods | Buds
+        )
     }
     /// Line width on the grid. Solid shapes keep a thin one for soft corners.
     pub fn stroke(self) -> f64 {
         if self.solid() { 1.6 } else { 2.1 }
+    }
+    /// System symbol that shows the real product. Nox draws its own when absent.
+    pub fn symbol(self) -> Option<&'static str> {
+        Some(match self {
+            Icon::Pods => "airpods",
+            Icon::Buds => "airpodspro",
+            Icon::Max => "airpodsmax",
+            Icon::Headphones => "headphones",
+            Icon::Case => "airpodspro.chargingcase.wireless.fill",
+            _ => return None,
+        })
     }
     /// Path data limited to absolute M, L, Q, C and Z.
     pub fn data(self) -> &'static str {
@@ -138,6 +166,25 @@ impl Icon {
                 "M21 12 C21 16.97 16.97 21 12 21 C7.03 21 3 16.97 3 12 C3 7.03 7.03 3 12 3 C16.97 3 21 7.03 21 12 Z M12 7 L12 12.3 L15.5 14.4"
             }
             Icon::Spark => "M12 3 Q13 11 21 12 Q13 13 12 21 Q11 13 3 12 Q11 11 12 3 Z",
+            Icon::Lock => {
+                "M8 10.8 L16 10.8 Q19 10.8 19 13.8 L19 17.8 Q19 20.8 16 20.8 L8 20.8 Q5 20.8 5 17.8 L5 13.8 Q5 10.8 8 10.8 Z"
+            }
+            Icon::Shackle => {
+                "M8 10.6 L8 7.6 C8 5.4 9.8 3.6 12 3.6 C14.2 3.6 16 5.4 16 7.6 L16 10.6"
+            }
+            Icon::Loose => "M8 10.6 L8 5.8 C8 3.4 9.8 2 12 2 C14.2 2 16 3.4 16 5.8 L16 6.6",
+            Icon::Pods => {
+                "M7 3.6 C9.6 3.6 10.6 5.4 10.6 7.6 L10.6 19.2 Q10.6 20.4 9.5 20.4 Q8.4 20.4 8.4 19.2 L8.4 11.2 C5.4 12 3.4 10.2 3.4 7.6 C3.4 5.2 5 3.6 7 3.6 Z M17 3.6 C14.4 3.6 13.4 5.4 13.4 7.6 L13.4 19.2 Q13.4 20.4 14.5 20.4 Q15.6 20.4 15.6 19.2 L15.6 11.2 C18.6 12 20.6 10.2 20.6 7.6 C20.6 5.2 19 3.6 17 3.6 Z"
+            }
+            Icon::Buds => {
+                "M7.9 4.2 C9.9 4.2 10.6 5.6 10.6 7.4 L10.6 18.4 Q10.6 19.6 9.5 19.6 Q8.4 19.6 8.4 18.4 L8.4 11.4 Q6.2 11.2 5.8 9 Q5.2 4.6 7.9 4.2 Z M3.7 6.8 Q3 7 3 8.6 Q3.1 10.4 4 10.6 M16.1 4.2 C14.1 4.2 13.4 5.6 13.4 7.4 L13.4 18.4 Q13.4 19.6 14.5 19.6 Q15.6 19.6 15.6 18.4 L15.6 11.4 Q17.8 11.2 18.2 9 Q18.8 4.6 16.1 4.2 Z M20.3 6.8 Q21 7 21 8.6 Q20.9 10.4 20 10.6"
+            }
+            Icon::Max => {
+                "M5.6 12.4 L5.6 9.6 C5.6 5.8 8.4 3.4 12 3.4 C15.6 3.4 18.4 5.8 18.4 9.6 L18.4 12.4 M5.4 12.4 L5.8 12.4 Q8.2 12.4 8.2 14.8 L8.2 18.2 Q8.2 20.6 5.8 20.6 L5.4 20.6 Q3 20.6 3 18.2 L3 14.8 Q3 12.4 5.4 12.4 Z M18.2 12.4 L18.6 12.4 Q21 12.4 21 14.8 L21 18.2 Q21 20.6 18.6 20.6 L18.2 20.6 Q15.8 20.6 15.8 18.2 L15.8 14.8 Q15.8 12.4 18.2 12.4 Z"
+            }
+            Icon::Case => {
+                "M8.2 5.6 L15.8 5.6 Q20.8 5.6 20.8 10.6 L20.8 13.8 Q20.8 18.8 15.8 18.8 L8.2 18.8 Q3.2 18.8 3.2 13.8 L3.2 10.6 Q3.2 5.6 8.2 5.6 Z M3.4 10.6 L20.6 10.6 M12 13.6 L12 13.8"
+            }
         }
     }
     pub fn steps(self) -> impl Iterator<Item = Step> {

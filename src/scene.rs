@@ -1,6 +1,9 @@
 //! Shared drawing and hit geometry. Coordinates are points from the lower left.
-use crate::activity::{Action, Page};
 pub use crate::icon::Icon;
+use crate::{
+    activity::{Action, Page},
+    pods::Pods,
+};
 pub const INK: &str = "FFFFFF";
 pub const DIM: &str = "A3A3AF";
 pub const GLOW: &str = "C6B2FF";
@@ -9,8 +12,8 @@ pub const PEACH: &str = "FFB88C";
 /// Raised surfaces, then the empty part of a gauge.
 const TILE: &str = "18181E";
 const KEY: &str = "212128";
-const TRACK: &str = "2B2B34";
-const FAINT: &str = "7C7C88";
+pub(crate) const TRACK: &str = "2B2B34";
+pub(crate) const FAINT: &str = "7C7C88";
 /// Text and icons over an accent.
 const NIGHT: &str = "14121C";
 pub const LANE: f64 = 152.;
@@ -27,7 +30,7 @@ pub const HERO: Box2 = Box2 {
 const COLUMN: f64 = 96.;
 
 /// Darker companion of an accent, for gradients.
-fn depth(accent: &str) -> &'static str {
+pub(crate) fn depth(accent: &str) -> &'static str {
     match accent {
         MINT => "3FB79C",
         PEACH => "F0835C",
@@ -148,6 +151,21 @@ impl Face {
         face.icon = icon;
         face
     }
+    /// Earphones that arrive or leave, with one ring for each level.
+    pub fn pods(pods: &Pods, here: bool) -> Self {
+        let mut face = Self::alert(
+            &pods.name,
+            if here { "Connected" } else { "Disconnected" },
+            0.,
+        );
+        face.icon = pods.icon();
+        if here {
+            face.stats = pods.levels();
+        } else {
+            face.color = GLOW;
+        }
+        face
+    }
     /// Only quantities get a gauge, never a yes or no.
     fn level(&self) -> bool {
         use Icon::*;
@@ -211,21 +229,29 @@ pub struct Node {
     pub paint: Paint,
     pub color: &'static str,
 }
-fn shape(x: f64, y: f64, w: f64, h: f64, paint: Paint, color: &'static str) -> Node {
+pub(crate) fn shape(x: f64, y: f64, w: f64, h: f64, paint: Paint, color: &'static str) -> Node {
     Node {
         frame: Box2 { x, y, w, h },
         paint,
         color,
     }
 }
-fn pill(x: f64, y: f64, w: f64, h: f64, color: &'static str) -> Node {
+pub(crate) fn pill(x: f64, y: f64, w: f64, h: f64, color: &'static str) -> Node {
     shape(x, y, w, h, Paint::Pill(h.min(w) / 2.), color)
 }
-fn icon(cx: f64, cy: f64, side: f64, icon: Icon, color: &'static str) -> Node {
+pub(crate) fn icon(cx: f64, cy: f64, side: f64, icon: Icon, color: &'static str) -> Node {
     let half = side / 2.;
     shape(cx - half, cy - half, side, side, Paint::Icon(icon), color)
 }
-fn gauge(n: &mut Vec<Node>, x: f64, y: f64, w: f64, h: f64, ratio: f64, color: &'static str) {
+pub(crate) fn gauge(
+    n: &mut Vec<Node>,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    ratio: f64,
+    color: &'static str,
+) {
     n.push(pill(x, y, w, h, TRACK));
     n.push(shape(x, y, (w * ratio).max(0.01), h, Paint::Level, color));
 }
@@ -233,14 +259,14 @@ fn ring(n: &mut Vec<Node>, b: &Box2, stroke: f64, ratio: f64, color: &'static st
     n.push(shape(b.x, b.y, b.w, b.h, Paint::Ring(1., stroke), TRACK));
     n.push(shape(b.x, b.y, b.w, b.h, Paint::Ring(ratio, stroke), color));
 }
-struct Font(f64, Align, Type);
+pub(crate) struct Font(pub f64, pub Align, pub Type);
 const fn left(pt: f64, kind: Type) -> Font {
     Font(pt, Align::Left, kind)
 }
 const fn center(pt: f64, kind: Type) -> Font {
     Font(pt, Align::Center, kind)
 }
-fn text(x: f64, y: f64, w: f64, value: &str, font: Font, color: &'static str) -> Node {
+pub(crate) fn text(x: f64, y: f64, w: f64, value: &str, font: Font, color: &'static str) -> Node {
     let mut t = value
         .chars()
         .filter(|c| !c.is_control())
@@ -254,7 +280,7 @@ fn text(x: f64, y: f64, w: f64, value: &str, font: Font, color: &'static str) ->
     shape(x, y, w, h, Paint::Text(t, pt, align, kind), color)
 }
 /// Rough advance of a short Latin label, only to centre an icon beside it.
-fn advance(value: &str, pt: f64) -> f64 {
+pub(crate) fn advance(value: &str, pt: f64) -> f64 {
     value
         .chars()
         .map(|c| match c {
@@ -520,7 +546,8 @@ fn alert(n: &mut Vec<Node>, width: f64, face: &Face) {
     n.push(shape(EDGE, y, 38., 38., Paint::Pill(12.), shade(c)));
     n.push(icon(EDGE + 19., y + 19., 21., face.icon, c));
     let x = EDGE + 50.;
-    let side = if level { 62. } else { 0. };
+    let rings = face.stats.len().min(3) as f64;
+    let side = if level { 62. } else { rings * 42. };
     let w = width - EDGE - x - side;
     n.push(text(
         x,
@@ -531,6 +558,20 @@ fn alert(n: &mut Vec<Node>, width: f64, face: &Face) {
         INK,
     ));
     n.push(text(x, y + 1., w, &face.detail, left(12., Type::Body), DIM));
+    for (i, s) in face.stats.iter().take(3).enumerate() {
+        let r = Box2 {
+            x: width - EDGE - (rings - i as f64) * 42. + 6.,
+            y: LANE - 53.,
+            w: 36.,
+            h: 36.,
+        };
+        ring(n, &r, 3.6, s.ratio, s.color);
+        let value = s.value.trim_end_matches('%');
+        let digits = center(12., Type::Digits);
+        n.push(text(r.x, r.y + 9.5, r.w, value, digits, INK));
+        let label = center(8.5, Type::Strong);
+        n.push(text(r.x, r.y - 14., r.w, s.label, label, DIM));
+    }
     if level {
         n.push(text(
             width - EDGE - 64.,
@@ -560,29 +601,38 @@ fn clock(n: &mut Vec<Node>, width: f64, face: &Face) {
         left(43., Type::Digits),
         INK,
     ));
-    let battery = face.stats.first().filter(|_| width >= 350.);
+    // The Mac, then earphones while they are connected.
+    let rings = &face.stats[..face.stats.len().min(if width >= 350. { 2 } else { 0 })];
+    let d = if rings.len() == 2 { 40. } else { 46. };
     let x = EDGE + 142.;
-    let side = if battery.is_some() { 56. } else { 0. };
+    let side = rings.len() as f64 * (d + 7.);
     let w = width - EDGE - x - side;
     n.push(pill(x - 14., 71., 1.5, 35., TRACK));
     let (day, date) = face.detail.split_once(", ").unwrap_or((&face.detail, ""));
-    n.push(text(x, 88., w, day, left(15., Type::Strong), INK));
-    n.push(text(x, 70., w, date, left(12.5, Type::Body), DIM));
-    if let Some(b) = battery {
+    let day_pt = if rings.len() == 2 { 14. } else { 15. };
+    n.push(text(x, 88., w, day, left(day_pt, Type::Strong), INK));
+    n.push(text(x, 70., w, date, left(day_pt - 2.5, Type::Body), DIM));
+    for (i, b) in rings.iter().enumerate() {
         let r = Box2 {
-            x: width - EDGE - 46.,
-            y: 65.,
-            w: 46.,
-            h: 46.,
+            x: width - EDGE - (rings.len() - i) as f64 * (d + 7.) + 7.,
+            y: 88. - d / 2.,
+            w: d,
+            h: d,
         };
         ring(n, &r, 4., b.ratio, b.color);
-        n.push(icon(r.x + 23., r.y + 31., 13., b.icon, b.color));
+        n.push(icon(
+            r.x + d / 2.,
+            r.y + d * 0.67,
+            d * 0.29,
+            b.icon,
+            b.color,
+        ));
         n.push(text(
             r.x,
-            r.y + 8.,
+            r.y + d * 0.16,
             r.w,
             b.value.trim_end_matches('%'),
-            center(12.5, Type::Digits),
+            center(d * 0.265, Type::Digits),
             INK,
         ));
     }

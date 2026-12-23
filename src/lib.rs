@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod files;
 pub mod icon;
+pub mod pods;
 pub mod scene;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size {
@@ -106,6 +107,8 @@ pub enum Event {
     Exit,
     Timeout,
     ReduceMotion,
+    /// The session locks. Nothing private stays on screen.
+    Lock,
 }
 
 impl State {
@@ -113,6 +116,7 @@ impl State {
         use Event::*;
         use State::*;
         match (self, event) {
+            (_, Lock) => Closed,
             (_, DragEnter) => Dragging,
             (Dragging, DragExit) => Leaving,
             (Closed, Launch) => Intro,
@@ -258,3 +262,4 @@ pub mod jobs;
 pub mod media;
 pub mod signals;
 pub mod timing;
+pub mod wing;

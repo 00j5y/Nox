@@ -1,8 +1,69 @@
 //! Synthetic fixtures for design checks. No system data.
 use crate::{
-    activity::Page,
+    activity::{Action, Deck, Page, Track},
+    pods::Pods,
     scene::{Face, GLOW, Icon, MINT, PEACH, Stat},
+    wing::{self, Wing},
 };
+/// Invented levels. No real device.
+fn pods() -> Pods {
+    Pods {
+        name: "AirPods Pro".into(),
+        product: 0x2024,
+        apple: true,
+        left: Some(82),
+        right: Some(79),
+        case: Some(18),
+        main: None,
+    }
+}
+/// Every kind of resting notch, driven by the real activity queue.
+pub fn wings() -> Vec<(&'static str, Wing)> {
+    let mut list = Vec::new();
+    let mut add = |name, set: &dyn Fn(&mut Deck)| {
+        let mut deck = Deck::default();
+        set(&mut deck);
+        list.extend(wing::current(&deck, 508_000, true).map(|w| (name, w)))
+    };
+    let play = |d: &mut Deck| {
+        d.track = Some(Track {
+            playing: true,
+            ..Track::default()
+        })
+    };
+    let notice = |d: &mut Deck, title: &str, detail: &str, ratio| {
+        d.notice(508_000, title.into(), detail.into(), ratio, 1000)
+    };
+    add("Verrouillé", &|d| {
+        d.session(0, true);
+        d.advance(500);
+    });
+    add("Déverrouillé", &|d| {
+        d.session(0, true);
+        d.session(508_000, false)
+    });
+    add("Musique", &play);
+    add("Concentration", &|d| d.apply(Action::Start(25), 0));
+    add("Musique et minuteur", &|d| {
+        d.apply(Action::Start(25), 0);
+        play(d)
+    });
+    add("Chronomètre", &|d| {
+        d.apply(Action::Select(Page::Watch), 0);
+        d.apply(Action::Main, 340_000)
+    });
+    add("Bientôt", &|d| {
+        d.meeting = Some(("Design review".into(), 748_000))
+    });
+    add("Volume", &|d| notice(d, "Volume", "Speakers", 0.68));
+    add("Muet", &|d| notice(d, "Muted", "Speakers", 0.));
+    add("En charge", &|d| notice(d, "Power", "72% · Charging", 0.72));
+    add("Chargé", &|d| notice(d, "Power", "100% · Plugged in", 1.));
+    add("Sur batterie", &|d| {
+        notice(d, "Power", "18% · Battery", 0.18)
+    });
+    list
+}
 pub fn scenes() -> Vec<(&'static str, Face)> {
     let with = |mut f: Face, a: &str, b: &str| {
         f.pair = Some((a.into(), b.into()));
@@ -17,6 +78,7 @@ pub fn scenes() -> Vec<(&'static str, Face)> {
         GLOW,
     );
     home.stats = vec![Stat::battery(72, false)];
+    home.stats.extend(pods().summary());
     let mut system = Face::new(
         Page::System,
         "CPU 24%",
@@ -116,7 +178,11 @@ pub fn scenes() -> Vec<(&'static str, Face)> {
                 1.,
             ),
         ),
-        ("Volume", Face::alert("Volume", "AirPods Pro", 0.68)),
+        ("AirPods", Face::pods(&pods(), true)),
+        (
+            "Batterie faible",
+            Face::alert("Low battery", "9% · Battery", 0.09),
+        ),
         ("Système", system),
         ("Transfert", task),
         (
