@@ -233,4 +233,5 @@ mod tests {
         assert_eq!(s.next(Exit).next(Timeout).delay_ms(), None);
     }
 }
+pub mod agenda;
 pub mod signals;

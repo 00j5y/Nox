@@ -193,6 +193,11 @@ impl Delegate {
         let t = now();
         let data = self.ivars();
         let mut deck = data.deck.borrow_mut();
+        if (deck.page, a) == (Page::Agenda, Action::Main) {
+            drop(deck);
+            calendar::show(self.mtm());
+            return;
+        }
         if matches!(a, Action::Seek(_)) {
             return;
         }
@@ -228,6 +233,7 @@ impl Delegate {
             )
         };
         let mut deck = data.deck.borrow_mut();
+        deck.meeting = calendar::next_event().map(|(title, s)| (title, s.saturating_mul(1000)));
         deck.advance(t);
         let mut deadline = deck.deadline(t);
         let value = badge(&deck, t);

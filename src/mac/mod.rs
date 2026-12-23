@@ -9,6 +9,7 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_quartz_core::*;
 use std::cell::{Cell, OnceCell, RefCell};
+mod calendar;
 mod clipboard;
 mod controller;
 mod monitor;
@@ -277,6 +278,8 @@ define_class!(
             match item.tag(){
                 0 => clipboard::show(self.mtm()),
                 1 => clipboard::disable(),
+                2 => calendar::show(self.mtm()),
+                3 => calendar::disable(),
                 _=>{}
             }
         }
@@ -370,6 +373,7 @@ impl Delegate {
                 (2, "Stopwatch", "3"),
                 (3, "Music", "4"),
                 (4, "System", "5"),
+                (5, "Agenda", "6"),
                 (6, "Previous / Reset", ""),
                 (7, "Start / Pause", ""),
                 (8, "Next / +1 minute", ""),
@@ -386,7 +390,12 @@ impl Delegate {
                 item.setTarget(Some(self));
             }
             menu.addItem(&NSMenuItem::separatorItem(mtm));
-            for (tag, title) in [(0, "Clipboard…"), (1, "Clear & disable clipboard")] {
+            for (tag, title) in [
+                (0, "Clipboard…"),
+                (1, "Clear & disable clipboard"),
+                (2, "Calendar…"),
+                (3, "Clear & disable calendar"),
+            ] {
                 let item = menu.addItemWithTitle_action_keyEquivalent(
                     &NSString::from_str(title),
                     Some(sel!(noxTool:)),

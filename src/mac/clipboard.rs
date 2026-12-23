@@ -1,5 +1,5 @@
 //! Opt-in, manual clipboard history. No process-wide monitor, persistence or file I/O.
-//! The policy and eviction tests also run with rustc --test on a non-Apple host.
+//! The policy tests also run on a non-Apple host: rustc --edition 2024 --test clipboard.rs
 mod model {
     use std::time::{Duration, SystemTime};
 
@@ -148,10 +148,33 @@ mod model {
     }
 
     #[derive(PartialEq)]
+    pub struct FileRef {
+        pub url: String,
+        pub name: String,
+    }
+
+    impl FileRef {
+        pub fn opaque(url: &str) -> bool {
+            url.starts_with("file:///.file/id=")
+        }
+
+        // Finder may supply an opaque file ID. Use its text label instead of resolving the path.
+        pub fn new(url: String, label: Option<String>) -> Outcome<Self> {
+            let mut name = file_name(&url)?;
+            if Self::opaque(&url) {
+                name = label
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| "Unnamed file".to_owned());
+            }
+            Ok(Self { url, name })
+        }
+    }
+
+    #[derive(PartialEq)]
     pub enum Clip {
         Text(String),
         Image(&'static str, Vec<u8>),
-        Files(Vec<String>),
+        Files(Vec<FileRef>),
     }
 
     impl Clip {
@@ -159,7 +182,7 @@ mod model {
             match self {
                 Self::Text(t) => t.len(),
                 Self::Image(_, data) => data.len(),
-                Self::Files(urls) => urls.iter().map(String::len).sum(),
+                Self::Files(files) => files.iter().map(|f| f.url.len() + f.name.len()).sum(),
             }
         }
 
@@ -171,9 +194,9 @@ mod model {
                 Self::Image("TIFF", b) if b.starts_with(b"II*\0") || b.starts_with(b"MM\0*") => {
                     Ok(())
                 }
-                Self::Files(urls) if (1..=MAX_FILES).contains(&urls.len()) => {
-                    for url in urls {
-                        file_name(url)?;
+                Self::Files(files) if (1..=MAX_FILES).contains(&files.len()) => {
+                    for file in files {
+                        file_name(&file.url)?;
                     }
                     Ok(())
                 }
@@ -186,11 +209,9 @@ mod model {
                 || match self {
                     Self::Text(value) => value.to_lowercase().contains(lower),
                     Self::Image(kind, _) => format!("image {kind}").to_lowercase().contains(lower),
-                    Self::Files(urls) => {
+                    Self::Files(files) => {
                         "files".contains(lower)
-                            || urls.iter().any(|u| {
-                                file_name(u).is_ok_and(|name| name.to_lowercase().contains(lower))
-                            })
+                            || files.iter().any(|f| f.name.to_lowercase().contains(lower))
                     }
                 }
         }
@@ -201,10 +222,10 @@ mod model {
                 Self::Image(kind, data) => {
                     format!("{kind} image · {} KiB", data.len().div_ceil(1024))
                 }
-                Self::Files(urls) => format!(
+                Self::Files(files) => format!(
                     "{} · {}",
-                    urls.len(),
-                    file_name(&urls[0]).unwrap_or_default()
+                    files.len(),
+                    files.first().map_or("", |f| &f.name)
                 ),
             };
             value
@@ -459,7 +480,7 @@ mod native {
         let (first, types) = &batch[0];
         let has = |uti: &str| types.iter().any(|name| name == uti);
         let clip = if has(FILE) {
-            let mut urls = Vec::new();
+            let mut files = Vec::new();
             for (item, types) in &batch {
                 if cancelled.get() || board.changeCount() != change {
                     return Err(CHANGED);
@@ -470,9 +491,17 @@ mod native {
                 let s = item
                     .stringForType(&NSString::from_str(FILE))
                     .ok_or(UNAVAILABLE)?;
-                urls.push(bounded(&s, MAX_URL)?);
+                let url = bounded(&s, MAX_URL)?;
+                let label = if FileRef::opaque(&url) && types.iter().any(|name| name == TEXT) {
+                    item.stringForType(&NSString::from_str(TEXT))
+                        .map(|s| bounded(&s, MAX_FILTER))
+                        .transpose()?
+                } else {
+                    None
+                };
+                files.push(FileRef::new(url, label)?);
             }
-            Clip::Files(urls)
+            Clip::Files(files)
         } else if batch.len() != 1 {
             return Err(UNSUPPORTED);
         } else if has(PNG) || has(TIFF) {
@@ -529,11 +558,13 @@ mod native {
                 let ok = item.setData_forType(&NSData::with_bytes(data), &NSString::from_str(uti));
                 add(item, ok)?;
             }
-            Clip::Files(urls) => {
-                for url in urls {
+            Clip::Files(files) => {
+                for file in files {
                     let item = NSPasteboardItem::new();
-                    let ok =
-                        item.setString_forType(&NSString::from_str(url), &NSString::from_str(FILE));
+                    let ok = item.setString_forType(
+                        &NSString::from_str(&file.url),
+                        &NSString::from_str(FILE),
+                    );
                     add(item, ok)?;
                 }
             }
@@ -659,6 +690,18 @@ mod native {
                 ui.query.setTarget(Some(&controller));
                 ui.query.setAction(Some(sel!(noxClipboardAction:)));
             }
+            // Delayed selectors pause during sleep, so expire again on wake.
+            // SAFETY: the selector takes one nullable object. disable() removes the observer.
+            unsafe {
+                NSWorkspace::sharedWorkspace()
+                    .notificationCenter()
+                    .addObserver_selector_name_object(
+                        &controller,
+                        sel!(noxClipboardExpiry:),
+                        Some(NSWorkspaceDidWakeNotification),
+                        None,
+                    );
+            }
             WINDOW.with(|slot| slot.replace(Some(controller.clone())));
             controller
         });
@@ -673,8 +716,13 @@ mod native {
             let state = controller.ivars();
             state.cancelled.set(true);
             state.history.borrow_mut().disable();
-            // SAFETY: only this owner's one-shot expiry uses delayed selectors.
-            unsafe { NSObject::cancelPreviousPerformRequestsWithTarget(&controller) };
+            // SAFETY: only this owner's expiry uses delayed selectors and the wake observer.
+            unsafe {
+                NSObject::cancelPreviousPerformRequestsWithTarget(&controller);
+                NSWorkspace::sharedWorkspace()
+                    .notificationCenter()
+                    .removeObserver(&controller);
+            }
             let ui = &state.ui;
             ui.panel.setDelegate(None);
             ui.panel.orderOut(None);
@@ -1063,5 +1111,216 @@ mod native {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model::*;
+    use std::time::{Duration, SystemTime};
+
+    fn on() -> History {
+        let mut h = History::default();
+        h.enabled = true;
+        h
+    }
+
+    fn text(s: &str) -> Clip {
+        Clip::Text(s.to_owned())
+    }
+
+    fn limits(count: usize, bytes: usize) -> Limits {
+        Limits {
+            count,
+            bytes,
+            age: Duration::from_secs(60),
+        }
+    }
+
+    fn texts(h: &History) -> Vec<String> {
+        h.entries.iter().map(|e| e.clip.preview()).collect()
+    }
+
+    #[test]
+    fn off_by_default_and_never_reads() {
+        let mut h = History::default();
+        assert!(!h.enabled);
+        let result = read_if_enabled(h.enabled, || panic!("clipboard read while off"));
+        assert!(result.is_err_and(|e| e == OFF));
+        assert_eq!(h.capture(text("x"), SystemTime::now()), Err(OFF));
+        assert!(h.entries.is_empty());
+    }
+
+    #[test]
+    fn disable_erases_everything_including_pins() {
+        let mut h = on();
+        h.capture(text("a"), SystemTime::now()).unwrap();
+        h.entries[0].pinned = true;
+        h.disable();
+        assert!(!h.enabled && h.entries.is_empty() && h.entries.capacity() == 0);
+    }
+
+    #[test]
+    fn password_managers_and_custom_apps_are_excluded() {
+        for id in [
+            "com.apple.Passwords",
+            "com.1password.1password",
+            "com.bitwarden.desktop.helper",
+        ] {
+            assert_eq!(check_app(id, ""), Err(EXCLUDED), "{id}");
+        }
+        let extra = " com.example.bank , org.demo";
+        assert_eq!(check_app("COM.example.Bank", extra), Err(EXCLUDED));
+        assert_eq!(check_app("org.demo.agent", extra), Err(EXCLUDED));
+        assert_eq!(check_app("org.demolition", extra), Ok(()));
+        // A typo must not silently drop the filter.
+        assert_eq!(check_app("org.other", "org.demo,,"), Err(INVALID));
+        assert_eq!(check_app("org.other", "org demo"), Err(INVALID));
+        assert!(check_app("", "").is_err());
+    }
+
+    #[test]
+    fn source_tags_fail_closed() {
+        let app = "com.example.editor";
+        assert_eq!(check_source(None, app, false, ""), Err(UNKNOWN));
+        assert_eq!(check_source(None, app, true, ""), Ok(()));
+        assert_eq!(check_source(Some(app), app, false, ""), Ok(()));
+        assert!(check_source(Some("com.other"), app, true, "").is_err());
+        let vault = Some("com.bitwarden.desktop");
+        assert_eq!(check_source(vault, app, true, ""), Err(EXCLUDED));
+    }
+
+    #[test]
+    fn protected_types_are_refused_in_any_case() {
+        for name in [
+            "org.nspasteboard.ConcealedType",
+            "org.nspasteboard.TransientType",
+            "org.nspasteboard.AutoGeneratedType",
+            "com.agilebits.onepassword",
+            "com.apple.is-remote-clipboard",
+        ] {
+            assert_eq!(check_type(name), Err(PROTECTED), "{name}");
+        }
+        assert_eq!(check_type("public.utf8-plain-text"), Ok(()));
+    }
+
+    #[test]
+    fn file_references_are_local_and_well_formed() {
+        assert_eq!(
+            file_name("file:///Users/a/My%20Doc.pdf").unwrap(),
+            "My Doc.pdf"
+        );
+        assert_eq!(file_name("file:///Users/a/Folder/").unwrap(), "Folder");
+        for bad in [
+            "https://example.com/a",
+            "file://server/share",
+            "file:////server/share",
+            "file:///",
+            "file:///a%2Fb",
+            "file:///a%00b",
+            "file:///a%zz",
+            "file:///a%2",
+            "file:///a?b",
+        ] {
+            assert!(file_name(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn finder_ids_use_the_label() {
+        let id = || "file:///.file/id=6571367.42".to_owned();
+        let clip = Clip::Files(vec![
+            FileRef::new(id(), Some("Budget.xlsx".into())).unwrap(),
+        ]);
+        assert!(clip.matches("budget") && !clip.matches("6571367"));
+        assert_eq!(clip.preview(), "1 · Budget.xlsx");
+        assert_eq!(FileRef::new(id(), None).unwrap().name, "Unnamed file");
+        // A label never hides the name of an ordinary path.
+        let plain = FileRef::new("file:///a/real.txt".into(), Some("fake.txt".into()));
+        assert_eq!(plain.unwrap().name, "real.txt");
+    }
+
+    #[test]
+    fn content_is_validated() {
+        let now = SystemTime::now();
+        let mut h = on();
+        assert!(h.capture(text(""), now).is_err());
+        assert!(h.capture(text(&"a".repeat(MAX_TEXT + 1)), now).is_err());
+        assert!(
+            h.capture(Clip::Image("PNG", b"GIF89a".to_vec()), now)
+                .is_err()
+        );
+        assert!(h.capture(Clip::Files(vec![]), now).is_err());
+        assert!(h.entries.is_empty());
+        let png = b"\x89PNG\r\n\x1a\n".to_vec();
+        h.capture(Clip::Image("PNG", png), now).unwrap();
+        assert!(h.entries[0].clip.matches("png"));
+    }
+
+    #[test]
+    fn eviction_drops_oldest_and_keeps_pins() {
+        let now = SystemTime::now();
+        let mut h = on();
+        h.limits = limits(3, MIB);
+        for s in ["a", "b", "c"] {
+            h.capture(text(s), now).unwrap();
+        }
+        h.entries[2].pinned = true;
+        h.capture(text("d"), now).unwrap();
+        assert_eq!(texts(&h), ["d", "c", "a"]);
+        h.limits.bytes = 4;
+        h.capture(text("ee"), now).unwrap();
+        assert_eq!(texts(&h), ["ee", "d", "a"]);
+        assert!(h.bytes() <= 4);
+    }
+
+    #[test]
+    fn full_pins_refuse_without_losing_anything() {
+        let now = SystemTime::now();
+        let mut h = on();
+        h.limits = limits(2, MIB);
+        h.capture(text("a"), now).unwrap();
+        h.capture(text("b"), now).unwrap();
+        h.entries.iter_mut().for_each(|e| e.pinned = true);
+        assert_eq!(h.capture(text("c"), now), Err(FULL));
+        assert_eq!(h.resize(limits(1, MIB), now), Err(FULL));
+        assert_eq!((texts(&h).len(), h.limits.count), (2, 2));
+    }
+
+    #[test]
+    fn duplicates_move_up_and_stay_pinned() {
+        let now = SystemTime::now();
+        let mut h = on();
+        h.capture(text("a"), now).unwrap();
+        h.entries[0].pinned = true;
+        h.capture(text("b"), now).unwrap();
+        h.capture(text("a"), now).unwrap();
+        assert_eq!(texts(&h), ["a", "b"]);
+        assert!(h.entries[0].pinned);
+    }
+
+    #[test]
+    fn expiry_covers_pins_and_clock_rollback() {
+        let now = SystemTime::now();
+        let mut h = on();
+        h.limits = limits(5, MIB);
+        h.capture(text("a"), now).unwrap();
+        h.entries[0].pinned = true;
+        let later = now + Duration::from_secs(20);
+        h.capture(text("b"), later).unwrap();
+        assert_eq!(h.expire(later), Some(Duration::from_secs(40)));
+        assert_eq!(
+            h.expire(now + Duration::from_secs(60)),
+            Some(Duration::from_secs(20))
+        );
+        assert_eq!(texts(&h), ["b"]);
+        assert_eq!(h.expire(now), None);
+        assert!(h.entries.is_empty());
+    }
+
+    #[test]
+    fn previews_are_short_and_hide_control_characters() {
+        let p = text(&format!("a\n\u{202e}b{}", "z".repeat(99))).preview();
+        assert!(p.starts_with("a  bz") && p.chars().count() == 55);
     }
 }
