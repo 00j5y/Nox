@@ -27,8 +27,8 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked --all-features
           scripts/build-mac.sh
-          xcrun clang -Wall -Wextra -Werror -O2 benchmarks/sample.c -o target/nox-sample
-          target/nox-sample "$$" 1 1
+          python3 -m unittest discover -s benchmarks/tests
+          scripts/measure-mac.sh dist/local.*/Nox.app smoke
       - name: Export synthetic Core Animation scenes
         run: |
           cargo run --locked --features gallery -- --render-gallery
