@@ -1,0 +1,332 @@
+use nox::{Event, Layout, Screen, Size, State};
+use objc2::{
+    AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send,
+    rc::{Retained, autoreleasepool},
+    runtime::{AnyObject, ProtocolObject},
+    sel,
+};
+use objc2_app_kit::*;
+use objc2_foundation::*;
+use objc2_quartz_core::*;
+use std::cell::{Cell, OnceCell, RefCell};
+mod surface;
+use surface::Surface;
+
+fn motion_reduced() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+fn geometry(screen: &NSScreen, virtual_notch: bool) -> Option<Layout> {
+    let f = screen.frame();
+    let left = screen.auxiliaryTopLeftArea();
+    let right = screen.auxiliaryTopRightArea();
+    Screen {
+        x: f.origin.x,
+        top: f.origin.y + f.size.height,
+        size: Size {
+            w: f.size.width,
+            h: f.size.height,
+        },
+        inset: screen.safeAreaInsets().top,
+        gap: (left.size.width > 0. && right.size.width > 0.)
+            .then_some((left.origin.x + left.size.width, right.origin.x)),
+        scale: screen.backingScaleFactor(),
+    }
+    .layout(virtual_notch)
+}
+
+struct IslandData {
+    panel: Retained<NSPanel>,
+    surface: Surface,
+    layout: Layout,
+    state: Cell<State>,
+    retired: Cell<bool>,
+    area: OnceCell<Retained<NSTrackingArea>>,
+}
+
+define_class!(
+    // SAFETY: AppKit delivers tracking and delayed selectors on the main thread.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = IslandData]
+    struct Island;
+    unsafe impl NSObjectProtocol for Island {}
+    impl Island{
+        #[unsafe(method(mouseEntered:))]
+        fn enter(&self,_event:&NSEvent){self.send(Event::Enter)}
+        #[unsafe(method(mouseExited:))]
+        fn exit(&self,_event:&NSEvent){self.send(Event::Exit)}
+        #[unsafe(method(noxTimeout:))]
+        fn timeout(&self,_sender:Option<&AnyObject>){self.send(Event::Timeout)}
+        #[unsafe(method(noxTrim:))]
+        fn trim(&self,_sender:Option<&AnyObject>){
+            let d=self.ivars();
+            if !d.retired.get() && !d.state.get().expanded(){d.resize(false)}
+        }
+    }
+);
+
+fn rect(l: Layout, size: Size) -> NSRect {
+    NSRect::new(
+        NSPoint::new(l.center - size.w / 2., l.top - size.h),
+        NSSize::new(size.w, size.h),
+    )
+}
+
+impl IslandData {
+    fn resize(&self, open: bool) {
+        let size = if open {
+            self.layout.open
+        } else {
+            self.layout.closed
+        };
+        self.panel.setFrame_display(rect(self.layout, size), true);
+        self.surface.place(size);
+    }
+}
+
+impl Island {
+    fn new(mtm: MainThreadMarker, layout: Layout, scale: f64) -> Retained<Self> {
+        let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+            NSPanel::alloc(mtm),
+            rect(layout, layout.closed),
+            NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
+            NSBackingStoreType::Buffered,
+            false,
+        );
+        // SAFETY: Island owns the panel for its whole lifetime.
+        unsafe { panel.setReleasedWhenClosed(false) };
+        panel.setOpaque(false);
+        panel.setBackgroundColor(Some(&NSColor::clearColor()));
+        panel.setHasShadow(false);
+        panel.setMovable(false);
+        panel.setHidesOnDeactivate(false);
+        panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
+        panel.setLevel(NSStatusWindowLevel);
+        panel.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::IgnoresCycle,
+        );
+        let view = panel.contentView().expect("panel content view");
+        let surface = Surface::new(&view, layout, scale);
+        let this = Self::alloc(mtm).set_ivars(IslandData {
+            panel,
+            surface,
+            layout,
+            state: Cell::new(State::Closed),
+            retired: Cell::new(false),
+            area: OnceCell::new(),
+        });
+        // SAFETY: NSObject init, then owner implements both mouse selectors and
+        // outlives the tracking area, removed explicitly on teardown.
+        let obj: Retained<Self> = unsafe { msg_send![super(this), init] };
+        let options = NSTrackingAreaOptions::MouseEnteredAndExited
+            | NSTrackingAreaOptions::ActiveAlways
+            | NSTrackingAreaOptions::InVisibleRect;
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                NSRect::default(),
+                options,
+                Some(&obj),
+                None,
+            )
+        };
+        view.addTrackingArea(&area);
+        let _ = obj.ivars().area.set(area);
+        obj.ivars().panel.orderFrontRegardless();
+        obj
+    }
+    fn send(&self, event: Event) {
+        let d = self.ivars();
+        if d.retired.get() {
+            return;
+        }
+        let old = d.state.get();
+        let new = old.next(event);
+        if old == new {
+            return;
+        }
+        d.state.set(new);
+        // SAFETY: Both one-shot selectors take one nullable object and return void.
+        unsafe {
+            NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(
+                self,
+                sel!(noxTimeout:),
+                None,
+            );
+            if let Some(ms) = new.delay_ms() {
+                self.performSelector_withObject_afterDelay(
+                    sel!(noxTimeout:),
+                    None,
+                    ms as f64 / 1000.,
+                );
+            }
+        }
+        if old.expanded() == new.expanded() {
+            return;
+        }
+        let open = new.expanded();
+        let reduced = motion_reduced();
+        // SAFETY: noxTrim: is registered on Island. Cancel before reversal.
+        unsafe {
+            NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(
+                self,
+                sel!(noxTrim:),
+                None,
+            )
+        };
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        if open {
+            d.resize(true)
+        }
+        let duration = d.surface.transition(open, reduced, new == State::Intro);
+        CATransaction::commit();
+        if !open {
+            if reduced {
+                d.resize(false);
+            } else {
+                // SAFETY: same selector contract as above.
+                unsafe {
+                    self.performSelector_withObject_afterDelay(
+                        sel!(noxTrim:),
+                        None,
+                        duration + 0.02,
+                    )
+                }
+            }
+        }
+    }
+    fn retire(&self) {
+        let d = self.ivars();
+        d.retired.set(true);
+        // SAFETY: all delayed methods are private to this owner.
+        unsafe { NSObject::cancelPreviousPerformRequestsWithTarget(self) };
+        if let (Some(v), Some(area)) = (d.panel.contentView(), d.area.get()) {
+            v.removeTrackingArea(area);
+        }
+        d.panel.orderOut(None);
+    }
+}
+
+#[derive(Default)]
+struct AppData {
+    islands: RefCell<Vec<Retained<Island>>>,
+    status: OnceCell<Retained<NSStatusItem>>,
+}
+
+define_class!(
+    // SAFETY: AppKit owns the run loop. All UI state is main-thread confined.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = AppData]
+    struct Delegate;
+    unsafe impl NSObjectProtocol for Delegate {}
+    unsafe impl NSApplicationDelegate for Delegate{
+        #[unsafe(method(applicationDidFinishLaunching:))]
+        fn launched(&self,_notification:&NSNotification){
+            self.menu();
+            self.rebuild(!std::env::args_os().any(|arg|arg=="--no-intro"));
+            // SAFETY: both centers invoke a one-notification selector. Delegate
+            // is retained for the duration of the application run loop.
+            unsafe {
+                NSNotificationCenter::defaultCenter().addObserver_selector_name_object(self,sel!(noxChanged:),Some(NSApplicationDidChangeScreenParametersNotification),None);
+                let ws=NSWorkspace::sharedWorkspace().notificationCenter();
+                for name in [NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,NSWorkspaceDidWakeNotification]{
+                    ws.addObserver_selector_name_object(self,sel!(noxChanged:),Some(name),None);
+                }
+            }
+        }
+    }
+    impl Delegate{
+        #[unsafe(method(noxChanged:))]
+        fn changed(&self,_note:&NSNotification){self.rebuild(false)}
+        #[unsafe(method(noxVirtual:))]
+        fn toggle(&self,item:&NSMenuItem){
+            let hide=item.state()!=0;
+            NSUserDefaults::standardUserDefaults().setBool_forKey(hide,ns_string!("HideVirtual"));
+            item.setState((!hide) as isize);
+            self.rebuild(false);
+        }
+        #[unsafe(method(noxReplay:))]
+        fn replay(&self,_item:&NSMenuItem){self.rebuild(true)}
+    }
+);
+
+fn virtual_enabled() -> bool {
+    !NSUserDefaults::standardUserDefaults().boolForKey(ns_string!("HideVirtual"))
+}
+
+impl Delegate {
+    fn rebuild(&self, intro: bool) {
+        let mtm = self.mtm();
+        let old = self.ivars().islands.take();
+        for island in old {
+            island.retire()
+        }
+        let screens = NSScreen::screens(mtm);
+        let mut next = Vec::new();
+        let show_virtual = virtual_enabled();
+        for i in 0..screens.count() {
+            let screen = screens.objectAtIndex(i);
+            if let Some(layout) = geometry(&screen, show_virtual) {
+                let island = Island::new(mtm, layout, screen.backingScaleFactor());
+                if intro && !motion_reduced() {
+                    island.send(Event::Launch)
+                }
+                next.push(island);
+            }
+        }
+        self.ivars().islands.replace(next);
+    }
+    fn menu(&self) {
+        let mtm = self.mtm();
+        let status =
+            NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+        if let Some(button) = status.button(mtm) {
+            button.setTitle(ns_string!("Nox"))
+        }
+        let menu = NSMenu::new(mtm);
+        // SAFETY: action methods accept the sending menu item. AppKit handles
+        // terminate: via the responder chain. The delegate outlives the menu.
+        unsafe {
+            let toggle = menu.addItemWithTitle_action_keyEquivalent(
+                ns_string!("Virtual notch"),
+                Some(sel!(noxVirtual:)),
+                ns_string!(""),
+            );
+            toggle.setTarget(Some(self));
+            toggle.setState(virtual_enabled() as isize);
+            let replay = menu.addItemWithTitle_action_keyEquivalent(
+                ns_string!("Replay intro"),
+                Some(sel!(noxReplay:)),
+                ns_string!(""),
+            );
+            replay.setTarget(Some(self));
+            menu.addItem(&NSMenuItem::separatorItem(mtm));
+            menu.addItemWithTitle_action_keyEquivalent(
+                ns_string!("Quit Nox"),
+                Some(sel!(terminate:)),
+                ns_string!("q"),
+            );
+        }
+        status.setMenu(Some(&menu));
+        let _ = self.ivars().status.set(status);
+    }
+}
+pub fn run() {
+    let mtm = MainThreadMarker::new().expect("main thread");
+    let (app, delegate) = autoreleasepool(|_| {
+        let app = NSApplication::sharedApplication(mtm);
+        app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        let this = Delegate::alloc(mtm).set_ivars(AppData::default());
+        // SAFETY: initialized NSObject subclass, main thread.
+        let delegate: Retained<Delegate> = unsafe { msg_send![super(this), init] };
+        app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        (app, delegate)
+    });
+    app.run();
+    drop(delegate);
+}

@@ -10,3 +10,24 @@ lto = "thin"
 strip = "symbols"
 codegen-units = 1
 panic = "abort"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+  "std", "NSArray", "NSDate", "NSDictionary", "NSGeometry", "NSNotification",
+  "NSObject", "NSRunLoop", "NSString", "NSUserDefaults", "NSValue", "objc2-core-foundation"
+] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+  "std", "NSAccessibility", "NSApplication", "NSButton", "NSCell", "NSColor",
+  "NSControl", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSPanel",
+  "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar",
+  "NSStatusBarButton", "NSStatusItem", "NSTrackingArea", "NSView", "NSWindow",
+  "NSWorkspace", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core"
+] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+  "std", "CAAnimation", "CALayer", "CAMediaTiming", "CAShapeLayer",
+  "CATextLayer", "CATransaction", "objc2-core-graphics", "objc2-core-foundation"
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+  "std", "CGPath", "CGColor", "CGAffineTransform", "objc2"
+] }
