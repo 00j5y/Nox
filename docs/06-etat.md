@@ -1,0 +1,39 @@
+# Nox · Version de développement du 23 décembre 2026
+
+Les contrôles sur Linux couvrent la logique portable, l’analyse statique macOS et la génération de fichiers objets Apple Silicon. Le rendu HTML est un aperçu. Une session graphique avec le SDK Apple est indispensable pour vérifier l’application.
+
+## Ce qui est intégré au code
+
+| Fonction | Comportement prévu | Limites à vérifier |
+|---|---|---|
+| Encoche | Survol, clic, démarrage animé, transitions réversibles, état compact, activité, alerte et dépôt de fichiers | Réactivité après une inversion, clics sur le bord, VoiceOver et caméra |
+| Écrans | Encoche virtuelle, écran principal ou sélection individuelle parmi les sept premiers, tailles normale et large, échelle native | La sélection individuelle expire à la déconnexion ou à la fermeture. Tester Spaces, veille, ProMotion et plein écran |
+| Activités | Minuteur, chronomètre, batterie, musique, rendez-vous et tâches locales. Les rendez-vous des cinq prochaines minutes sont prioritaires | Les compteurs de session ne sont pas restaurés au redémarrage. Vérifier les changements d’heure |
+| Musique | Détection des lecteurs ouverts à la consultation du réglage, connexion volontaire, titre, artiste, commandes et recherche dans la piste | Music et Spotify uniquement. Les notifications sont des indices. Autorisations et dictionnaires AppleScript à tester avec les lecteurs installés |
+| Pochettes | Miniature locale Apple Music sur option, entrée limitée à 512 Kio et sortie à 96 pixels. Animation décorative sans microphone | Aucune récupération de pochette Spotify sur Internet. Le processus temporaire osascript compte dans les mesures |
+| Indicateurs | Charge, seuils bas, volume, sourdine, changement de sortie et apparition ou retrait d’un appareil audio Bluetooth exposé par Core Audio | Les indicateurs système restent actifs. Aucune détection générale des accessoires non audio, du niveau des AirPods ou du jumelage |
+| Étagère | 128 références locales au maximum, partage natif, aperçu Quick Look et glisser-déposer sortant | Les fichiers déplacés et les pièces jointes promises ne sont pas suivis. Retirer une référence laisse le fichier intact |
+| Presse-papiers | Capture manuelle après activation, texte, images et chemins, recherche, épingles, délais, quotas et exclusions | Les étiquettes de source restent déclaratives. Les copies sans étiquette sont refusées par défaut. Une image peut consommer de la mémoire avant validation de sa taille |
+| Calendrier | Autorisation EventKit sur action, aujourd’hui et demain, compte à rebours et liens HTTPS reconnus vers Meet, Teams, FaceTime et Zoom | Lecture seule dans le code. macOS demande l’accès complet pour lire. Les invitations refusées peuvent apparaître |
+| Suivi | CPU, mémoire, réseau et batterie sur la carte visible. Échantillons réutilisés, économie d’énergie et désactivation possibles | GPU et température non affichés. Les mesures de l’ordinateur ne remplacent pas la sonde dédiée à Nox |
+| Réglages | 14 sections, raccourcis du menu, options d’ouverture à la connexion, vitesse, sensibilité du survol et confidentialité | Raccourcis internes uniquement, interface en anglais, validation visuelle et clavier requise |
+| Distribution | Icône, scripts de paquet local, vérificateur de reçu et de manifeste facultatif | Ni vente, ni clés de production, ni mise à jour automatique, ni notarisation |
+
+## Signaler une progression locale
+
+Activer **Settings → Live Activities → Accept local progress reports**. Une application locale peut ensuite transmettre une catégorie et un pourcentage entier. Exemple sur le Mac de test avec Nox déjà ouvert.
+
+```sh
+Nox.app/Contents/MacOS/Nox --activity transfer 64
+Nox.app/Contents/MacOS/Nox --activity transfer 100
+```
+
+Les catégories sont `download`, `transfer`, `build`, `agent`, `brightness` et `keyboard`. Les valeurs vont de 0 à 100. Les deux dernières donnent une indication temporaire et ne modifient aucun réglage système. Nox ne surveille ni les téléchargements d’autres applications ni leurs dossiers. Une autre application locale peut émettre ces messages sans authentification. Ils ne doivent déclencher aucune commande. Couper l’option vide les progressions.
+
+## Vérification sur Mac
+
+1. Installer le paquet local sur une session de test. Vérifier que le lancement ne demande aucune autorisation. Ouvrir puis fermer les 14 sections, tester les trois commandes du menu avec chaque carte et vérifier la navigation au clavier.
+2. Refuser puis autoriser Calendrier et Automatisation séparément. Tester une réunion sans lien, une autre avec un lien, la révocation d’accès, les deux lecteurs fermés et un changement de morceau pendant une recherche.
+3. Tester des fichiers jetables, les doublons, le retrait, le déplacement et le partage annulé. Pour le presse-papiers, employer uniquement des exemples fictifs, vérifier les exclusions, les quotas, l’expiration et l’effacement.
+4. Activer les indicateurs un par un. Tester un ordinateur sans batterie, une sortie sans volume, des écouteurs Bluetooth et le retour aux haut-parleurs. Vérifier l’absence de bannière répétée à l’identique.
+5. Suivre la [fiche de mesure](05-mac.md) et le [protocole comparatif](03-validation.md). Ne publier aucun résultat avant validation du matériel, des versions et des profils équivalents.

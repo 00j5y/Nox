@@ -11,7 +11,7 @@
 5. Sur écran sans encoche, tester Virtual notch, relance et persistance. Brancher, débrancher et déplacer l’écran à gauche et au-dessus, essayer deux échelles, Spaces, plein écran et veille. Contrôler que la zone caméra reste libre et que le menu Quit Nox termine le processus.
 6. Comparer les séries avec et sans intro, sur le même appareil, en suivant S00, S01 et S04 du protocole 03. Archiver le pic pendant l’intro, l’empreinte au repos stabilisé, les réveils et le coût de WindowServer. Comparer également à une version minimale sans habillage avant de conclure sur le budget du socle. Le mode sans intro garde les calques initialisés et ne remplace pas ce témoin.
 
-**Arrêt avant ajout de modules** · Corriger toute perte de focus, rétention de panneau ou animation au repos. Investiguer toute empreinte physique du socle supérieure à 15 Mo. Ni la taille du fichier objet ni une compilation sur serveur ne constituent un résultat de performance.
+**Contrôle du socle avant diffusion** · Corriger toute perte de focus, rétention de panneau ou animation au repos. Investiguer toute empreinte physique du socle supérieure à 15 Mo. Ni la taille du fichier objet ni une compilation sur serveur ne constituent un résultat de performance.
 
 ## Mesure externe du socle
 
@@ -28,3 +28,20 @@ target/nox-sample "$(pgrep -x Nox)" 180 5 > "target/nox-$(date +%s).csv"
 La première ligne de données donne la référence mémoire. Les 180 suivantes contiennent les compteurs par intervalle. Calculer le CPU moyen par la somme des temps utilisateur et système divisée par le dernier temps écoulé, multipliée par 100. Les réveils correspondent uniquement aux sorties d’inactivité du processeur attribuées au processus. Ne pas interpréter ce compteur comme un nombre total de minuteurs. Contrôler les unités avec Instruments sur la machine. Si le processus s’arrête ou que macOS refuse la lecture, invalider la série, sans élévation de privilèges. Une seule sonde ne couvre ni les auxiliaires ni les coûts du compositeur. Cette première mesure n’est donc pas un comparatif complet.
 
 Interfaces consultées dans les sources Apple [resource.h](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/resource.h), [libproc.h](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.h) et [mach_time.h](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/mach_time.h). Compilation et exécution de la sonde à vérifier sur macOS.
+
+## Mesure du paquet intégré
+
+Le script suivant lance uniquement le paquet indiqué, refuse une seconde instance et ferme son propre processus à la fin. Il conserve les données brutes, le contexte et deux rapports dans un nouveau dossier sous `target`. Utiliser le chemin produit par la compilation locale.
+
+```sh
+scripts/measure-mac.sh dist/local.XXXXXXXX/Nox.app smoke
+scripts/measure-mac.sh dist/local.XXXXXXXX/Nox.app idle
+```
+
+- **smoke** vérifie en quelques secondes que la sonde et l’exécutable fonctionnent ensemble. Cette passe ne valide aucun budget.
+- **idle** mesure le repos après cinq minutes de stabilisation, avec 180 intervalles de cinq secondes.
+- **baseline** mesure la fenêtre témoin sans inclure ce résultat dans le budget du produit.
+- **active** applique le budget actif. Maintenir le scénario choisi pendant toute la mesure et le consigner séparément.
+- **endurance** relève huit heures après stabilisation. La mise en veille perturbe les intervalles et doit faire l’objet d’un essai séparé.
+
+Seul le processus principal est suivi par ce script. Pour une comparaison, ajouter les auxiliaires et relever séparément WindowServer, le GPU et la cadence des images. Voir le [guide des rapports](../benchmarks/ANALYZE.md).

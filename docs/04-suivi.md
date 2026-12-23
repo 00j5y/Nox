@@ -17,3 +17,15 @@
 **Risque le plus tôt vérifiable** · Une fenêtre au niveau de la barre des menus peut perturber les clics et le plein écran. Abandonner une superposition intrusive au profit d’une cible plus petite sous la barre si nécessaire. Mesurer aussi le socle AppKit avant de financer l’optimisation de fonctionnalités secondaires.
 
 **Accès nécessaires** · La recherche n’exige aucun certificat. Pour le prototype, prévoir le SDK macOS et une session graphique de test. Pour la fluidité réelle, prévoir un écran compatible, puis une configuration externe. Le compte développeur et la signature commerciale interviennent plus tard. Aucun droit administrateur, secret ou changement de production demandé ici.
+
+## Intégration du 23 décembre
+
+| Responsable | État vérifié dans le dépôt | Essai restant sur Mac |
+|---|---|---|
+| Orion | Étagère intégrée dans src/mac/shelf.rs | Finder, Quick Look et partage |
+| Echo | Calendrier intégré dans src/mac/calendar.rs | Autorisations, révocation et réveil |
+| Sentinel | Historique manuel intégré dans src/mac/clipboard.rs | Focus de l’application source et refus de lecture |
+| Vector | Mesures intégrées dans src/mac/monitor.rs et benchmarks | Comparaison avec les outils système |
+| Atlas | Cartes, animations, réglages, intégrations, tests et paquet local | Exécution native, mémoire, énergie et validation graphique |
+
+Le détail des limites est dans [l’état du produit](06-etat.md). Aucun chiffre de performance n’a été mesuré sur Mac.
