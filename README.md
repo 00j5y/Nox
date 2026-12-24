@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="Nox" width="100%">
+<a href="https://20ch.github.io/Nox/"><img src="docs/assets/banner.png" alt="Nox" width="100%"></a>
 
 <h3>Less memory. More magic.</h3>
 
@@ -14,7 +14,7 @@ Native from end to end: Rust, AppKit and Core Animation. No web view, no account
 <img alt="Development preview" src="https://img.shields.io/badge/Status-0.3%20preview-c6b2ff?style=flat-square">
 </p>
 
-<p><a href="https://github.com/20ch/Nox/releases/latest/download/Nox.dmg"><b>Download Nox.dmg</b></a></p>
+<p><a href="https://github.com/20ch/Nox/releases/latest/download/Nox.dmg"><b>Download Nox.dmg</b></a> · <a href="https://20ch.github.io/Nox/"><b>Visit the website</b></a></p>
 
 <p><a href="#install">Install</a> · <a href="#beside-the-camera">Notch</a> · <a href="#six-cards-one-notch">Cards</a> · <a href="#light-by-design">Footprint</a> · <a href="#privacy">Privacy</a> · <a href="#build-it-yourself">Build</a> · <a href="#status">Status</a></p>
 
