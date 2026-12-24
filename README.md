@@ -24,6 +24,23 @@ Native from end to end: Rust, AppKit and Core Animation. No web view, no account
 
 </div>
 
+## A guide on first launch
+
+The night pours out of the notch, asks four short questions and goes back. The notch plays an example of each answer, and nothing changes before the last click.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/guide/welcome.jpg" alt="Welcome page with the Nox orb over a night sky"></td>
+<td width="50%"><img src="docs/assets/guide/listen.jpg" alt="Question about music, with a music card open in the notch"></td>
+</tr>
+<tr>
+<td><img src="docs/assets/guide/alerts.jpg" alt="Question about alerts, with AirPods levels in the notch"></td>
+<td><img src="docs/assets/guide/ready.jpg" alt="Last page with the icons of the chosen features"></td>
+</tr>
+</table>
+
+<sub>Photographed on macOS 15, with invented content in the notch.</sub>
+
 ## Beside the camera
 
 Short news stays level with the menu bar, on each side of the camera, then folds away.
