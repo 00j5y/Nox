@@ -131,19 +131,20 @@ pub fn clean(text: &str) -> Option<String> {
             continue;
         }
         rest = &rest[c.len_utf8()..];
-        if c.is_whitespace() {
+        // The blank of Braille is a space too.
+        if c.is_whitespace() || c == '\u{2800}' {
             space(&mut line)
         } else if !hidden(c) {
             line.push(c)
         }
     }
     line.truncate(line.trim_end().len());
-    let tag = line.strip_prefix('<').is_some_and(|tag| {
+    let bare = line.trim_start_matches(|c| c == ' ' || joins(c));
+    let tag = bare.strip_prefix('<').is_some_and(|tag| {
         tag.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'))
             && tag.contains('>')
     });
-    let blank = line.chars().all(|c| c == ' ' || joins(c));
-    (!tag && !blank).then(|| shorten(&line, WORDS))
+    (!tag && !bare.is_empty()).then(|| shorten(&line, WORDS))
 }
 fn space(line: &mut String) {
     if !line.is_empty() && !line.ends_with(' ') {
@@ -164,9 +165,21 @@ fn hidden(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
-            '\u{ad}' | '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}'
+            '\u{ad}'
+                | '\u{61c}'
+                | '\u{200b}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{feff}'
+                | '\u{115f}'
+                | '\u{1160}'
+                | '\u{3164}'
+                | '\u{ffa0}'
+                | '\u{17b4}'
+                | '\u{17b5}'
+                | '\u{e0001}'
         )
-        || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fff9}'..='\u{fffb}')
+        || matches!(c, '\u{180b}'..='\u{180f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fff9}'..='\u{fffb}')
 }
 /// At most `limit` characters, the last one an ellipsis when some are gone.
 pub fn shorten(text: &str, limit: usize) -> String {
@@ -479,6 +492,7 @@ mod tests {
             ("Fix the tests", "Fix the tests"),
             ("  Fix\r\n\n\tthe   tests \n", "Fix the tests"),
             ("Fix\u{a0}\u{2028}the\u{3000}tests", "Fix the tests"),
+            ("Fix\u{2800}the\u{3164} tests", "Fix the tests"),
             ("a\u{0}b\u{1b}[31mc\u{7f}\u{9b}", "ab[31mc"),
             (
                 "\u{202e}abc\u{2066}d\u{2069}\u{200f}\u{feff}\u{200b}",
@@ -505,12 +519,18 @@ mod tests {
             " \n\t",
             "\u{200b}\u{202e}",
             "\u{200d}\u{301}",
+            "\u{3164}",
+            "\u{2800}\u{2800}",
+            "\u{180e}\u{115f}\u{1160}\u{ffa0}",
             "<pasted_content id=\"1\">\n</pasted_content id=\"1\">",
             "<task-notification>\n<id>4</id>",
             "</tag> x",
             "<!-- note --> x",
             "\n <command-name>/clear</command-name>",
             "<\u{200b}tag>x",
+            "\u{3164}<tag>x",
+            "\u{2800}<tag>x",
+            "\u{200d}\u{301} <tag>x",
             "<pasted_content id=\"1\">\n<tag a=\"b\">x</tag>",
             "<pasted_<pasted_content>content>x",
             &format!("<tag {}>", "a".repeat(400)),
