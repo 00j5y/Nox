@@ -337,6 +337,17 @@ mod tests {
         );
     }
     #[test]
+    fn reading_stops_at_the_size_of_a_message() {
+        for (size, whole) in [(MESSAGE, true), (MESSAGE + 1, false), (MESSAGE * 8, false)] {
+            let (mut from, to) = UnixStream::pair().unwrap();
+            from.write_all(&vec![b'a'; size]).unwrap();
+            drop(from);
+            let mut raw = Vec::new();
+            assert_eq!(until(&to, Instant::now() + SOON, &mut raw), whole, "{size}");
+            assert!(raw.len() <= MESSAGE, "{size}");
+        }
+    }
+    #[test]
     fn only_a_dead_socket_is_replaced() {
         let place = Place::new();
         // Left by a crash.
