@@ -1,7 +1,7 @@
 //! Claude Code beside the camera: the hook, its private channel and the icon
 //! of the installed app. Off until the user turns it on.
 use super::*;
-use nox::{activity::NoticeKind, relay};
+use nox::{activity::NoticeKind, hooks, patch, relay};
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::*;
 use std::os::{fd::AsRawFd, unix::ffi::OsStrExt, unix::net::UnixStream};
@@ -102,6 +102,73 @@ fn icon() -> Option<CFRetained<CGImage>> {
     CGImage::with_image_in_rect(image.as_deref(), body)
 }
 
+/// What the settings window has to say about the connection.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum Talk {
+    #[default]
+    Rest,
+    /// Shows what will change and waits for a second click.
+    Ask,
+    Said(&'static str),
+}
+impl Talk {
+    pub(super) fn note(self) -> &'static str {
+        match self {
+            Talk::Rest => "Claude Code tells Nox when a task starts and ends. All on this Mac.",
+            Talk::Ask => {
+                "They tell Nox when a task starts, ends or fails. The rest of the file \
+                 stays as it is, and Disconnect removes them."
+            }
+            Talk::Said(text) => text,
+        }
+    }
+}
+/// The user settings of Claude Code. A place set in a terminal is not known here.
+fn file() -> Option<PathBuf> {
+    let home = std::env::home_dir().filter(|h| h.is_absolute())?;
+    Some(home.join(".claude/settings.json"))
+}
+/// Where this copy of Nox is, unless macOS runs it from a place it will forget.
+fn app() -> Option<String> {
+    let path = std::env::current_exe().ok()?.into_os_string();
+    let path = path.into_string().ok()?;
+    (path.starts_with('/') && !path.contains("/AppTranslocation/")).then_some(path)
+}
+/// Reads the file only while the settings are open. Shows none of it.
+pub(super) fn state() -> &'static str {
+    let ready = || {
+        let text = patch::read(&file()?, user()).ok()?;
+        hooks::connected(&text, &app()?).ok()
+    };
+    match (settings::on("ClaudeCode"), ready()) {
+        (true, Some(true)) => "Connected",
+        (true, _) => "Its hooks are missing. Disconnect, then connect.",
+        (false, Some(true)) => "Off. Its hooks are still in the file.",
+        (false, _) => "Shows its icon while it works",
+    }
+}
+/// Access lists and extended attributes stay with the file.
+fn keep(old: &std::fs::File, new: &std::fs::File) -> std::io::Result<()> {
+    let what = libc::COPYFILE_ACL | libc::COPYFILE_XATTR;
+    // SAFETY: two open files, and no state to share.
+    let done =
+        unsafe { libc::fcopyfile(old.as_raw_fd(), new.as_raw_fd(), std::ptr::null_mut(), what) };
+    if done == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+fn change(edit: impl FnOnce(&str) -> Result<String, hooks::Refusal>) -> Talk {
+    let Some(file) = file() else {
+        return Talk::Said(hooks::Refusal::Access.text());
+    };
+    match patch::change(&file, user(), keep, edit) {
+        Ok(()) => Talk::Rest,
+        Err(why) => Talk::Said(why.text()),
+    }
+}
+
 impl Delegate {
     /// Opens or closes the channel as the settings say.
     pub(super) fn claude(&self) {
@@ -132,6 +199,25 @@ impl Delegate {
             data.claude.replace(host.ok());
         }
         controller::repaint()
+    }
+    pub(super) fn claude_connect(&self) -> Talk {
+        let Some(app) = app() else {
+            return Talk::Said("Move Nox to the Applications folder, open it again, then connect.");
+        };
+        let said = change(|text| hooks::connect(text, &app));
+        if said == Talk::Rest {
+            self.claude_switch(true)
+        }
+        said
+    }
+    /// Stops at once, even when the file cannot be changed.
+    pub(super) fn claude_disconnect(&self) -> Talk {
+        self.claude_switch(false);
+        change(hooks::disconnect)
+    }
+    fn claude_switch(&self, on: bool) {
+        NSUserDefaults::standardUserDefaults().setBool_forKey(on, ns_string!("ClaudeCode"));
+        self.claude()
     }
     /// Removes an end that is on screen.
     fn silence(&self) {

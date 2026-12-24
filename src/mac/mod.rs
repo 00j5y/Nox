@@ -398,6 +398,8 @@ struct AppData {
     media: media::Transport,
     /// The channel of Claude Code, only while it is on.
     claude: RefCell<Option<nox::relay::Host>>,
+    /// Where the user is on the way to connect it.
+    talk: Cell<claude::Talk>,
     /// The full screen player, only while it is open.
     show: RefCell<Option<std::rc::Rc<player::Show>>>,
     /// The card of the lock screen.

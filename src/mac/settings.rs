@@ -1,4 +1,5 @@
 //! Native, lazy settings. All controls share the delegate's main-thread lifetime.
+use super::claude::{self, Talk};
 use super::ui::{self, Ink, rect};
 use super::*;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
@@ -140,7 +141,9 @@ const fn choice(
         detail,
     }
 }
-/// Second group of Live Activities, not a pane of its own.
+/// The pane that also connects Claude Code.
+const LIVE: usize = 4;
+/// Row under that button, not a pane of its own.
 const CLAUDE: usize = PANES.len();
 const OPTIONS: &[Choice] = &[
     choice(0, "Login", "Open at login", "Nox starts with your Mac"),
@@ -223,12 +226,6 @@ const OPTIONS: &[Choice] = &[
         "LocalEvents",
         "Progress from other apps",
         "Accept reports sent on this Mac",
-    ),
-    choice(
-        CLAUDE,
-        "ClaudeCode",
-        "Claude Code",
-        "Shows when its hooks say that it is working",
     ),
     choice(
         CLAUDE,
@@ -431,6 +428,7 @@ impl Delegate {
             return;
         };
         self.ivars().pane.set(index);
+        let talk = self.ivars().talk.take();
         let mtm = self.mtm();
         let win = self.ivars().settings.get_or_init(|| {
             let w = unsafe {
@@ -464,8 +462,8 @@ impl Delegate {
             top = self.about(&v, top);
         }
         top = self.options(&v, index, top);
-        if index == 4 {
-            top = self.options(&v, CLAUDE, top);
+        if index == LIVE {
+            top = self.assistant(&v, talk, top);
         }
         if index == 9 {
             top = self.displays(&v, top);
@@ -480,12 +478,7 @@ impl Delegate {
                     continue;
                 }
                 let y = rows.add(title, "", 170.);
-                let b = self.button(name, 100 + tag);
-                b.sizeToFit();
-                let w = b.frame().size.width.max(84.);
-                b.setFrame(rect(LEFT + WIDTH - 12. - w, y - 15., w, 30.));
-                b.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title}, {name}"))));
-                v.addSubview(&b);
+                self.press(&v, title, name, tag, (LEFT + WIDTH - 12., y));
             }
             top = rows.y - 16.;
         }
@@ -510,7 +503,7 @@ impl Delegate {
             top = rows.y - 16.;
         }
         let note = match index {
-            4 => "Claude Code has to call Nox first: see its hooks in the README.",
+            LIVE => talk.note(),
             5 => "Nox adds to the macOS indicators, it does not replace them.",
             6 => "Up to 128 references, cleared when Nox quits.",
             7 => "History stays in memory only. Pinned entries expire too.",
@@ -534,12 +527,46 @@ impl Delegate {
             return top;
         }
         let mut rows = Rows::new(v, top, count, 48.);
+        self.switches(&mut rows, group);
+        rows.y - 16.
+    }
+    fn switches(&self, rows: &mut Rows, group: usize) {
         for (i, c) in OPTIONS.iter().enumerate().filter(|(_, c)| c.pane == group) {
             let b = rows.switch(c.title, c.detail, on(c.key) != c.inverted());
             b.setTag(i as isize);
             self.wire(&b, sel!(noxPref:));
         }
+    }
+    /// The file of another app only changes after a second, explicit click.
+    fn assistant(&self, v: &NSView, talk: Talk, top: f64) -> f64 {
+        let mut rows = Rows::new(v, top, 2, 48.);
+        let right = LEFT + WIDTH - 12.;
+        if talk == Talk::Ask {
+            let title = "Change ~/.claude/settings.json?";
+            let y = rows.add(title, "Adds one Nox hook to 5 events", 200.);
+            let left = self.press(v, title, "Add hooks", 14, (right, y));
+            self.press(v, title, "Cancel", 15, (left - 6., y));
+        } else {
+            let (name, tag) = if on("ClaudeCode") {
+                ("Disconnect", 16)
+            } else {
+                ("Connect…", 13)
+            };
+            let y = rows.add("Claude Code", claude::state(), 130.);
+            self.press(v, "Claude Code", name, tag, (right, y));
+        }
+        self.switches(&mut rows, CLAUDE);
         rows.y - 16.
+    }
+    /// A button that ends at this place. Returns its left edge.
+    fn press(&self, v: &NSView, title: &str, name: &str, tag: isize, end: (f64, f64)) -> f64 {
+        let b = self.button(name, 100 + tag);
+        b.sizeToFit();
+        let w = b.frame().size.width.max(84.);
+        b.setFrame(rect(end.0 - w, end.1 - 15., w, 30.));
+        b.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title}, {name}"))));
+        v.addSubview(&b);
+        end.0 - w
     }
     fn wire(&self, control: &NSControl, action: Sel) {
         // SAFETY: the app delegate outlives its windows. Its selectors take one sender.
@@ -681,6 +708,15 @@ impl Delegate {
                     self.preferences_at(13);
                 }
             }
+            13..=16 => {
+                self.ivars().talk.set(match tag {
+                    13 => Talk::Ask,
+                    14 => self.claude_connect(),
+                    16 => self.claude_disconnect(),
+                    _ => Talk::Rest,
+                });
+                self.preferences_at(LIVE)
+            }
             _ => {}
         }
         if matches!(tag, 5 | 6 | 9..=11) {
@@ -731,9 +767,6 @@ impl Delegate {
         }
         if *key == "LocalEvents" {
             self.jobs();
-        }
-        if *key == "ClaudeCode" {
-            self.claude();
         }
         if *key == "ClaudePrompt" {
             self.ivars().deck.borrow_mut().agents.show_words(set);
