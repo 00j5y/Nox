@@ -24,6 +24,15 @@ show music music
 "$stage" point 0 152
 sleep 1
 screencapture -x "$out/music-hover.png"
+# Real clicks on the 1024 point wide runner screen: cover, lyrics, then close.
+step=1
+for spot in "-136 83" "468 36" "-468 36"; do
+  # shellcheck disable=SC2086
+  "$stage" click $spot
+  sleep 1
+  screencapture -x "$out/click-$step.png"
+  step=$((step + 1))
+done
 close
 "$stage" leave
 show music-solid music -NoGlass YES
