@@ -1,7 +1,7 @@
-//! The part of `--smoke` that follows Claude Code: a real hook through the real
-//! socket, then the hooks added to a file and removed from it. Invented text
-//! only. Never opens the settings of Claude Code, never changes those of Nox.
-use super::claude::{folder, keep, listen, user};
+//! The part of `--smoke` that follows each assistant: a real hook through the
+//! real socket, then the hooks added to a file and removed from it. Invented text
+//! only. Never opens the file of an assistant, never changes the settings of Nox.
+use super::assistant::{folder, keep, listen, user};
 use super::*;
 use nox::{activity::NoticeKind, hooks, patch};
 use std::fs::{self, DirBuilder, Permissions};
@@ -17,7 +17,12 @@ pub(super) fn start(d: &Delegate) {
     let folder = folder().expect("a folder for this user");
     let free = match listen(&folder) {
         Ok(host) => {
-            d.ivars().claude.replace(Some(host));
+            d.ivars().hooks.replace(Some(host));
+            let mut deck = d.ivars().deck.borrow_mut();
+            for who in Assistant::ALL {
+                deck.follow(who, true)
+            }
+
             true
         }
         // Another Nox is open: it keeps its socket and hears nothing from here.
@@ -26,17 +31,25 @@ pub(super) fn start(d: &Delegate) {
     };
     thread::spawn(move || {
         let done = path().and_then(|app| {
-            edit(&app)?;
-            if free {
-                follow(&app)
-            } else {
-                Ok("skipped, another Nox listens".into())
+            let mut done = Vec::new();
+            for who in Assistant::ALL {
+                edit(who, &app)?;
+                if free {
+                    done.push(follow(who, &app)?)
+                }
             }
+            if !free {
+                done.push("skipped, another Nox listens".into())
+            }
+            Ok::<_, Error>(done.join(" | "))
         });
         dispatch2::DispatchQueue::main().exec_async(|| {
-            println!("NOX_SMOKE_HOOKS {}", done.expect("Claude Code hooks"));
+            println!(
+                "NOX_SMOKE_HOOKS {}",
+                done.expect("the hooks of each assistant")
+            );
             controller::with_owner(|d| {
-                d.ivars().claude.take();
+                d.ivars().hooks.take();
                 // SAFETY: this gallery-only selector has one nullable object parameter.
                 unsafe { d.performSelector_withObject_afterDelay(sel!(noxSmoke:), None, 0.) }
             })
@@ -51,21 +64,25 @@ fn path() -> Result<String> {
     text.map_err(|_| Error::other("a path in UTF-8 is needed"))
 }
 /// A task starts, shows, ends and is announced. Says how long each hook took.
-fn follow(app: &str) -> Result<String> {
-    let line = hooks::command(app);
-    let runs = |d: &Deck| d.agents.visible(controller::now()).is_some();
+fn follow(who: Assistant, app: &str) -> Result<String> {
+    let line = hooks::command(who, app);
+    let runs = |d: &Deck| {
+        let task = d.agents.visible(controller::now());
+        task.is_some_and(|t| t.who() == who)
+    };
     // Only said when a known task ends.
     let over = |d: &Deck| {
         let said = d.banner.as_ref();
-        said.is_some_and(|b| b.kind == NoticeKind::Agent)
+        said.is_some_and(|b| b.kind == NoticeKind::Agent(who))
     };
     let start = hook(&line, "UserPromptSubmit")?;
     seen(runs, "start", start)?;
     let end = hook(&line, "Stop")?;
     seen(over, "end", end)?;
-    Ok(format!("start {start:.0?}, end {end:.0?}"))
+    let word = who.facts().word;
+    Ok(format!("{word}: start {start:.0?}, end {end:.0?}"))
 }
-/// Runs the line written in the settings, the way Claude Code does.
+/// Runs the line written in the file. Codex would use the login shell of the user.
 fn hook(line: &str, event: &str) -> Result<Duration> {
     let begin = Instant::now();
     let mut child = Command::new("/bin/sh")
@@ -96,7 +113,7 @@ fn hook(line: &str, event: &str) -> Result<Duration> {
     Ok(time)
 }
 /// Looks at the display for two seconds at most.
-fn seen(check: fn(&Deck) -> bool, step: &str, time: Duration) -> Result<()> {
+fn seen(check: impl Fn(&Deck) -> bool + Sync, step: &str, time: Duration) -> Result<()> {
     for _ in 0..100 {
         let mut yes = false;
         dispatch2::DispatchQueue::main()
@@ -113,15 +130,15 @@ fn seen(check: fn(&Deck) -> bool, step: &str, time: Duration) -> Result<()> {
 
 /// Adds the hooks to a new file and removes them: same bytes, same rights, and
 /// each time a copy of what the file held, beside it and never in its real place.
-fn edit(app: &str) -> Result<()> {
+fn edit(who: Assistant, app: &str) -> Result<()> {
     let folder = std::env::temp_dir().join(format!("nox-smoke-{}", std::process::id()));
     // Fails if the name is taken: only what was made here is removed.
     DirBuilder::new().mode(0o700).create(&folder)?;
-    let done = there_and_back(&folder.join("settings.json"), app);
+    let done = there_and_back(who, &folder.join("settings.json"), app);
     fs::remove_dir_all(&folder)?;
     done
 }
-fn there_and_back(file: &Path, app: &str) -> Result<()> {
+fn there_and_back(who: Assistant, file: &Path, app: &str) -> Result<()> {
     const TEXT: &str = "{\r\n\t\"model\": \"invented\",\n  \"hooks\": {\"Stop\": [ ]}\n}";
     const NAME: &str = "local.nox.smoke";
     const RIGHT: &str = "everyone allow read";
@@ -140,7 +157,7 @@ fn there_and_back(file: &Path, app: &str) -> Result<()> {
         let mode = fs::metadata(file)?.permissions().mode() & 0o7777;
         let kept = list.contains(NAME) && list.contains(RIGHT) && mode == 0o640;
         let text = fs::read_to_string(file)?;
-        let right = hooks::connected(&text, app) == Ok(on) && (on || text == TEXT);
+        let right = hooks::connected(who, &text, app) == Ok(on) && (on || text == TEXT);
         let wrong = || Error::other(format!("rights kept: {kept}, text right: {right}"));
         (kept && right).then_some(()).ok_or_else(wrong)
     };
@@ -156,12 +173,13 @@ fn there_and_back(file: &Path, app: &str) -> Result<()> {
     };
     let said = |why: hooks::Refusal| Error::other(why.text());
     check(false)?;
-    let connect = |text: &str| hooks::connect(text, app);
-    patch::change(file, &copy, user(), keep, connect).map_err(said)?;
+    let connect = |text: &str| hooks::connect(who, text, app);
+    patch::change(file, &copy, user(), who.facts().make, keep, connect).map_err(said)?;
     check(true)?;
     copied(TEXT)?;
     let text = fs::read_to_string(file)?;
-    patch::change(file, &copy, user(), keep, hooks::disconnect).map_err(said)?;
+    let disconnect = |text: &str| hooks::disconnect(who, text);
+    patch::change(file, &copy, user(), who.facts().make, keep, disconnect).map_err(said)?;
     check(false)?;
     copied(&text)
 }

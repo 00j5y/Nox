@@ -906,7 +906,7 @@ impl Delegate {
             let on = match choice.pick {
                 Pick::Music => media::chosen() == Some(Player::Music),
                 Pick::Spotify => media::chosen() == Some(Player::Spotify),
-                Pick::Claude => claude::state() == nox::hooks::Link::On,
+                Pick::Claude => assistant::state(Assistant::Claude) == nox::hooks::Link::On,
                 p => p.key().is_some_and(|(key, no)| settings::on(key) != no),
             };
             picks.set(choice.pick, on)
@@ -1037,9 +1037,9 @@ impl Delegate {
         }
         // The file of Claude Code only changes after a second click there.
         if new(Pick::Claude) {
-            self.tool_action(13)
+            self.tool_action(settings::step(Assistant::Claude, settings::ASK))
         } else if old(Pick::Claude) {
-            self.tool_action(16)
+            self.tool_action(settings::step(Assistant::Claude, settings::LEAVE))
         }
     }
     /// Another screen or another size: the same page, at its new place.

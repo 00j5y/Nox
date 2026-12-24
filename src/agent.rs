@@ -1,5 +1,6 @@
 //! Coding assistant sessions, told by hooks. Everything received is hostile
 //! until read: bounded, strict, and unable to trigger anything but a display.
+use crate::assistant::Assistant;
 use crate::json::{self, Node, Value};
 
 /// The largest event read. A prompt can carry whole pasted files.
@@ -11,15 +12,7 @@ pub const WORDS: usize = 160;
 const SESSIONS: usize = 8;
 /// A turn whose end was never told is forgotten after two hours.
 const EXPIRY: u64 = 2 * 60 * 60 * 1000;
-const HEAD: &str = "nox-agent 1 ";
-/// The events that say when a turn starts and ends.
-pub const EVENTS: [&str; 5] = [
-    "UserPromptSubmit",
-    "Stop",
-    "StopFailure",
-    "Interrupt",
-    "SessionEnd",
-];
+const HEAD: &str = "nox-agent 2 ";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Step {
@@ -32,23 +25,26 @@ pub enum Step {
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Event {
+    pub who: Assistant,
     pub session: String,
     pub step: Step,
 }
 
 impl Event {
-    /// Reads what a hook receives. Folders, answers and error details are
-    /// dropped here, and so is the prompt unless `words` is set.
-    pub fn read(raw: &[u8], words: bool) -> Option<Self> {
+    /// Reads what a hook of this assistant receives. Folders, answers and error
+    /// details are dropped here, and so is the prompt unless `words` is set.
+    pub fn read(who: Assistant, raw: &[u8], words: bool) -> Option<Self> {
         if raw.len() > INPUT {
             return None;
         }
         let root = json::parse(std::str::from_utf8(raw).ok()?)?;
+        // A helper of the assistant has turns of its own, in the same session.
         let set = |key: &str| root.get(key).is_some_and(|v| v.value != Value::Null);
-        if set("agent_id") {
+        let event = root.get("hook_event_name")?.text()?;
+        if set("agent_id") || !who.facts().events.contains(&event) {
             return None;
         }
-        let step = match root.get("hook_event_name")?.text()? {
+        let step = match event {
             "UserPromptSubmit" => {
                 Step::Start(words.then(|| clean(root.get("prompt")?.text()?)).flatten())
             }
@@ -58,11 +54,12 @@ impl Event {
             "Interrupt" | "SessionEnd" => Step::Gone,
             _ => return None,
         };
-        Self::new(root.get("session_id")?.text()?, step)
+        Self::new(who, root.get("session_id")?.text()?, step)
     }
-    pub fn new(session: &str, step: Step) -> Option<Self> {
+    pub fn new(who: Assistant, session: &str, step: Step) -> Option<Self> {
         let legal = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
         ((1..=64).contains(&session.len()) && session.bytes().all(legal)).then(|| Self {
+            who,
             session: session.into(),
             step,
         })
@@ -76,7 +73,8 @@ impl Event {
             Step::Gone => ("gone", None),
         };
         let words = words.map(|w| format!(" {w}")).unwrap_or_default();
-        format!("{HEAD}{step} {}{words}", self.session)
+        let who = self.who.facts().word;
+        format!("{HEAD}{who} {step} {}{words}", self.session)
     }
     /// Reads a message back, trusting none of it.
     pub fn open(raw: &[u8]) -> Option<Self> {
@@ -84,6 +82,7 @@ impl Event {
             return None;
         }
         let rest = std::str::from_utf8(raw).ok()?.strip_prefix(HEAD)?;
+        let (who, rest) = rest.split_once(' ')?;
         let (step, rest) = rest.split_once(' ')?;
         let (session, words) = match rest.split_once(' ') {
             Some((session, words)) => (session, Some(words)),
@@ -96,7 +95,7 @@ impl Event {
             ("gone", None) => Step::Gone,
             _ => return None,
         };
-        Self::new(session, step)
+        Self::new(Assistant::of(who)?, session, step)
     }
 }
 
@@ -230,39 +229,60 @@ fn joins(c: char) -> bool {
 /// A turn in progress.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Task {
+    who: Assistant,
     session: String,
     words: Option<String>,
     expires: u64,
 }
 impl Task {
+    pub fn who(&self) -> Assistant {
+        self.who
+    }
     pub fn words(&self) -> &str {
         self.words.as_deref().unwrap_or("Working")
     }
+}
+/// What the user chose for one assistant. Off until they do.
+#[derive(Clone, Copy, Default, Debug)]
+struct Choice {
+    on: bool,
+    words: bool,
 }
 /// The turns in progress, the most recent last.
 #[derive(Default, Debug)]
 pub struct Agents {
     tasks: Vec<Task>,
-    words: bool,
+    choices: [Choice; Assistant::ALL.len()],
     veiled: bool,
 }
 impl Agents {
     /// Applies an event. True when the end of a known turn can be announced.
     pub fn update(&mut self, event: Event, now: u64) -> bool {
+        let who = event.who;
+        let choice = self.choices[who as usize];
+        // The channel can be open for another one.
+        if !choice.on {
+            return false;
+        }
         self.tasks.retain(|t| t.expires > now);
-        let known = self.tasks.iter().position(|t| t.session == event.session);
+        let same = |t: &Task| t.who == who && t.session == event.session;
+        let known = self.tasks.iter().position(same);
         if let Some(index) = known {
             self.tasks.remove(index);
         }
         let Step::Start(words) = event.step else {
             return known.is_some() && !self.veiled && event.step != Step::Gone;
         };
-        if self.tasks.len() == SESSIONS {
-            self.tasks.remove(0);
+        let mine = |t: &&Task| t.who == who;
+        if self.tasks.iter().filter(mine).count() == SESSIONS
+            && let Some(oldest) = self.tasks.iter().position(|t| t.who == who)
+        {
+            self.tasks.remove(oldest);
         }
         self.tasks.push(Task {
+            who,
             session: event.session,
-            words: words.filter(|_| self.words && !self.veiled),
+            words: words.filter(|_| choice.words && !self.veiled),
             expires: now.saturating_add(EXPIRY),
         });
         false
@@ -276,21 +296,29 @@ impl Agents {
     pub fn deadline(&self, now: u64) -> Option<u64> {
         Some(self.visible(now)?.expires)
     }
-    /// Whether prompts may be shown. Turning it off erases them at once.
-    pub fn show_words(&mut self, on: bool) {
-        self.words = on;
-        self.erase(!on)
+    /// Follows an assistant from now on, or forgets it. The others stay.
+    pub fn follow(&mut self, who: Assistant, on: bool) {
+        self.choices[who as usize].on = on;
+        if !on {
+            self.tasks.retain(|t| t.who != who)
+        }
+    }
+    /// Whether its prompts may be shown. Turning it off erases them at once.
+    pub fn show_words(&mut self, who: Assistant, on: bool) {
+        self.choices[who as usize].words = on;
+        if !on {
+            self.erase(|t| t.who == who)
+        }
     }
     /// A locked session keeps no prompt and announces nothing, even later.
     pub fn veil(&mut self, on: bool) {
         self.veiled = on;
-        self.erase(on)
+        if on {
+            self.erase(|_| true)
+        }
     }
-    pub fn clear(&mut self) {
-        self.tasks.clear()
-    }
-    fn erase(&mut self, on: bool) {
-        for task in self.tasks.iter_mut().filter(|_| on) {
+    fn erase(&mut self, which: impl Fn(&Task) -> bool) {
+        for task in self.tasks.iter_mut().filter(|t| which(t)) {
             task.words = None
         }
     }
@@ -304,18 +332,20 @@ mod tests {
     const FAILURE: &str = r#"{"session_id":"abc123","cwd":"/Users/me","hook_event_name":"StopFailure","error":"rate_limit","error_details":"429 Too Many Requests","last_assistant_message":"API Error: Rate limit reached"}"#;
     const INTERRUPT: &str = r#"{"session_id":"abc123","cwd":"/Users/me","hook_event_name":"Interrupt","source":"user","reason":"stop"}"#;
     const END: &str = r#"{"session_id":"abc123","cwd":"/Users/me","hook_event_name":"SessionEnd","reason":"other"}"#;
+    use Assistant::{Claude, Codex};
     fn read(raw: &str) -> Option<Event> {
-        Event::read(raw.as_bytes(), true)
+        Event::read(Claude, raw.as_bytes(), true)
     }
     fn event(session: &str, step: Step) -> Event {
-        Event::new(session, step).unwrap()
+        Event::new(Claude, session, step).unwrap()
     }
     fn start(session: &str, words: &str) -> Event {
         event(session, Step::Start(Some(words.into())))
     }
     fn agents() -> Agents {
         let mut agents = Agents::default();
-        agents.show_words(true);
+        agents.follow(Claude, true);
+        agents.show_words(Claude, true);
         agents
     }
 
@@ -332,9 +362,9 @@ mod tests {
             assert_eq!(read(raw), Some(event("abc123", step)));
         }
         // Without the option, the words never leave this function.
-        let quiet = Event::read(PROMPT.as_bytes(), false).unwrap();
+        let quiet = Event::read(Claude, PROMPT.as_bytes(), false).unwrap();
         assert_eq!(quiet, event("abc123", Step::Start(None)));
-        assert_eq!(quiet.message(), "nox-agent 1 start abc123");
+        assert_eq!(quiet.message(), "nox-agent 2 claude start abc123");
     }
     #[test]
     fn nothing_but_the_step_and_the_prompt_is_kept() {
@@ -393,14 +423,14 @@ mod tests {
     fn truncated_giant_or_invalid_input_never_panics() {
         for raw in [PROMPT, STOP, FAILURE] {
             for end in 0..raw.len() {
-                assert_eq!(Event::read(&raw.as_bytes()[..end], true), None);
+                assert_eq!(Event::read(Claude, &raw.as_bytes()[..end], true), None);
             }
             for at in 0..raw.len() {
                 let mut bytes = raw.as_bytes().to_vec();
                 bytes[at] = 0xff;
-                assert_eq!(Event::read(&bytes, true), None);
+                assert_eq!(Event::read(Claude, &bytes, true), None);
                 bytes[at] = b'"';
-                let _ = Event::read(&bytes, true);
+                let _ = Event::read(Claude, &bytes, true);
             }
         }
         let big = |n: usize| {
@@ -458,30 +488,37 @@ mod tests {
         for raw in [
             "",
             "start a",
+            "nox-agent 1 start a",
+            "nox-agent 3 claude start a",
             "nox-agent 2 start a",
-            "nox-agent 1 ",
-            "nox-agent 1 done",
-            "nox-agent 1 done a because",
-            "nox-agent 1 open a",
-            "nox-agent 1 start ",
-            "nox-agent 1 start a/b words",
-            "nox-agent 1  start a",
+            "nox-agent 2 gemini start a",
+            "nox-agent 2 Claude start a",
+            "nox-agent 2 ",
+            "nox-agent 2 claude",
+            "nox-agent 2 claude ",
+            "nox-agent 2 claude done",
+            "nox-agent 2 claude done a because",
+            "nox-agent 2 claude open a",
+            "nox-agent 2 claude start ",
+            "nox-agent 2 claude start a/b words",
+            "nox-agent 2 claude  start a",
+            "nox-agent 2  claude start a",
         ] {
             assert_eq!(Event::open(raw.as_bytes()), None, "{raw}");
         }
-        assert_eq!(Event::open(b"nox-agent 1 done \xff"), None);
+        assert_eq!(Event::open(b"nox-agent 2 claude done \xff"), None);
         assert_eq!(
-            Event::open(format!("{HEAD}start a {}", "x".repeat(MESSAGE)).as_bytes()),
+            Event::open(format!("{HEAD}claude start a {}", "x".repeat(MESSAGE)).as_bytes()),
             None
         );
         // Whoever wrote the message, the words are tidied again.
-        let raw = format!("{HEAD}start a one\n\u{202e}two {}", "x".repeat(300));
+        let raw = format!("{HEAD}claude start a one\n\u{202e}two {}", "x".repeat(300));
         let Some(Step::Start(Some(words))) = Event::open(raw.as_bytes()).map(|e| e.step) else {
             panic!("words are kept")
         };
         assert!(words.starts_with("one two x") && words.chars().count() == WORDS);
         assert_eq!(
-            Event::open(b"nox-agent 1 start a <tag>x"),
+            Event::open(b"nox-agent 2 claude start a <tag>x"),
             Some(event("a", Step::Start(None)))
         );
     }
@@ -630,14 +667,14 @@ mod tests {
     fn words_are_erased_at_once() {
         let mut agents = agents();
         agents.update(start("a", "one"), 0);
-        agents.show_words(false);
-        agents.show_words(true);
+        agents.show_words(Claude, false);
+        agents.show_words(Claude, true);
         assert_eq!(agents.visible(1).unwrap().words(), "Working");
-        agents.show_words(false);
+        agents.show_words(Claude, false);
         agents.update(start("a", "two"), 2);
         assert_eq!(agents.visible(3).unwrap().words, None);
 
-        agents.show_words(true);
+        agents.show_words(Claude, true);
         agents.update(start("a", "three"), 4);
         agents.update(start("b", "four"), 4);
         agents.veil(true);
@@ -648,7 +685,79 @@ mod tests {
         agents.veil(false);
         assert_eq!(agents.visible(7).unwrap().words(), "Working");
         assert_eq!(agents.tasks.len(), 2);
-        agents.clear();
+        agents.follow(Claude, false);
         assert!(agents.visible(7).is_none());
+    }
+    /// The same session in both, as if one had started the other.
+    #[test]
+    fn two_assistants_never_touch_each_other() {
+        let start = |who, id: &str| {
+            let words = Some(format!("Private {}", who as usize));
+            Event::new(who, id, Step::Start(words)).unwrap()
+        };
+        let all = |agents: &Agents, who| agents.tasks.iter().filter(|t| t.who == who).count();
+        for (who, other) in [(Claude, Codex), (Codex, Claude)] {
+            let mut agents = Agents::default();
+            for one in Assistant::ALL {
+                agents.follow(one, true);
+                agents.show_words(one, true);
+            }
+            agents.update(start(other, "same"), 0);
+            agents.update(start(who, "same"), 0);
+            assert_eq!(agents.visible(1).unwrap().who(), who);
+            // A crowd only pushes out its own.
+            for i in 0..SESSIONS * 2 {
+                agents.update(start(who, &format!("s{i}")), 1);
+            }
+            assert_eq!((all(&agents, who), all(&agents, other)), (SESSIONS, 1));
+            // The prompts of one go, those of the other stay.
+            agents.show_words(who, false);
+            let theirs = format!("Private {}", who as usize);
+            assert!(!format!("{agents:?}").contains(&theirs));
+            assert!(format!("{agents:?}").contains("Private"));
+            agents.update(start(who, "new"), 2);
+            assert_eq!(agents.visible(3).unwrap().words(), "Working");
+            // Its end is not the end of the other one.
+            agents.update(start(who, "same"), 3);
+            assert!(agents.update(Event::new(who, "same", Step::Done).unwrap(), 4));
+            assert_eq!(all(&agents, other), 1);
+            agents.follow(who, false);
+            assert_eq!((all(&agents, who), all(&agents, other)), (0, 1));
+            assert!(!agents.update(start(who, "late"), 5));
+            assert_eq!(all(&agents, who), 0);
+            assert_eq!(
+                agents.visible(6).unwrap().words(),
+                format!("Private {}", other as usize)
+            );
+            // The lock is for both.
+            agents.veil(true);
+            assert!(!format!("{agents:?}").contains("Private"));
+        }
+    }
+    #[test]
+    fn codex_says_four_events_and_its_helpers_none() {
+        let read = |event: &str, more: &str| {
+            let raw = format!(
+                r#"{{"session_id":"s1","turn_id":"t1","cwd":"/","hook_event_name":"{event}","prompt":"Hi"{more}}}"#
+            );
+            Event::read(Codex, raw.as_bytes(), true).map(|e| (e.who, e.step))
+        };
+        for (event, step) in [
+            ("UserPromptSubmit", Some(Step::Start(Some("Hi".into())))),
+            ("Stop", Some(Step::Done)),
+            ("Interrupt", Some(Step::Gone)),
+            ("SessionEnd", Some(Step::Gone)),
+            ("StopFailure", None),
+            ("SubagentStop", None),
+            ("PermissionRequest", None),
+            ("SessionStart", None),
+        ] {
+            assert_eq!(read(event, ""), step.map(|s| (Codex, s)), "{event}");
+            assert_eq!(read(event, r#","agent_id":null"#), read(event, ""));
+            assert_eq!(
+                read(event, r#","agent_id":"a1","agent_type":"worker""#),
+                None
+            );
+        }
     }
 }

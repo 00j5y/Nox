@@ -2,6 +2,7 @@
 use crate::{
     State,
     agent::{self, Agents, Event},
+    assistant::Assistant,
 };
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -87,7 +88,7 @@ pub enum NoticeKind {
     /// Earphones that arrive or leave.
     Pods,
     /// A coding assistant that ends its turn.
-    Agent,
+    Agent(Assistant),
     Timer,
 }
 #[derive(Clone, Debug)]
@@ -259,19 +260,28 @@ impl Deck {
     /// Applies what a coding assistant tells. A known turn that ends is
     /// announced, without a word of its answer or of its error.
     pub fn agent(&mut self, event: Event, now: u64) {
-        let (title, detail) = match event.step {
-            agent::Step::Failed => ("Claude Code stopped", "An error ended the turn"),
-            _ => ("Claude Code is done", ""),
+        let who = event.who;
+        let (end, detail) = match event.step {
+            agent::Step::Failed => ("stopped", "An error ended the turn"),
+            _ => ("is done", ""),
         };
         if self.agents.update(event, now) && self.lock == Lock::Off {
             self.notify(
-                NoticeKind::Agent,
+                NoticeKind::Agent(who),
                 now,
-                title.into(),
+                format!("{} {end}", who.facts().name),
                 detail.into(),
                 0.,
                 4000,
             )
+        }
+    }
+    /// Follows a coding assistant from now on, or drops all that shows of it.
+    pub fn follow(&mut self, who: Assistant, on: bool) {
+        self.agents.follow(who, on);
+        let its = |b: &Banner| b.kind == NoticeKind::Agent(who);
+        if !on && self.banner.as_ref().is_some_and(its) {
+            self.banner = None
         }
     }
     /// Follows the session. A second message of the same kind changes nothing.
@@ -425,6 +435,7 @@ impl Deck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assistant::Assistant::{Claude, Codex};
     use Action::*;
     #[test]
     fn controls_follow_the_current_activity() {
@@ -579,7 +590,8 @@ mod tests {
         assert_eq!(duration(d.length), "3:00:00");
     }
     fn agent(d: &mut Deck, step: agent::Step, now: u64) {
-        d.agent(Event::new("a", step).unwrap(), now)
+        d.follow(Claude, true);
+        d.agent(Event::new(Claude, "a", step).unwrap(), now)
     }
     fn prompt() -> agent::Step {
         agent::Step::Start(Some("Private prompt".into()))
@@ -629,6 +641,29 @@ mod tests {
         assert_eq!(d.banner.unwrap().title, "Time’s up");
     }
     #[test]
+    fn turning_one_assistant_off_leaves_the_other() {
+        let mut d = Deck::default();
+        let turn = |d: &mut Deck, who, step, now| d.agent(Event::new(who, "a", step).unwrap(), now);
+        // Nothing before the user asks, even if the message comes.
+        turn(&mut d, Codex, prompt(), 0);
+        assert!(d.agents.visible(0).is_none());
+        for (off, other) in [(Claude, Codex), (Codex, Claude)] {
+            for who in [off, other] {
+                d.follow(who, true);
+                turn(&mut d, who, prompt(), 0);
+            }
+            turn(&mut d, other, agent::Step::Done, 1);
+            let title = d.banner.clone().unwrap().title;
+            assert_eq!(title, format!("{} is done", other.facts().name));
+            turn(&mut d, other, prompt(), 2);
+            d.follow(off, false);
+            assert_eq!(d.banner.as_ref().unwrap().title, title);
+            assert_eq!(d.agents.visible(2).unwrap().who(), other);
+            d.follow(other, false);
+            assert!(d.banner.is_none() && d.agents.visible(2).is_none());
+        }
+    }
+    #[test]
     fn a_locked_session_shows_and_announces_nothing_of_an_assistant() {
         use crate::wing::{Mark, Tail, current};
         // Before, during and after the lock, up to the end of each movement.
@@ -640,7 +675,7 @@ mod tests {
             (12_000, true),
         ] {
             let mut d = Deck::default();
-            d.agents.show_words(true);
+            d.agents.show_words(Claude, true);
             agent(&mut d, prompt(), 0);
             let mut shown = false;
             for now in (0..14_000).step_by(50) {

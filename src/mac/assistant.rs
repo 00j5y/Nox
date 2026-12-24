@@ -1,8 +1,8 @@
-//! Claude Code beside the camera: the hook, its private channel and the icon
-//! of the installed app. Off until the user turns it on.
+//! Coding assistants beside the camera: their hook, its private channel and the
+//! icon of the installed app. Each is off until the user turns it on.
 use super::*;
 use nox::hooks::{self, Link, Refusal};
-use nox::{activity::NoticeKind, patch, relay};
+use nox::{activity::NoticeKind, assistant::Assistant, patch, relay};
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::*;
 use std::os::{fd::AsRawFd, unix::ffi::OsStrExt, unix::net::UnixStream};
@@ -36,8 +36,8 @@ fn same_user(stream: &UnixStream) -> bool {
     // SAFETY: an open socket and two valid places for the answer.
     unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) == 0 && uid == user() }
 }
-/// `Nox --hook claude`: no window, no word, always a success. What it prints
-/// would reach the assistant, and a failure would block the prompt.
+/// `Nox --hook` and one assistant: no window, no word, always a success. What it
+/// prints would reach the assistant, and a failure would block the prompt.
 pub(super) fn hook() -> ! {
     std::panic::set_hook(Box::new(|_| std::process::exit(0)));
     // SAFETY: standard descriptors, before any other thread exists.
@@ -48,27 +48,29 @@ pub(super) fn hook() -> ! {
             libc::dup2(null, 2);
         }
     }
-    if std::env::args_os().nth(2).is_some_and(|a| a == "claude")
+    let word = std::env::args_os().nth(2);
+    if let Some(who) = word.and_then(|w| Assistant::of(w.to_str()?))
         && let Some(folder) = folder()
     {
-        let words = || autoreleasepool(|_| settings::on("ClaudePrompt"));
+        let words = move || autoreleasepool(|_| settings::on(who.facts().prompt));
         let path = relay::socket(&folder);
-        relay::tell(std::io::stdin(), words, path, same_user, LIMIT)
+        relay::tell(who, std::io::stdin(), words, path, same_user, LIMIT)
     }
     std::process::exit(0)
 }
 
+type Icon = Option<CFRetained<CGImage>>;
 thread_local! {
-    static ICON: RefCell<Option<CFRetained<CGImage>>> = const { RefCell::new(None) };
+    static ICONS: RefCell<[Icon; Assistant::ALL.len()]> =
+        const { RefCell::new([const { None }; Assistant::ALL.len()]) };
 }
 /// The icon of the installed app, read on this Mac and never kept elsewhere.
-pub(super) fn picture() -> Option<CFRetained<CGImage>> {
-    ICON.with_borrow(Clone::clone)
+pub(super) fn picture(who: Assistant) -> Icon {
+    ICONS.with_borrow(|all| all[who as usize].clone())
 }
-fn icon() -> Option<CFRetained<CGImage>> {
+fn icon(who: Assistant) -> Icon {
     let space = NSWorkspace::sharedWorkspace();
-    let app = space
-        .URLForApplicationWithBundleIdentifier(ns_string!("com.anthropic.claudefordesktop"))?;
+    let app = space.URLForApplicationWithBundleIdentifier(&NSString::from_str(who.facts().app))?;
     let image = space.iconForFile(&*app.path()?);
     const SIDE: usize = 128;
     let colors = CGColorSpace::new_device_rgb()?;
@@ -122,9 +124,15 @@ pub(super) enum Talk {
     Said(&'static str),
 }
 impl Talk {
-    pub(super) fn note(self) -> String {
+    pub(super) fn note(self, who: Assistant) -> String {
+        let file = who.facts().file;
         let text = match self {
-            Talk::Rest => "Claude Code tells Nox when a task starts and ends. All on this Mac.",
+            Talk::Rest => return rest(),
+            Talk::Ask if who == Assistant::Codex => {
+                "Needs Codex 0.150 or later. Nox copies this file to ~/Library/Application \
+                 Support/Nox/codex-hooks-backup.json and adds its hooks. You must then approve \
+                 them in Codex: /hooks in the terminal, Settings > Hooks in the app."
+            }
             Talk::Ask => {
                 "First update Claude Code to 2.1.335 or later: an older one shows a warning, or \
                  ignores the whole file. Nox then copies this file to ~/Library/\
@@ -139,17 +147,25 @@ impl Talk {
                 );
             }
             Talk::Copied => {
-                "Copied. Add these lines to ~/.claude/settings.json and save it. If it already \
-                 has \"hooks\", add the five events inside. Then choose Listen."
+                let count = match who {
+                    Assistant::Claude => "five",
+                    Assistant::Codex => "four",
+                };
+                return format!(
+                    "Copied. Add these lines to ~/{file} and save it. If it already \
+                     has \"hooks\", add the {count} events inside. Then choose Listen."
+                );
             }
             Talk::Absent => {
-                "The lines are not in ~/.claude/settings.json yet, or not all of them. \
-                 Add them, save the file, then choose Listen."
+                return format!(
+                    "The lines are not in ~/{file} yet, or not all of them. \
+                     Add them, save the file, then choose Listen."
+                );
             }
             Talk::Stuck(why) => {
                 return format!(
                     "{} Nox no longer listens. If its lines are in \
-                     ~/.claude/settings.json, remove them by hand.",
+                     ~/{file}, remove them by hand.",
                     why.text()
                 );
             }
@@ -158,19 +174,30 @@ impl Talk {
         text.into()
     }
 }
+/// The note when nothing is going on.
+pub(super) fn rest() -> String {
+    // Nox never knows whether the user approved them.
+    let text = if state(Assistant::Codex) == Link::On {
+        "Codex shows nothing here until you review and approve its hooks: /hooks in the \
+         terminal, Settings > Hooks in the app."
+    } else {
+        "Claude Code and Codex tell Nox when a task starts and ends. All on this Mac."
+    };
+    text.into()
+}
 /// A place in the folder of the user.
 fn home(path: &str) -> Option<PathBuf> {
     let home = std::env::home_dir().filter(|h| h.is_absolute())?;
     Some(home.join(path))
 }
-/// The user settings of Claude Code. A place set in a terminal is not known here.
-fn file() -> Option<PathBuf> {
-    home(".claude/settings.json")
+/// The file of this assistant. A place set in a terminal is not known here.
+fn file(who: Assistant) -> Option<PathBuf> {
+    home(who.facts().file)
 }
-/// What they held before the last change. Far from them: that folder can be
-/// shared, and they can hold secrets.
-fn copy() -> Option<PathBuf> {
-    home("Library/Application Support/Nox/claude-settings-backup.json")
+/// What it held before the last change. Far from it: that folder can be
+/// shared, and the file can hold secrets.
+fn copy(who: Assistant) -> Option<PathBuf> {
+    Some(home("Library/Application Support/Nox")?.join(who.facts().copy))
 }
 const MOVE: &str = "Move Nox to the Applications folder, open it again, then connect.";
 /// Where this copy of Nox is, unless macOS runs it from a place it will forget.
@@ -181,13 +208,18 @@ fn app() -> Option<String> {
 }
 /// Where things stand if Nox listens, or if it does not.
 /// Reads the file only while the settings are open. Shows none of it.
-fn link(on: bool) -> Link {
-    let text = file().ok_or(Refusal::Access);
+fn link(who: Assistant, on: bool) -> Link {
+    let text = file(who).ok_or(Refusal::Access);
     let text = text.and_then(|file| patch::read(&file, user()));
-    Link::of(on, text.as_deref().map_err(|why| *why), app().as_deref())
+    Link::of(
+        who,
+        on,
+        text.as_deref().map_err(|why| *why),
+        app().as_deref(),
+    )
 }
-pub(super) fn state() -> Link {
-    link(settings::on("ClaudeCode"))
+pub(super) fn state(who: Assistant) -> Link {
+    link(who, settings::on(who.facts().on))
 }
 /// Access lists and extended attributes stay with the file.
 pub(super) fn keep(old: &std::fs::File, new: &std::fs::File) -> std::io::Result<()> {
@@ -201,10 +233,13 @@ pub(super) fn keep(old: &std::fs::File, new: &std::fs::File) -> std::io::Result<
         Err(std::io::Error::last_os_error())
     }
 }
-fn change(edit: impl FnOnce(&str) -> Result<String, Refusal>) -> Result<(), Refusal> {
-    let file = file().ok_or(Refusal::Access)?;
-    let copy = copy().ok_or(Refusal::Copy)?;
-    patch::change(&file, &copy, user(), keep, edit)
+fn change(
+    who: Assistant,
+    edit: impl FnOnce(&str) -> Result<String, Refusal>,
+) -> Result<(), Refusal> {
+    let file = file(who).ok_or(Refusal::Access)?;
+    let copy = copy(who).ok_or(Refusal::Copy)?;
+    patch::change(&file, &copy, user(), who.facts().make, keep, edit)
 }
 
 /// Gives every event of the socket in `folder` to the display.
@@ -213,7 +248,7 @@ pub(super) fn listen(folder: &Path) -> std::io::Result<relay::Host> {
         // One at a time: a crowd waits outside instead of piling up here.
         dispatch2::DispatchQueue::main().exec_sync(|| {
             controller::with_owner(|d| {
-                if d.ivars().claude.borrow().is_some() {
+                if d.ivars().hooks.borrow().is_some() {
                     d.ivars().deck.borrow_mut().agent(event, controller::now());
                     d.schedule(0.03)
                 }
@@ -224,40 +259,48 @@ pub(super) fn listen(folder: &Path) -> std::io::Result<relay::Host> {
 }
 
 impl Delegate {
-    /// Opens or closes the channel as the settings say.
-    pub(super) fn claude(&self) {
+    /// Follows one assistant as the settings say. The others go on: they share
+    /// the channel, open while at least one is on.
+    pub(super) fn attend(&self, who: Assistant) {
         let data = self.ivars();
-        data.claude.take();
-        self.silence();
-        data.deck.borrow_mut().agents.clear();
-        data.deck
-            .borrow_mut()
-            .agents
-            .show_words(settings::on("ClaudePrompt"));
-        if settings::on("ClaudeCode")
+        let on = settings::on(who.facts().on);
+        if on {
+            ICONS.with_borrow_mut(|all| all[who as usize] = icon(who))
+        }
+        {
+            let mut deck = data.deck.borrow_mut();
+            deck.follow(who, on);
+            deck.agents
+                .show_words(who, settings::on(who.facts().prompt));
+        }
+        let mut all = Assistant::ALL.iter();
+        if !all.any(|who| settings::on(who.facts().on)) {
+            data.hooks.take();
+        } else if data.hooks.borrow().is_none()
             && let Some(folder) = folder()
         {
-            ICON.set(icon());
-            data.claude.replace(listen(&folder).ok());
+            data.hooks.replace(listen(&folder).ok());
         }
         controller::repaint()
     }
-    pub(super) fn claude_connect(&self) -> Talk {
+    pub(super) fn connect(&self, who: Assistant) -> Talk {
         let Some(app) = app() else {
             return Talk::Said(MOVE);
         };
-        match change(|text| hooks::connect(text, &app)) {
+        match change(who, |text| hooks::connect(who, text, &app)) {
             Ok(()) => {
-                self.claude_switch(true);
+                self.switch(who, true);
                 Talk::Rest
             }
             Err(Refusal::Changed) => Talk::Again,
+            // No file to add the lines to.
+            Err(why @ Refusal::Folder) => Talk::Said(why.text()),
             Err(why) => Talk::Paste(why),
         }
     }
     /// Only our own lines, never a word of the file. They stay on this Mac.
-    pub(super) fn claude_lines(&self) -> Talk {
-        let Some(lines) = app().and_then(|app| hooks::lines(&app).ok()) else {
+    pub(super) fn copy_lines(&self, who: Assistant) -> Talk {
+        let Some(lines) = app().and_then(|app| hooks::lines(who, &app).ok()) else {
             return Talk::Said(MOVE);
         };
         let board = NSPasteboard::generalPasteboard();
@@ -271,38 +314,38 @@ impl Delegate {
         }
     }
     /// The lines were added by hand: writes nothing in the file.
-    pub(super) fn claude_listen(&self) -> Talk {
-        if link(true) == Link::Missing {
+    pub(super) fn listen(&self, who: Assistant) -> Talk {
+        if link(who, true) == Link::Missing {
             return Talk::Absent;
         }
-        self.claude_switch(true);
+        self.switch(who, true);
         Talk::Rest
     }
     /// Stops at once, even when the file cannot be changed.
-    pub(super) fn claude_disconnect(&self) -> Talk {
-        self.claude_switch(false);
-        match change(hooks::disconnect) {
+    pub(super) fn disconnect(&self, who: Assistant) -> Talk {
+        self.switch(who, false);
+        match change(who, |text| hooks::disconnect(who, text)) {
             Ok(()) => Talk::Rest,
             Err(Refusal::Changed) => Talk::Said(Refusal::Changed.text()),
             Err(why) => Talk::Stuck(why),
         }
     }
-    fn claude_switch(&self, on: bool) {
-        NSUserDefaults::standardUserDefaults().setBool_forKey(on, ns_string!("ClaudeCode"));
-        self.claude()
-    }
-    /// Removes an end that is on screen.
-    fn silence(&self) {
-        let mut deck = self.ivars().deck.borrow_mut();
-        let ours = |b: &nox::activity::Banner| b.kind == NoticeKind::Agent;
-        if deck.banner.as_ref().is_some_and(ours) {
-            deck.banner = None
-        }
+    fn switch(&self, who: Assistant, on: bool) {
+        let key = NSString::from_str(who.facts().on);
+        NSUserDefaults::standardUserDefaults().setBool_forKey(on, &key);
+        self.attend(who)
     }
     /// The session locks, even when Nox shows no padlock.
-    pub(super) fn claude_veil(&self) {
-        self.silence();
-        self.ivars().deck.borrow_mut().agents.veil(true);
+    pub(super) fn veil(&self) {
+        {
+            let mut deck = self.ivars().deck.borrow_mut();
+            // An end that is on screen goes too.
+            let end = |b: &nox::activity::Banner| matches!(b.kind, NoticeKind::Agent(_));
+            if deck.banner.as_ref().is_some_and(end) {
+                deck.banner = None
+            }
+            deck.agents.veil(true);
+        }
         self.pump()
     }
 }

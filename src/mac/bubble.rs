@@ -138,10 +138,11 @@ impl Bead {
             return;
         }
         let mut tiles = d.tiles.borrow_mut();
-        if old.is_none_or(|o| o.live != bubble.live) {
+        if old.is_none_or(|o| o.live != bubble.live || o.name() != bubble.name()) {
             clear(&mut tiles);
-            // Only a new activity changes the name. A running clock says nothing.
-            let name = format!("Nox · {}", bubble.live.name());
+            // Only a new activity, or another assistant, changes the name. A
+            // running clock says nothing.
+            let name = format!("Nox · {}", bubble.name());
             self.setAccessibilityLabel(Some(&NSString::from_str(&name)));
         }
         let nodes = bubble.draw(d.spot.size());

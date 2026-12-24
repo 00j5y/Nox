@@ -2,6 +2,7 @@
 //! folder only this user can enter. One small message per connection, one
 //! connection read at a time, the others wait in the kernel's own bounded line.
 use crate::agent::{Event, INPUT, MESSAGE};
+use crate::assistant::Assistant;
 use std::fs::{self, DirBuilder, Permissions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
@@ -163,6 +164,7 @@ fn until(mut stream: &UnixStream, end: Instant, delay: Delay, raw: &mut Vec<u8>)
 /// The whole work of a hook: reads what it is given, tells the app, and is back
 /// within `limit` whatever happens. It never says whether anyone listened.
 pub fn tell(
+    who: Assistant,
     input: impl Read + Send + 'static,
     words: impl FnOnce() -> bool + Send + 'static,
     path: PathBuf,
@@ -175,7 +177,7 @@ pub fn tell(
         let mut raw = Vec::new();
         let read = input.take(INPUT as u64 + 1).read_to_end(&mut raw);
         if read.is_ok()
-            && let Some(event) = Event::read(&raw, words())
+            && let Some(event) = Event::read(who, &raw, words())
         {
             let _ = send(&path, trust, &event);
         }
@@ -203,6 +205,7 @@ fn send(path: &Path, trust: Trust, event: &Event) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::agent::Step;
+    use crate::assistant::Assistant::{Claude, Codex};
     use std::sync::atomic::AtomicU32;
 
     /// A folder of its own for each test, gone with it.
@@ -239,7 +242,14 @@ mod tests {
         }
         fn hook(&self, input: impl Read + Send + 'static, words: bool, trust: Trust) -> Duration {
             let start = Instant::now();
-            tell(input, move || words, socket(&self.folder()), trust, LIMIT);
+            tell(
+                Claude,
+                input,
+                move || words,
+                socket(&self.folder()),
+                trust,
+                LIMIT,
+            );
             start.elapsed()
         }
     }
@@ -256,7 +266,7 @@ mod tests {
         r#"{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"Plan a trip"}"#;
     const STOP: &str = r#"{"session_id":"s1","hook_event_name":"Stop"}"#;
     fn start(words: Option<&str>) -> Event {
-        Event::new("s1", Step::Start(words.map(Into::into))).unwrap()
+        Event::new(Claude, "s1", Step::Start(words.map(Into::into))).unwrap()
     }
     fn mode(path: &Path) -> u32 {
         fs::symlink_metadata(path).unwrap().mode() & 0o777
@@ -282,7 +292,7 @@ mod tests {
         place.tell(STOP, true);
         assert_eq!(
             events.recv_timeout(SOON),
-            Ok(Event::new("s1", Step::Done).unwrap())
+            Ok(Event::new(Claude, "s1", Step::Done).unwrap())
         );
         // Turned off: the socket goes, and so does the thread with its sender.
         drop(host);
@@ -292,6 +302,19 @@ mod tests {
             Err(mpsc::RecvTimeoutError::Disconnected)
         );
         place.tell(START, true);
+    }
+    /// The same words, the same session: only the hook says who calls.
+    #[test]
+    fn each_hook_speaks_for_its_own_assistant() {
+        let place = Place::new();
+        let (_host, events) = place.open(|_| true).unwrap();
+        for who in [Codex, Claude] {
+            let input = io::Cursor::new(START);
+            let path = socket(&place.folder());
+            tell(who, input, || false, path, |_| true, SOON);
+            let event = Event::new(who, "s1", Step::Start(None)).unwrap();
+            assert_eq!(events.recv_timeout(SOON), Ok(event));
+        }
     }
     #[test]
     fn a_hook_never_waits_for_the_app() {
@@ -331,13 +354,13 @@ mod tests {
         }
         let (_host, events) = place.open(|_| true).unwrap();
         let long = format!("{} {}", good.message(), "a".repeat(MESSAGE));
-        let twice = format!("{}\nnox-agent 1 done s1", good.message());
+        let twice = format!("{}\nnox-agent 2 claude done s1", good.message());
         for raw in [b"".as_slice(), b"hello", b"\xff\xfe", long.as_bytes()] {
             assert_eq!(visit(&place, &events, raw, QUIET), None);
         }
         // One message per connection: the rest is only words.
         let one = visit(&place, &events, twice.as_bytes(), SOON).unwrap();
-        assert_eq!(one, start(Some("Hi nox-agent 1 done s1")));
+        assert_eq!(one, start(Some("Hi nox-agent 2 claude done s1")));
         // A silent caller holds the line for a moment only.
         let silent = UnixStream::connect(socket(&place.folder())).unwrap();
         let since = Instant::now();

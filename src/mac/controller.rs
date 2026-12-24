@@ -190,8 +190,8 @@ fn face(deck: &Deck, t: u64, notice: bool, app: &AppData) -> Face {
         {
             return Face::pods(pods, app.ears.here.get());
         }
-        if b.kind == NoticeKind::Agent {
-            return Face::turn(&b.title, &b.detail);
+        if let NoticeKind::Agent(who) = b.kind {
+            return Face::turn(who, &b.title, &b.detail);
         }
         return Face::alert(&b.title, &b.detail, b.ratio);
     }
@@ -208,7 +208,7 @@ fn face(deck: &Deck, t: u64, notice: bool, app: &AppData) -> Face {
                 return f;
             }
             if let Some(task) = deck.agents.visible(t) {
-                return Face::agent(task.words(), deck.controls());
+                return Face::agent(task.who(), task.words(), deck.controls());
             }
             let today = date(ns_string!("EEEE, d MMMM"), 0.);
             let mut f = new(&hour(0.), &today, 0., GLOW);
@@ -443,9 +443,9 @@ impl Delegate {
                     active = true;
                     let card = regular.get_or_insert_with(|| face(&deck, t, false, data));
                     if let Some(canvas) = &d.canvas {
-                        let name = if card.agent {
+                        let name = if let Some(who) = card.agent {
                             // Never the prompt, which could be read aloud.
-                            format!("Nox · {}", nox::bubble::Live::Agent.name())
+                            format!("Nox · {}", who.facts().working)
                         } else {
                             format!(
                                 "Nox · {} · {} · {}",

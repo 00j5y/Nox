@@ -3,6 +3,7 @@ pub use crate::icon::Icon;
 use crate::{
     activity::{Action, Page, Repeat},
     agent,
+    assistant::Assistant,
     pods::Pods,
 };
 pub const INK: &str = "FFFFFF";
@@ -116,7 +117,7 @@ pub struct Face {
     /// A one-off activity takes the place of the clock on Home.
     pub task: bool,
     /// A coding assistant: the app draws its icon over `badge`.
-    pub agent: bool,
+    pub agent: Option<Assistant>,
     /// Shuffle and repeat, only while a track is loaded.
     pub modes: Option<(bool, Repeat)>,
 }
@@ -141,7 +142,7 @@ impl Face {
             stats: Vec::new(),
             pair: None,
             task: false,
-            agent: false,
+            agent: None,
             modes: None,
         }
     }
@@ -184,18 +185,18 @@ impl Face {
         face
     }
     /// A coding assistant at work, with the prompt when it may be shown.
-    pub fn agent(words: &str, buttons: [&'static str; 3]) -> Self {
-        let mut face = Self::new(Page::Home, "Claude Code", words, 0., buttons, GLOW);
+    pub fn agent(who: Assistant, words: &str, buttons: [&'static str; 3]) -> Self {
+        let mut face = Self::new(Page::Home, who.facts().name, words, 0., buttons, GLOW);
         face.icon = Icon::Prompt;
-        face.agent = true;
+        face.agent = Some(who);
         face
     }
     /// The end of its turn.
-    pub fn turn(title: &str, detail: &str) -> Self {
+    pub fn turn(who: Assistant, title: &str, detail: &str) -> Self {
         let mut face = Self::alert(title, detail, 0.);
         face.icon = Icon::Prompt;
         face.color = GLOW;
-        face.agent = true;
+        face.agent = Some(who);
         face
     }
     /// Where the icon of the assistant goes, and the radius of its corners.
@@ -211,7 +212,7 @@ impl Face {
             HERO
         };
         let round = b.w * 0.23;
-        self.agent.then_some((b, round))
+        self.agent.map(|_| (b, round))
     }
     /// Only quantities get a gauge, never a yes or no.
     fn level(&self) -> bool {
@@ -630,7 +631,7 @@ pub fn draw(width: f64, face: &Face) -> Vec<Node> {
     }
     let halo = shape(8., 34., 196., 112., Paint::Aura, shade(c));
     match face.page {
-        Page::Home if face.agent => {
+        Page::Home if face.agent.is_some() => {
             n.push(halo);
             turn(&mut n, width, face)
         }
@@ -760,7 +761,7 @@ fn alert(n: &mut Vec<Node>, width: f64, face: &Face) {
     let side = if level { 62. } else { rings * 42. };
     let w = width - EDGE - x - side;
     // Alone, the title stands in the middle of the tile.
-    let alone = face.agent && face.detail.is_empty();
+    let alone = face.agent.is_some() && face.detail.is_empty();
     let rise = if alone { 8.5 } else { 18. };
     n.push(text(
         x,

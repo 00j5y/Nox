@@ -9,9 +9,9 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_quartz_core::*;
 use std::cell::{Cell, OnceCell, RefCell};
+mod assistant;
 mod bubble;
 mod calendar;
-mod claude;
 mod clipboard;
 mod controller;
 mod cover;
@@ -34,6 +34,7 @@ mod surface;
 mod trial;
 mod ui;
 use nox::activity::{Action, Deck, Lock, Page};
+use nox::assistant::Assistant;
 use nox::bubble::Row;
 use surface::Surface;
 
@@ -400,10 +401,10 @@ struct AppData {
     receipt_rejected: Cell<bool>,
     controls: Cell<Option<(Page, [&'static str; 3])>>,
     media: media::Transport,
-    /// The channel of Claude Code, only while it is on.
-    claude: RefCell<Option<nox::relay::Host>>,
-    /// Where the user is on the way to connect it.
-    talk: Cell<claude::Talk>,
+    /// The channel of the assistants, only while one is on.
+    hooks: RefCell<Option<nox::relay::Host>>,
+    /// Which one the user is connecting, and how far that is.
+    talk: Cell<Option<(Assistant, assistant::Talk)>>,
     /// The full screen player, only while it is open.
     show: RefCell<Option<std::rc::Rc<player::Show>>>,
     /// The guide of the first launch, only while it is open.
@@ -449,7 +450,7 @@ define_class!(
                 return
             }
             if settings::on("LocalEvents")&&!std::env::args_os().any(|a|a=="--baseline"){self.jobs()}
-            if !std::env::args_os().any(|a|a=="--baseline"){self.ivars().sources.borrow_mut().configure();calendar::restore(self.mtm());if settings::on("ClaudeCode"){self.claude()}}
+            if !std::env::args_os().any(|a|a=="--baseline"){self.ivars().sources.borrow_mut().configure();calendar::restore(self.mtm());for who in Assistant::ALL{if settings::on(who.facts().on){self.attend(who)}}}
             let plain=std::env::args_os().any(|a|a=="--baseline"||a=="--no-intro");
             let intro=!plain&&!settings::on("SkipIntro");
             let first=!plain&&!settings::on(guide::SEEN);
@@ -475,7 +476,7 @@ define_class!(
             }
         }
         #[unsafe(method(applicationWillTerminate:))]
-        fn leaving(&self,_notification:&NSNotification){self.ivars().claude.take();}
+        fn leaving(&self,_notification:&NSNotification){self.ivars().hooks.take();}
     }
     impl Delegate{
         #[cfg(feature="gallery")]
@@ -587,7 +588,7 @@ impl Delegate {
     fn session(&self, locked: bool) {
         let data = self.ivars();
         if locked && settings::on("NoLock") {
-            self.claude_veil();
+            self.veil();
             return;
         }
         data.deck.borrow_mut().session(controller::now(), locked);
@@ -726,7 +727,7 @@ impl Delegate {
                 item.setTarget(Some(self));
             }
             menu.addItem(&NSMenuItem::separatorItem(mtm));
-            for (tag, title, icon) in [
+            const TOOLS: [(isize, &str, &str); 8] = [
                 (5, "Connect Apple Music…", "music.note"),
                 (6, "Connect Spotify…", "waveform"),
                 (7, "Disconnect player", "xmark.circle"),
@@ -735,7 +736,9 @@ impl Delegate {
                 (1, "Clear & disable clipboard", "trash"),
                 (2, "Calendar…", "calendar"),
                 (3, "Clear & disable calendar", "trash"),
-            ] {
+            ];
+            const _: () = settings::apart(&TOOLS);
+            for (tag, title, icon) in TOOLS {
                 let item = menu.addItemWithTitle_action_keyEquivalent(
                     &NSString::from_str(title),
                     Some(sel!(noxTool:)),
@@ -772,7 +775,7 @@ impl Delegate {
                 ns_string!(""),
             );
             guide.setTarget(Some(self));
-            guide.setTag(19);
+            guide.setTag(settings::GUIDE);
             menu.addItem(&NSMenuItem::separatorItem(mtm));
             menu.addItemWithTitle_action_keyEquivalent(
                 ns_string!("Quit Nox"),
@@ -786,7 +789,7 @@ impl Delegate {
 }
 pub fn run() {
     if std::env::args_os().nth(1).is_some_and(|s| s == "--hook") {
-        claude::hook()
+        assistant::hook()
     }
     #[cfg(feature = "distribution")]
     if std::env::args_os()

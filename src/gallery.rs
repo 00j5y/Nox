@@ -3,6 +3,7 @@ use crate::{
     Layout, Screen, Size,
     activity::{Action, Deck, Page, Repeat, Track},
     agent::{Event, Step},
+    assistant::Assistant::{self, Claude, Codex},
     bubble::Row,
     lyrics::Lyrics,
     pods::Pods,
@@ -65,20 +66,36 @@ pub fn wings() -> Vec<(&'static str, Wing)> {
     add("Sur batterie", &|d| {
         notice(d, "Power", "18% · Battery", 0.18)
     });
-    add("Claude Code", &|d| ask(d, true));
-    add("Claude Code, sans la demande", &|d| ask(d, false));
+    add("Claude Code", &|d| ask(d, Claude, true));
+    add("Claude Code, sans la demande", &|d| ask(d, Claude, false));
+    add("Codex", &|d| ask(d, Codex, true));
+    add("Codex, sans la demande", &|d| ask(d, Codex, false));
+    add("Claude Code puis Codex", &both);
     list
 }
+/// Two at work. The last one asked is shown.
+fn both(deck: &mut Deck) {
+    ask(deck, Claude, true);
+    ask(deck, Codex, true)
+}
 /// A coding assistant at work, with a prompt written for Nox.
-fn ask(deck: &mut Deck, words: bool) {
-    deck.agents.show_words(words);
-    let step = Step::Start(Some(PROMPT.into()));
-    if let Some(event) = Event::new("example", step) {
+fn ask(deck: &mut Deck, who: Assistant, words: bool) {
+    deck.follow(who, true);
+    deck.agents.show_words(who, words);
+    let step = Step::Start(Some(prompt(who).into()));
+    if let Some(event) = Event::new(who, "example", step) {
         deck.agent(event, 0)
     }
 }
-const PROMPT: &str = "Make the settings page easier to read, then check that every label \
-                      still fits on a small screen and in the dark theme";
+fn prompt(who: Assistant) -> &'static str {
+    match who {
+        Claude => {
+            "Make the settings page easier to read, then check that every label \
+             still fits on a small screen and in the dark theme"
+        }
+        Codex => "Add a test for an empty list, then run them all",
+    }
+}
 /// A resting notch with its bubbles, all with invented content.
 pub struct Detached {
     pub name: &'static str,
@@ -129,10 +146,14 @@ pub fn bubbles() -> Vec<Detached> {
     let assistant = |d: &mut Deck| {
         clocks(d);
         d.watch = Default::default();
-        ask(d, true)
+        ask(d, Claude, true)
+    };
+    let last = |d: &mut Deck| {
+        assistant(d);
+        ask(d, Codex, true)
     };
     let song = |d: &mut Deck| {
-        ask(d, true);
+        ask(d, Claude, true);
         d.track = Some(Track {
             playing: true,
             ..Track::default()
@@ -157,6 +178,7 @@ pub fn bubbles() -> Vec<Detached> {
             1.,
             &song,
         ),
+        make("Minuteur, Claude Code puis Codex", real, 1., &last),
     ]
     .into_iter()
     .flatten()
@@ -253,7 +275,11 @@ pub fn scenes() -> Vec<(&'static str, Face)> {
     );
     task.task = true;
     task.icon = Icon::Transfer;
-    let agent = |words| Face::agent(words, ["Stopwatch", "Focus 25m", "Music"]);
+    let agent = |who, words| Face::agent(who, words, ["Stopwatch", "Focus 25m", "Music"]);
+    let mut deck = Deck::default();
+    both(&mut deck);
+    let last = deck.agents.visible(1);
+    let last = last.map_or((Claude, ""), |task| (task.who(), task.words()));
     vec![
         ("Accueil", home),
         ("Musique", music),
@@ -341,12 +367,19 @@ pub fn scenes() -> Vec<(&'static str, Face)> {
         ),
         ("Volume", Face::alert("Volume", "Speakers", 0.74)),
         ("Muet", Face::alert("Muted", "Speakers", 0.)),
-        ("Claude Code", agent(PROMPT)),
-        ("Claude Code, sans la demande", agent("Working")),
-        ("Claude Code a fini", Face::turn("Claude Code is done", "")),
+        ("Claude Code", agent(Claude, prompt(Claude))),
+        ("Claude Code, sans la demande", agent(Claude, "Working")),
+        (
+            "Claude Code a fini",
+            Face::turn(Claude, "Claude Code is done", ""),
+        ),
         (
             "Claude Code s’est arrêté",
-            Face::turn("Claude Code stopped", "An error ended the turn"),
+            Face::turn(Claude, "Claude Code stopped", "An error ended the turn"),
         ),
+        ("Codex", agent(Codex, prompt(Codex))),
+        ("Codex, sans la demande", agent(Codex, "Working")),
+        ("Codex a fini", Face::turn(Codex, "Codex is done", "")),
+        ("Claude Code puis Codex", agent(last.0, last.1)),
     ]
 }

@@ -41,14 +41,6 @@ impl Live {
             _ => Action::Select(self.page()),
         }
     }
-    /// Spoken name. It never holds a value, a title or a file name.
-    pub fn name(self) -> &'static str {
-        match self {
-            Live::Agent => "Claude Code, working",
-            Live::Progress => "Progress",
-            _ => self.page().name(),
-        }
-    }
     fn side(self) -> Side {
         match self {
             Live::Meeting | Live::Focus | Live::Watch => Side::Left,
@@ -145,7 +137,10 @@ impl Bubble {
             Live::Meeting => (Mark::Icon(Icon::Calendar), PEACH),
             Live::Focus => (wing::session(deck, now), GLOW),
             Live::Watch => (wing::lap(deck, now), PEACH),
-            Live::Agent => (Mark::App, GLOW),
+            Live::Agent => {
+                let task = deck.agents.visible(now);
+                (task.map_or(Mark::None, |t| Mark::App(t.who())), GLOW)
+            }
             Live::Music => (Mark::Cover, MINT),
             Live::Progress => {
                 let ratio = deck.jobs.visible(now).map_or(0., |j| j.ratio());
@@ -154,10 +149,18 @@ impl Bubble {
         };
         Self { live, mark, color }
     }
+    /// Spoken name. It never holds a value, a title or a file name.
+    pub fn name(&self) -> &'static str {
+        match (self.live, self.mark) {
+            (_, Mark::App(who)) => who.facts().working,
+            (Live::Progress, _) => "Progress",
+            _ => self.live.page().name(),
+        }
+    }
     /// The sign decides, not the side. `size` is the height of the bubble.
     pub fn width(&self, size: f64) -> f64 {
         match self.mark {
-            Mark::Cover | Mark::App => size * WIDE,
+            Mark::Cover | Mark::App(_) => size * WIDE,
             _ => size,
         }
     }
@@ -179,7 +182,7 @@ impl Bubble {
                     icon(middle, middle, b.w * 0.6, Icon::Note, c),
                 ]
             }
-            Mark::App => {
+            Mark::App(_) => {
                 let (b, round) = cover(size);
                 app(&b, round, c).to_vec()
             }
@@ -542,6 +545,7 @@ mod tests {
         Screen, Size,
         activity::Track,
         agent,
+        assistant::Assistant,
         jobs::Job,
         scene::{DASH, DASHES},
     };
@@ -579,9 +583,10 @@ mod tests {
             d.jobs.update(Job::parse("transfer 64", NOW).unwrap())
         }
         if on(Live::Agent) {
-            d.agents.show_words(true);
+            d.follow(Assistant::Claude, true);
+            d.agents.show_words(Assistant::Claude, true);
             let step = agent::Step::Start(Some("Private prompt".into()));
-            d.agent(agent::Event::new("a", step).unwrap(), 0)
+            d.agent(agent::Event::new(Assistant::Claude, "a", step).unwrap(), 0)
         }
         d.prefer_music = bits & 64 != 0;
         d
@@ -795,7 +800,7 @@ mod tests {
                         assert!((b.x * 2. + b.w - size).abs() < 1e-9, "{b:?}");
                     }
                 }
-                let name = bubble.live.name();
+                let name = bubble.name();
                 assert!(!name.contains("Private") && !name.chars().any(|c| c.is_ascii_digit()));
             }
         }
@@ -820,7 +825,7 @@ mod tests {
                     assert!(near(s.depth() + s.radius(), h));
                     let f = &n[0].frame;
                     match b.mark {
-                        Mark::Cover | Mark::App => {
+                        Mark::Cover | Mark::App(_) => {
                             assert!(near(f.w, 0.6 * tall) && f.w == f.h);
                             let Paint::Blend(round, _) = n[0].paint else {
                                 panic!()

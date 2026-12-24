@@ -3,6 +3,7 @@
 use crate::{
     Size,
     activity::{Banner, Deck, Lock, NoticeKind, Page, duration, fraction},
+    assistant::Assistant,
     scene::{
         self, Align, Box2, Font, GLOW, INK, Icon, MINT, Node, PEACH, Paint, TRACK, Type, icon,
         pill, shape, text,
@@ -18,7 +19,7 @@ pub enum Mark {
     /// Album cover. A note stands in until the app draws the picture.
     Cover,
     /// Icon of an app. A drawn sign stands in until the app finds the real one.
-    App,
+    App(Assistant),
     /// Padlock, open or closed.
     Lock(bool),
 }
@@ -72,7 +73,7 @@ impl Wing {
             Mark::None => 0.,
             Mark::Icon(_) | Mark::Lock(_) => 15.,
             Mark::Ring(..) => 18.,
-            Mark::Cover | Mark::App => 20.,
+            Mark::Cover | Mark::App(_) => 20.,
         };
         let gap = if mark > 0. { 5. } else { 0. };
         let word = match self.tail {
@@ -121,7 +122,7 @@ impl Wing {
                 n.push(icon(b.x + b.w / 2., y, b.w * 0.6, Icon::Note, c));
                 x += b.w + 5.;
             }
-            Mark::App => {
+            Mark::App(_) => {
                 let b = cover(closed);
                 n.extend(scene::app(&b, 5., c));
                 x += b.w + 5.;
@@ -251,8 +252,9 @@ pub(crate) fn activity(deck: &Deck, now: u64, shared: bool) -> Option<Wing> {
         Some(Page::Watch) => timer(lap(deck, now), duration(deck.watch.value(now)), PEACH),
         Some(Page::Music) => Wing::new(Mark::Cover, "", Tail::Wave, MINT),
         Some(Page::Home) => {
-            let words = scene::fit(deck.agents.visible(now)?.words(), 12., WORDS);
-            Wing::new(Mark::App, "", Tail::Words(words), GLOW)
+            let task = deck.agents.visible(now)?;
+            let words = scene::fit(task.words(), 12., WORDS);
+            Wing::new(Mark::App(task.who()), "", Tail::Words(words), GLOW)
         }
         Some(Page::Agenda) => {
             let start = deck.meeting.as_ref().map_or(now, |(_, t)| *t);
@@ -346,7 +348,8 @@ mod tests {
     #[test]
     fn a_prompt_never_widens_the_notch_past_the_widest_news() {
         let mut d = Deck::default();
-        d.agents.show_words(true);
+        d.follow(Assistant::Claude, true);
+        d.agents.show_words(Assistant::Claude, true);
         for prompt in [
             "Hi",
             "Refactor the settings page",
@@ -357,7 +360,10 @@ mod tests {
             "👩\u{200d}👩\u{200d}👧\u{200d}👦👩\u{200d}👩\u{200d}👧\u{200d}👦👩\u{200d}👩\u{200d}👧\u{200d}👦",
         ] {
             let step = crate::agent::Step::Start(Some(prompt.into()));
-            d.agent(crate::agent::Event::new("a", step).unwrap(), 0);
+            d.agent(
+                crate::agent::Event::new(Assistant::Claude, "a", step).unwrap(),
+                0,
+            );
             let wing = current(&d, 1, true).unwrap();
             assert!(wing.side() <= 86., "{} {wing:?}", wing.side());
             let Tail::Words(words) = &wing.tail else {
@@ -369,7 +375,7 @@ mod tests {
                 assert_eq!(wing.draw(closed)[0].frame, cover(closed));
             }
         }
-        d.agents.show_words(false);
+        d.agents.show_words(Assistant::Claude, false);
         let wing = current(&d, 1, true).unwrap();
         assert_eq!(wing.tail, Tail::Words("Working".into()));
     }

@@ -119,7 +119,7 @@ impl Wakeup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{activity::Action, agent};
+    use crate::{activity::Action, agent, assistant::Assistant};
     fn open() -> Display {
         Display {
             card: true,
@@ -275,7 +275,8 @@ mod tests {
     #[test]
     fn an_assistant_at_work_never_wakes_the_app() {
         let mut deck = Deck::default();
-        let event = |step| agent::Event::new("a", step).unwrap();
+        let event = |step| agent::Event::new(Assistant::Claude, "a", step).unwrap();
+        deck.follow(Assistant::Claude, true);
         deck.agent(event(agent::Step::Start(None)), 0);
         let expiry = 2 * 60 * 60 * 1000;
         for (card, badge) in [(true, true), (true, false), (false, true), (false, false)] {
