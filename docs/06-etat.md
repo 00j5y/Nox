@@ -11,7 +11,8 @@ L’application se construit, passe ses tests et se lance sur un Mac virtuel Git
 | Écrans | Encoche virtuelle, écran principal ou sélection individuelle parmi les sept premiers, tailles normale et large, échelle native | La sélection individuelle expire à la déconnexion ou à la fermeture. Tester Spaces, veille, ProMotion et plein écran |
 | Activités | Minuteur, chronomètre, batterie, musique, rendez-vous et tâches locales. Les rendez-vous des cinq prochaines minutes sont prioritaires | Les compteurs de session ne sont pas restaurés au redémarrage. Vérifier les changements d’heure |
 | Bulles latérales | Première activité dans l’encoche, deux suivantes au plus dans des bulles noires un peu moins hautes que l’encoche et décollées du haut de l’écran, un seul signe chacune, sans titre ni nom : pochette ou anneau de huit traits, sans icône. Clic vers la carte, option **Side bubbles** active par défaut. Musique et horloge unique restent sans bulle : elles partagent l’encoche, ou la musique l’occupe seule avec **Music before timers** | Non essayées sur un Mac physique. Une bulle peut couvrir un menu ou une icône de la barre de menus, l’option permet alors de les couper. Elle y prend, intervalle compris, jusqu’à 55 points de plus de chaque côté sur la plus haute encoche testée, 43 points. Focus et chronomètre se distinguent par leur couleur, et par leur nom dans VoiceOver. Sans Retina, les huit traits se touchent sur une encoche virtuelle, mais la part allumée se lit. Un clic dans la moitié de l’intervalle proche de l’encoche peut l’ouvrir. Elles se cachent sans place suffisante, sous une carte ouverte, pendant le lecteur plein écran et au verrouillage. Fluidité, clics voisins, VoiceOver, mémoire et processeur à mesurer |
-| Claude Code | Désactivé par défaut. **Connect** ajoute un hook à cinq événements de `~/.claude/settings.json`, après un second clic et une [copie du fichier](#suivre-claude-code), et **Disconnect** retire uniquement ces hooks. À défaut, les lignes sont à coller soi-même. Pendant une tâche : icône à gauche, **Working** ou les premiers mots de la demande à droite, texte sur deux lignes au plus dans Today. Fin ou erreur annoncée quatre secondes, sans la réponse ni le détail. Huit sessions suivies au plus, la plus récente affichée. Ordre : rendez-vous, musique avec **Music before timers**, Focus, chronomètre, Claude Code, musique, progression | Non essayé sur un Mac, ni avec Claude Code. L’identifiant de l’application Claude, qui sert à trouver son icône, reste à confirmer : à défaut, un signe neutre dessiné par Nox. À droite de la caméra, la place ne laisse voir qu’un ou deux mots. Voir les [limites](#suivre-claude-code) |
+| Claude Code | Désactivé par défaut. **Connect** ajoute un hook à cinq événements de `~/.claude/settings.json`, après un second clic et une [copie du fichier](#suivre-claude-code), et **Disconnect** retire uniquement ces hooks. À défaut, les lignes sont à coller soi-même. Pendant une tâche : icône à gauche, **Working** ou les premiers mots de la demande à droite, texte sur deux lignes au plus dans Today. Fin ou erreur annoncée quatre secondes, sans la réponse ni le détail. Huit sessions suivies au plus par assistant, la plus récente affichée. Ordre : rendez-vous, musique avec **Music before timers**, Focus, chronomètre, assistants, musique, progression | Non essayé sur un Mac, ni avec Claude Code. L’identifiant de l’application Claude, qui sert à trouver son icône, reste à confirmer : à défaut, un signe neutre dessiné par Nox. À droite de la caméra, la place ne laisse voir qu’un ou deux mots. Voir les [limites](#suivre-claude-code) |
+| Codex | Désactivé par défaut. Mêmes boutons, mêmes dessins et mêmes durées que Claude Code, avec son propre **Show the prompt**. **Connect** ajoute un hook à quatre événements de `~/.codex/hooks.json`, après un second clic et une copie. Rien ne s’affiche avant l’[approbation des hooks dans Codex](#suivre-codex), que Nox explique sans pouvoir la donner ni la constater | Non essayé sur un Mac, ni avec Codex. Voir les [limites](#suivre-codex) |
 | Musique | Détection des lecteurs ouverts à la consultation du réglage, connexion volontaire puis lecteur retenu d’un lancement à l’autre, sans jamais l’ouvrir, titre, artiste, commandes et recherche dans la piste | Music et Spotify uniquement. Les notifications sont des indices. Autorisations et dictionnaires AppleScript à tester avec les lecteurs installés |
 | Carte transparente | Noire contre la caméra, puis verre clair laissant voir le bureau une fois ouverte. Verre système sur macOS 26, flou système avant. L’encoche au repos reste noire. Réglage dédié et respect de Réduire la transparence | Rendu, contraste et consommation à vérifier sur un vrai Mac |
 | Lecteur plein écran | S’ouvre depuis la pochette de la carte. Fond tiré de la pochette, heure, piste, volume, aléatoire, répétition et paroles. Échap ferme, espace met en pause, les flèches changent de piste ou de volume, L affiche les paroles | Commandes à essayer avec Music et Spotify. Spotify n’a pas de répétition d’un seul titre |
@@ -64,6 +65,44 @@ Limites connues :
 - Un arrêt brutal pendant l’écriture, comme une coupure de courant, peut laisser un fichier caché `.nox-…` à côté des réglages ou de leur copie. Il contient tout ou partie du texte des réglages, avec des droits jamais plus larges que les leurs. Nox ne le relit pas et ne le retire pas : le supprimer à la main.
 - Un hook attend 150 ms au plus. Sur un Mac trop chargé pour lancer la commande, lire le texte et l’envoyer dans ce délai, l’événement est perdu, et une fin perdue laisse la tâche affichée jusqu’à la suivante de cette session, sa fermeture ou deux heures. Un message déjà envoyé, lui, est lu même si le hook est parti entre-temps.
 - Après un déplacement de Nox, les hooks ne font plus rien. Déconnecter puis reconnecter.
+
+## Suivre Codex
+
+Même fonctionnement que pour Claude Code, avec un réglage, un fichier et une copie à part. Codex lance `Nox --hook codex`. Un seul des deux peut être suivi, et les deux ensemble : la tâche la plus récente est affichée.
+
+| Événement | Effet |
+|---|---|
+| `UserPromptSubmit` | La tâche commence, ou remplace celle de la même session |
+| `Stop` | Fin annoncée |
+| `Interrupt`, `SessionEnd` | La tâche disparaît sans annonce |
+
+Un événement avec `agent_id` vient d’un sous-agent : il est ignoré.
+
+**Approbation.** Codex ne lance un hook qu’après l’accord de l’utilisateur, dans Codex : `/hooks` dans le terminal, **Settings → Hooks** dans l’application. Nox l’explique avant le second clic et le rappelle après. Il ne lit ni n’écrit `config.toml`, ne peut pas donner cet accord et ne sait pas s’il a été donné : il dit seulement que les hooks sont ajoutés.
+
+**Fichier.** Connect ajoute un groupe à la fin de chacun de ces quatre événements de `~/.codex/hooks.json`, avec les mêmes garanties que pour Claude Code et une copie dans `~/Library/Application Support/Nox/codex-hooks-backup.json`. Codex retient l’approbation par la place du groupe et par le texte du hook. Un nouveau Connect corrige donc nos hooks à leur place, ajoute les manquants à la fin et ne déplace aucun autre groupe. S’il n’y a rien à changer, il n’écrit rien. Si le dossier `~/.codex` n’existe pas, Nox ne le crée pas : ouvrir Codex une fois, puis connecter.
+
+Limites connues :
+
+- Codex 0.150.0 ou plus récent est nécessaire, à cause d’[`Interrupt`](https://github.com/openai/codex/blob/rust-v0.150.0/codex-rs/protocol/src/hooks.rs). Une version plus ancienne ignore les événements qu’elle ne connaît pas et garde le reste : une tâche interrompue y reste affichée jusqu’à la demande suivante, la fin de la session ou deux heures. Avant 0.145.0, la fin de session manque aussi. Nox ne lit pas la version installée. Lu dans le code public de Codex, non essayé.
+- Après un déplacement de Nox, choisir à nouveau **Connect**. Le texte du hook change, donc Codex peut redemander l’approbation. **Disconnect** peut aussi décaler les groupes ajoutés après les nôtres, et Codex peut alors redemander leur approbation.
+- Depuis 0.140.0, Codex refuse tout le fichier s’il contient, au premier niveau, une autre clé que `description` et `hooks`. Nox ne le vérifie pas : ses hooks peuvent être ajoutés sans que Codex les charge.
+- « Codex is done » suit `Stop`. Si un autre hook `Stop` demande à Codex de continuer, l’annonce arrive trop tôt. La [page officielle](https://learn.chatgpt.com/docs/hooks.md), lue le 24 décembre 2026, ne décrit dans `Stop` aucune liste de tâches en arrière-plan : l’annonce peut donc aussi précéder leur fin.
+- Un tour qui finit sur une erreur du service n’envoie aucun événement ([openai/codex nº 54884](https://github.com/openai/codex/issues/54884), signalé par un utilisateur). La tâche reste affichée jusqu’à la demande suivante de cette session, sa fermeture ou deux heures. Il n’y a donc pas d’annonce d’arrêt sur erreur.
+- `SessionEnd` arrive aussi quand une session reste trente minutes sans client.
+- Codex lance le hook dans le shell de connexion de l’utilisateur. Un profil qui affiche du texte à l’ouverture peut ajouter ce texte à la demande, et un profil de plus de deux secondes fait échouer le hook. Nox n’y peut rien. La commande est vérifiée avec `sh`, pas avec `fish`.
+- `CODEX_HOME`, défini dans un terminal, n’est pas visible depuis l’application. Connecter d’abord, puis recopier soi-même nos hooks de `~/.codex/hooks.json` dans le `hooks.json` de ce dossier.
+- Si `config.toml` contient aussi des hooks, Codex lance ceux des deux fichiers et affiche un avertissement. S’il coupe les hooks, Nox n’en sait rien.
+- Les conversations ordinaires de ChatGPT et les tâches de Codex dans le cloud ne sont pas suivies.
+
+| Non essayé sur un vrai Mac | Pourquoi c’est à voir |
+|---|---|
+| Une vraie tâche de Codex, dans le terminal et dans l’application | Les événements sont lus dans la documentation et le code, jamais reçus |
+| L’approbation des hooks, puis après un déplacement de Nox | Elle se passe entièrement dans Codex |
+| L’icône de l’application et son identifiant, `com.openai.codex` | Deux applications peuvent le porter : à défaut, un signe neutre |
+| Une vraie encoche, VoiceOver et la fenêtre de réglages avec les deux assistants | Seul le code est contrôlé hors Mac |
+| Un shell de connexion lent, bavard ou `fish` | Codex l’ouvre à chaque hook |
+| La durée du hook et les réveils pendant une longue tâche | Aucune mesure |
 
 ## Vérification sur Mac
 
