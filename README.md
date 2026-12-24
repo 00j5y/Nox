@@ -34,7 +34,7 @@ Short news stays level with the menu bar, on each side of the camera, then folds
 <td width="50%"><img src="docs/assets/wings/unlock.png" alt="Open padlock beside the camera"><br><b>Unlock</b><br>The shackle springs open, then your activity comes back.</td>
 </tr>
 <tr>
-<td><img src="docs/assets/wings/volume.png" alt="Volume level beside the camera"><br><b>Volume</b><br>Level, mute and unmute.</td>
+<td><img src="docs/assets/wings/volume.png" alt="Volume bar below the camera"><br><b>Volume</b><br>One thick bar with its number, while you change it.</td>
 <td><img src="docs/assets/wings/charging.png" alt="Charging state beside the camera"><br><b>Power</b><br>Charging, charged or on battery.</td>
 </tr>
 <tr>
@@ -58,7 +58,7 @@ Hover to open. Swipe, click a page marker or click the title to move between car
 </tr>
 <tr>
 <td><img src="docs/assets/cards/stopwatch.png" alt="Stopwatch card"><br><b>Stopwatch</b><br>Keeps counting while the Mac sleeps.</td>
-<td><img src="docs/assets/cards/music.png" alt="Music card"><br><b>Music</b><br>Apple Music or Spotify, with scrubbing.</td>
+<td><img src="docs/assets/cards/music.png" alt="Music card"><br><b>Music</b><br>Apple Music or Spotify, with scrubbing, shuffle and repeat.</td>
 </tr>
 <tr>
 <td><img src="docs/assets/cards/system.png" alt="System card"><br><b>System</b><br>CPU, memory, network and battery, sampled only while visible.</td>
@@ -67,6 +67,23 @@ Hover to open. Swipe, click a page marker or click the title to move between car
 </table>
 
 <sub>Rendered by the app's own macOS drawing code, with sample data.</sub>
+
+## Music, all the way
+
+The open notch lets your desktop through, with the clear glass of macOS 26 or a blur on earlier versions. Click the cover for the full screen player.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/music/card.jpg" alt="Transparent music card over the desktop"><br><b>Clear card</b><br>Black at the camera, glass below. The cover turns over with each track.</td>
+<td width="50%"><img src="docs/assets/music/player.jpg" alt="Full screen player with a large cover"><br><b>Full screen player</b><br>Colours from the cover, scrubbing, volume, shuffle and repeat.</td>
+</tr>
+<tr>
+<td><img src="docs/assets/music/lyrics.jpg" alt="Lyrics beside the cover"><br><b>Lyrics</b><br>They follow the song. The ones saved in Apple Music, then LRCLIB if you agree.</td>
+<td><img src="docs/assets/music/locked.jpg" alt="Small player above the lock screen"><br><b>Lock screen player</b><br>Off by default. Turn it on in System Alerts.</td>
+</tr>
+</table>
+
+<sub>Photographed on macOS 26, with invented tracks, covers and lyrics. The lock was simulated.</sub>
 
 ## Windows that match
 
@@ -193,6 +210,7 @@ Nox 0.1 is a development preview.
 | AirPods card, with sample levels | Levels from real AirPods |
 | Compact countdown in the notch | File Shelf drops and a real clipboard |
 | Virtual notch, menu bar item and every window | Intel Macs, sleep and long sessions |
+| Clear card, full screen player and lyrics, with sample tracks | Player controls, covers and lyrics with real tracks |
 
 Nox is not notarized and does not update itself. Details are in [features and limits](docs/06-etat.md).
 
