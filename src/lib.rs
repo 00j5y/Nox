@@ -262,10 +262,12 @@ mod tests {
     }
 }
 pub mod agenda;
+pub mod agent;
 pub mod bubble;
 pub mod distribution;
 pub mod gallery;
 pub mod jobs;
+pub mod json;
 pub mod media;
 pub mod signals;
 pub mod timing;
