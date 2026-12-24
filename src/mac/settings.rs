@@ -140,6 +140,8 @@ const fn choice(
         detail,
     }
 }
+/// Second group of Live Activities, not a pane of its own.
+const CLAUDE: usize = PANES.len();
 const OPTIONS: &[Choice] = &[
     choice(0, "Login", "Open at login", "Nox starts with your Mac"),
     choice(
@@ -221,6 +223,18 @@ const OPTIONS: &[Choice] = &[
         "LocalEvents",
         "Progress from other apps",
         "Accept reports sent on this Mac",
+    ),
+    choice(
+        CLAUDE,
+        "ClaudeCode",
+        "Claude Code",
+        "Shows when its hooks say that it is working",
+    ),
+    choice(
+        CLAUDE,
+        "ClaudePrompt",
+        "Show the prompt",
+        "Its first words, in memory only, never while locked",
     ),
     choice(
         5,
@@ -449,15 +463,9 @@ impl Delegate {
         if index == 13 {
             top = self.about(&v, top);
         }
-        let count = OPTIONS.iter().filter(|c| c.pane == index).count();
-        if count > 0 {
-            let mut rows = Rows::new(&v, top, count, 48.);
-            for (i, c) in OPTIONS.iter().enumerate().filter(|(_, c)| c.pane == index) {
-                let b = rows.switch(c.title, c.detail, on(c.key) != c.inverted());
-                b.setTag(i as isize);
-                self.wire(&b, sel!(noxPref:));
-            }
-            top = rows.y - 16.;
+        top = self.options(&v, index, top);
+        if index == 4 {
+            top = self.options(&v, CLAUDE, top);
         }
         if index == 9 {
             top = self.displays(&v, top);
@@ -502,6 +510,7 @@ impl Delegate {
             top = rows.y - 16.;
         }
         let note = match index {
+            4 => "Claude Code has to call Nox first: see its hooks in the README.",
             5 => "Nox adds to the macOS indicators, it does not replace them.",
             6 => "Up to 128 references, cleared when Nox quits.",
             7 => "History stays in memory only. Pinned entries expire too.",
@@ -518,6 +527,19 @@ impl Delegate {
         win.setContentView(Some(&v));
         NSApplication::sharedApplication(mtm).activate();
         win.makeKeyAndOrderFront(None);
+    }
+    fn options(&self, v: &NSView, group: usize, top: f64) -> f64 {
+        let count = OPTIONS.iter().filter(|c| c.pane == group).count();
+        if count == 0 {
+            return top;
+        }
+        let mut rows = Rows::new(v, top, count, 48.);
+        for (i, c) in OPTIONS.iter().enumerate().filter(|(_, c)| c.pane == group) {
+            let b = rows.switch(c.title, c.detail, on(c.key) != c.inverted());
+            b.setTag(i as isize);
+            self.wire(&b, sel!(noxPref:));
+        }
+        rows.y - 16.
     }
     fn wire(&self, control: &NSControl, action: Sel) {
         // SAFETY: the app delegate outlives its windows. Its selectors take one sender.
@@ -709,6 +731,12 @@ impl Delegate {
         }
         if *key == "LocalEvents" {
             self.jobs();
+        }
+        if *key == "ClaudeCode" {
+            self.claude();
+        }
+        if *key == "ClaudePrompt" {
+            self.ivars().deck.borrow_mut().agents.show_words(set);
         }
         if *key == "NoArtwork" {
             self.ivars().media.forget();

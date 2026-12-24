@@ -154,6 +154,8 @@ pub(super) struct Surface {
     /// The resting notch: content on each side of the camera.
     beside: Retained<CALayer>,
     sleeve: Retained<CALayer>,
+    /// The icon of an assistant on its card, over the neutral sign.
+    badge: Retained<CALayer>,
     marks: RefCell<Vec<Tile>>,
     wing: RefCell<Option<Wing>>,
     awake: Cell<bool>,
@@ -488,6 +490,10 @@ impl Surface {
         body.addSublayer(&card);
         let art = Cover::new(&scene::COVER, scene::COVER_RADIUS, false);
         card.addSublayer(&art.stand);
+        let badge = CALayer::layer();
+        badge.setMasksToBounds(true);
+        badge.setZPosition(1.);
+        card.addSublayer(&badge);
         let glow = CALayer::layer();
         glow.setZPosition(2.);
         glow.setOpacity(0.);
@@ -513,6 +519,7 @@ impl Surface {
             tiles: RefCell::new(Vec::new()),
             beside,
             sleeve,
+            badge,
             marks: RefCell::new(Vec::new()),
             wing: RefCell::new(None),
             awake: Cell::new(false),
@@ -624,11 +631,8 @@ impl Surface {
             self.sleep(reduced);
             return changed;
         };
-        let cover = media.cover.borrow();
-        let picture = cover
-            .as_deref()
-            .filter(|_| wing.mark == Mark::Cover)
-            .map(|image| image.as_ref() as &AnyObject);
+        let image = picture(wing.mark, media);
+        let picture = image.as_deref().map(|image| image.as_ref() as &AnyObject);
         // SAFETY: only a retained CGImage is used as layer content.
         unsafe { self.sleeve.setContents(picture) };
         let kept = self.awake.replace(true) && old.as_ref().is_some_and(|o| o.same_kind(&wing));
@@ -760,11 +764,25 @@ impl Surface {
             spring_animation(&self.art.stand, key, from, to)
         }
     }
+    /// Puts the icon of the installed app exactly over the neutral sign.
+    fn sign(&self, face: Option<&Face>) {
+        let place = face.and_then(Face::badge);
+        let image = place.as_ref().and_then(|_| claude::picture());
+        let picture = image.as_deref().map(|image| image.as_ref() as &AnyObject);
+        // SAFETY: only a retained CGImage is used as layer content.
+        unsafe { self.badge.setContents(picture) };
+        self.badge.setHidden(picture.is_none());
+        if let Some((b, round)) = place {
+            self.badge.setFrame(rect_of(&b));
+            self.badge.setCornerRadius(round);
+        }
+    }
     pub(super) fn paint(&self, face: Option<&Face>, reduced: bool) {
         if face.is_none_or(|f| f.banner || f.page != Page::Music) {
             self.art.clear()
         }
         self.face.replace(face.cloned());
+        self.sign(face);
         let Some(face) = face else {
             self.card.setHidden(true);
             self.page.set(None);
@@ -875,7 +893,8 @@ impl Surface {
             }
         }
         if key.isEqualToString(ns_string!("transform.translation.x")) {
-            number_animation(&self.art.stand, key, shift, 0., 0.32)
+            number_animation(&self.art.stand, key, shift, 0., 0.32);
+            number_animation(&self.badge, key, shift, 0., 0.32)
         }
     }
     /// Uses the full refresh rate of a fast screen, except on a low power budget.
@@ -890,6 +909,14 @@ impl Surface {
     }
 }
 
+/// The picture that takes the place of the cover beside the camera.
+pub(super) fn picture(mark: Mark, media: &media::Transport) -> Option<cover::Picture> {
+    match mark {
+        Mark::Cover => media.cover.borrow().clone(),
+        Mark::App => claude::picture(),
+        _ => None,
+    }
+}
 /// One layer for one drawn element.
 fn build(node: &Node, i: usize, reduced: bool, scale: f64) -> Retained<CALayer> {
     let b = &node.frame;

@@ -1,9 +1,11 @@
 //! A square cover. It turns over when the next track has another picture.
 use super::*;
 use nox::scene::Box2;
+use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{CGImage, CGPath};
 use surface::{number_animation, rect_of};
 
+pub(super) type Picture = CFRetained<CGImage>;
 pub(super) struct Cover {
     pub(super) stand: Retained<CALayer>,
     front: Retained<CALayer>,

@@ -189,6 +189,9 @@ fn face(deck: &Deck, t: u64, notice: bool, app: &AppData) -> Face {
         {
             return Face::pods(pods, app.ears.here.get());
         }
+        if b.kind == NoticeKind::Agent {
+            return Face::turn(&b.title, &b.detail);
+        }
         return Face::alert(&b.title, &b.detail, b.ratio);
     }
     let new = |title: &str, detail: &str, ratio, color| {
@@ -196,6 +199,9 @@ fn face(deck: &Deck, t: u64, notice: bool, app: &AppData) -> Face {
     };
     match deck.page {
         Home => {
+            if let Some(task) = deck.agents.visible(t) {
+                return Face::agent(task.words(), deck.controls());
+            }
             if let Some(j) = deck.jobs.visible(t) {
                 let detail = format!("Local event   ·   {}%", j.percent);
                 let mut f = new(j.title(), &detail, j.ratio(), MINT);
@@ -436,12 +442,18 @@ impl Delegate {
                     active = true;
                     let card = regular.get_or_insert_with(|| face(&deck, t, false, data));
                     if let Some(canvas) = &d.canvas {
-                        canvas.setAccessibilityLabel(Some(&NSString::from_str(&format!(
-                            "Nox · {} · {} · {}",
-                            deck.page.name(),
-                            card.title,
-                            card.detail
-                        ))));
+                        let name = if card.agent {
+                            // Never the prompt, which could be read aloud.
+                            format!("Nox · {}", nox::bubble::Live::Agent.name())
+                        } else {
+                            format!(
+                                "Nox · {} · {} · {}",
+                                deck.page.name(),
+                                card.title,
+                                card.detail
+                            )
+                        };
+                        canvas.setAccessibilityLabel(Some(&NSString::from_str(&name)));
                     }
                     surface.cover(card, &data.media, reduced);
                     surface.paint(Some(card), reduced);

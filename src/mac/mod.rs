@@ -11,6 +11,7 @@ use objc2_quartz_core::*;
 use std::cell::{Cell, OnceCell, RefCell};
 mod bubble;
 mod calendar;
+mod claude;
 mod clipboard;
 mod controller;
 mod cover;
@@ -395,6 +396,8 @@ struct AppData {
     receipt_rejected: Cell<bool>,
     controls: Cell<Option<(Page, [&'static str; 3])>>,
     media: media::Transport,
+    /// The channel of Claude Code, only while it is on.
+    claude: RefCell<Option<nox::relay::Host>>,
     /// The full screen player, only while it is open.
     show: RefCell<Option<std::rc::Rc<player::Show>>>,
     /// The card of the lock screen.
@@ -438,7 +441,7 @@ define_class!(
                 return
             }
             if settings::on("LocalEvents")&&!std::env::args_os().any(|a|a=="--baseline"){self.jobs()}
-            if !std::env::args_os().any(|a|a=="--baseline"){self.ivars().sources.borrow_mut().configure();calendar::restore(self.mtm());}
+            if !std::env::args_os().any(|a|a=="--baseline"){self.ivars().sources.borrow_mut().configure();calendar::restore(self.mtm());if settings::on("ClaudeCode"){self.claude()}}
             self.rebuild(!settings::on("SkipIntro") && !std::env::args_os().any(|arg|arg=="--no-intro"));
             // SAFETY: both centers invoke a one-notification selector. Delegate
             // is retained for the duration of the application run loop.
@@ -457,6 +460,8 @@ define_class!(
                 }
             }
         }
+        #[unsafe(method(applicationWillTerminate:))]
+        fn leaving(&self,_notification:&NSNotification){self.ivars().claude.take();}
     }
     impl Delegate{
         #[cfg(feature="gallery")]
@@ -558,6 +563,7 @@ impl Delegate {
     fn session(&self, locked: bool) {
         let data = self.ivars();
         if locked && settings::on("NoLock") {
+            self.claude_veil();
             return;
         }
         data.deck.borrow_mut().session(controller::now(), locked);
@@ -748,6 +754,9 @@ impl Delegate {
     }
 }
 pub fn run() {
+    if std::env::args_os().nth(1).is_some_and(|s| s == "--hook") {
+        claude::hook()
+    }
     #[cfg(feature = "distribution")]
     if std::env::args_os()
         .nth(1)

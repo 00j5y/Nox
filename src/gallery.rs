@@ -77,8 +77,8 @@ fn ask(deck: &mut Deck, words: bool) {
         deck.agent(event, 0)
     }
 }
-const PROMPT: &str = "Add a dark theme to the settings page, then check that every label \
-                      stays easy to read on a small screen";
+const PROMPT: &str = "Make the settings page easier to read, then check that every label \
+                      still fits on a small screen and in the dark theme";
 /// A resting notch with its bubbles, all with invented content.
 pub struct Detached {
     pub name: &'static str,
