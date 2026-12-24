@@ -269,6 +269,8 @@ pub mod gallery;
 pub mod jobs;
 pub mod json;
 pub mod media;
+#[cfg(unix)]
+pub mod relay;
 pub mod signals;
 pub mod timing;
 pub mod wing;
