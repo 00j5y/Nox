@@ -50,6 +50,7 @@ Claude Code lance `Nox --hook claude` à chaque événement et lui donne un text
 
 Limites connues :
 
+- Claude Code 2.1.335 ou plus récent est nécessaire, à cause de `Interrupt`. De 2.1.101 à 2.1.334, cet événement inconnu est ignoré, avec un avertissement possible à l’ouverture de chaque session de terminal. Avant 2.1.101, **tout** le fichier de réglages est ignoré, règles de permission comprises. Nox ne lit pas la version installée : il donne ce minimum avant le second clic. Disconnect remet tout en ordre. Lu dans la documentation et le journal des versions de Claude Code, non essayé.
 - La mort du processus de Claude Code n’est pas suivie. Le parent du hook peut n’être qu’un shell de passage, et une erreur effacerait une tâche en cours. Sans événement de fin, la tâche disparaît au bout de deux heures.
 - Claude Code envoie aussi `UserPromptSubmit` pour une tâche planifiée ou le retour d’un sous-agent. Un texte qui commence par une balise est remplacé par **Working**.
 - `CLAUDE_CONFIG_DIR`, défini dans un terminal, n’est pas visible depuis l’application. Copier alors les hooks dans le fichier de ce dossier. `disableAllHooks` ou une règle d’entreprise peut aussi les couper.

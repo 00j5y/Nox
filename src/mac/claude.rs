@@ -116,8 +116,8 @@ impl Talk {
         match self {
             Talk::Rest => "Claude Code tells Nox when a task starts and ends. All on this Mac.",
             Talk::Ask => {
-                "They tell Nox when a task starts, ends or fails. The rest of the file \
-                 stays as it is, and Disconnect removes them."
+                "First update Claude Code to 2.1.335 or later. An older one shows a warning, \
+                 or ignores the whole file. Disconnect removes only these hooks."
             }
             Talk::Said(text) => text,
         }
