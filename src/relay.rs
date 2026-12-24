@@ -340,11 +340,13 @@ mod tests {
     fn reading_stops_at_the_size_of_a_message() {
         for (size, whole) in [(MESSAGE, true), (MESSAGE + 1, false), (MESSAGE * 8, false)] {
             let (mut from, to) = UnixStream::pair().unwrap();
-            from.write_all(&vec![b'a'; size]).unwrap();
-            drop(from);
+            // Apart: the socket may hold less than the largest one.
+            let writer = std::thread::spawn(move || from.write_all(&vec![b'a'; size]));
             let mut raw = Vec::new();
             assert_eq!(until(&to, Instant::now() + SOON, &mut raw), whole, "{size}");
             assert!(raw.len() <= MESSAGE, "{size}");
+            drop(to);
+            let _ = writer.join().unwrap();
         }
     }
     #[test]
