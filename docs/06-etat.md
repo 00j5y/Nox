@@ -60,6 +60,8 @@ Limites connues :
 - `CLAUDE_CONFIG_DIR`, défini dans un terminal, n’est pas visible depuis l’application. Copier alors les hooks dans le fichier de ce dossier. `disableAllHooks` ou une règle d’entreprise peut aussi les couper.
 - Un fichier qui n’est pas du JSON strict, trop grand, en lecture seule, lié deux fois ou d’un autre propriétaire est refusé et reste intact. Un lien symbolique est conservé, seul le fichier visé change. Un très court instant sépare la dernière relecture du remplacement : une écriture faite exactement à ce moment serait perdue.
 - Si le fichier n’existait pas, Disconnect laisse un fichier contenant `{}`. Si un autre programme a remis le fichier en forme entre-temps, les hooks partent, mais la mise en forme de ce programme reste.
+- Un arrêt brutal pendant l’écriture, comme une coupure de courant, peut laisser un fichier caché `.nox-…` à côté des réglages ou de leur copie. Il contient tout ou partie du texte des réglages, avec des droits jamais plus larges que les leurs. Nox ne le relit pas et ne le retire pas : le supprimer à la main.
+- Un hook attend 150 ms au plus. Sur un Mac trop chargé pour lancer la commande, lire le texte et l’envoyer dans ce délai, l’événement est perdu, et une fin perdue laisse la tâche affichée jusqu’à la suivante de cette session, sa fermeture ou deux heures. Un message déjà envoyé, lui, est lu même si le hook est parti entre-temps.
 - Après un déplacement de Nox, les hooks ne font plus rien. Déconnecter puis reconnecter.
 
 ## Vérification sur Mac
