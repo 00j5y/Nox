@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nox, the night inside your notch</title>
+<meta name="description" content="Nox wakes your Mac's notch when you need it and leaves it silent when you don't. Native, free and open source.">
+<meta name="theme-color" content="#0b0914">
+<meta property="og:title" content="Nox">
+<meta property="og:description" content="Less memory. More magic.">
+<link rel="icon" href="img/icon.png">
+<link rel="preload" href="fonts/mona-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.classList.add('js')</script>
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<a class="skip" href="#install" data-t="skip">Skip to the download</a>
+<canvas id="sky" aria-hidden="true"></canvas>
+
+<header id="bar">
+  <a class="name" href="#top">Nox</a>
+  <nav>
+    <a href="#notch" data-go="beside" data-t="nNotch">Notch</a>
+    <a href="#cards" data-go="cards" data-t="nCards">Cards</a>
+    <a href="#music" data-go="music" data-t="nMusic">Music</a>
+    <a href="#light" data-go="light" data-t="nLight">Footprint</a>
+    <a href="#privacy" data-go="privacy" data-t="nPrivacy">Privacy</a>
+    <a href="#install" data-go="install" data-t="nGet">Install</a>
+  </nav>
+  <div class="right">
+    <a href="https://github.com/20ch/Nox">GitHub</a>
+    <button id="lang" type="button" aria-label="Français">FR</button>
+    <time id="hour">21:41</time>
+  </div>
+</header>
+<canvas id="notch" aria-hidden="true"></canvas>
+
+<main id="top">
+<section class="scene" id="hero" style="--n:1.7"><div class="pin">
+  <h1 aria-label="Nox">
+    <svg id="mark" viewBox="0 0 460 155" aria-hidden="true">
+      <defs><linearGradient id="silver" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset=".5" stop-color="#d9d6ea"/><stop offset="1" stop-color="#8f8aa8"/></linearGradient></defs>
+      <g id="mn"><path fill="url(#silver)" d="M0 155V0H23L127 119V0H149V155H126L22 36V155Z"/></g>
+      <g id="mx"><path fill="url(#silver)" transform="translate(332)" d="M0 155L50 94L4 37H31L64 78L97 37H123L78 94L128 155H101L64 110L27 155Z"/></g>
+    </svg>
+  </h1>
+  <div class="low">
+    <p class="tag">Less memory. More magic.</p>
+    <p class="sub" data-t="heroSub">Your Mac’s notch, awake when you need it <br>and silent when you don’t.</p>
+    <p class="act"><a class="cta" href="https://github.com/20ch/Nox/releases/latest/download/Nox.dmg" data-t="get">Download for Mac</a></p>
+    <p class="fine" data-t="need">macOS 14 or newer. Free and open source.</p>
+  </div>
+  <p class="hint" data-t="scroll">Scroll into the night</p>
+</div></section>
+
+<section class="scene" id="wake" style="--n:2.6"><div class="pin"><p class="saga" id="saga" data-t="wake">There is a small black hole<br>at the top of your screen.<br>All day, it does nothing.<br>Then the night comes out.</p></div></section>
+
+<section class="scene" id="beside" style="--n:6"><div class="pin">
+  <div class="tale" data-e><h2 data-t="besideH">It tells you, <br>then it leaves.</h2><p data-t="besideP">Short news stays level with the menu bar, on each side of the camera.</p></div>
+  <div class="tale" data-e><h2 data-t="e0h">Your AirPods, <br>and what is left.</h2><p data-t="e0p">Left, right and case, as soon as they connect.</p></div>
+  <div class="tale" data-e><h2 data-t="e1h">Turn it up.</h2><p data-t="e1p">One thick bar and its number, only while you change it.</p></div>
+  <div class="tale" data-e><h2 data-t="e2h">Plugged in.</h2><p data-t="e2p">Charging, charged or on battery, in one glance.</p></div>
+  <div class="tale" data-e><h2 data-t="e3h">25 minutes, <br>out of your way.</h2><p data-t="e3p">Your focus session keeps counting beside the camera.</p></div>
+  <div class="tale" data-e><h2 data-t="e4h">Room for two.</h2><p data-t="e4p">Music on one side, your countdown on the other.</p></div>
+  <div class="tale" data-e><h2 data-t="e5h">And for <br>two more.</h2><p data-t="e5p">Bubbles grow out of the notch and hold the rest.</p></div>
+  <div class="tale" data-e><h2 data-t="e6h">This one <br>matters.</h2><p data-t="e6p">A low battery gets a larger card.</p></div>
+  <div class="ruler" aria-hidden="true"><div id="ruler"></div><i></i></div>
+</div></section>
+
+<section class="scene" id="cards" style="--n:5.4"><div class="pin">
+  <div class="card" data-e><h2 data-t="cardsH">Six cards, <br>one notch.</h2><p data-t="cardsP">The one above works. Click inside it.</p></div>
+  <div class="card" data-e><h3 data-t="c0h">Today</h3><p data-t="c0p">Time, date, Mac and AirPods batteries, one-click starts.</p></div>
+  <div class="card" data-e><h3 data-t="c1h">Focus</h3><p data-t="c1p">A 25-minute session you can pause, reset or extend.</p></div>
+  <div class="card" data-e><h3 data-t="c2h">Stopwatch</h3><p data-t="c2p">Keeps counting while the Mac sleeps.</p></div>
+  <div class="card" data-e><h3 data-t="c3h">Music</h3><p data-t="c3p">Apple Music or Spotify, with scrubbing, shuffle and repeat.</p></div>
+  <div class="card" data-e><h3 data-t="c4h">System</h3><p data-t="c4p">CPU, memory, network and battery, sampled only while visible.</p></div>
+  <div class="card" data-e><h3 data-t="c5h">Agenda</h3><p data-t="c5p">Your next event, a countdown and the meeting link.</p></div>
+  <div class="phases" id="phases"></div>
+</div></section>
+
+<section class="scene" id="music" style="--n:4.2"><div class="pin">
+  <div class="cover" id="cover" aria-hidden="true"><div class="disc"><img src="img/dusk.jpg" alt="" width="640" height="640"><img src="img/tide.jpg" alt="" width="640" height="640"></div></div>
+  <div class="lyrics" id="lyrics" aria-hidden="true"><div></div></div>
+  <div class="song"><h2 data-t="musicH">The night takes <br>the colours <br>of the song.</h2><p data-t="musicP">A full screen player, with lyrics that follow.</p>
+    <button class="cta" id="play" type="button" data-t="play">Play the sound</button><small data-t="musicNote">Invented tracks and lyrics.</small></div>
+</div></section>
+
+<section class="scene" id="code" style="--n:2.8"><div class="pin">
+  <div class="words"><h2 data-t="codeH">3 a.m. <br>Claude Code <br>is still up.</h2><p data-t="codeP">The notch shows that it works. When the task ends or fails, it opens for four seconds and tells you. Off by default.</p></div>
+  <figure class="term" id="term" aria-hidden="true"><div class="top"><i></i><i></i><i></i><span>claude</span></div>
+    <pre><b class="ask">&gt; <span id="typed"></span></b><span data-l data-t="t0">● Reading the settings page</span><span data-l data-t="t1">  4 files</span><span data-l data-t="t2">● Editing styles</span><span data-l>  <i class="plus">+18</i>  <i class="minus">-7</i></span><span data-l data-t="t3">● Checking every label</span><span data-l data-t="t4">  all of them fit</span><span data-l class="ok" data-t="t5">✓ Done</span></pre>
+    <figcaption data-t="codeNote">Illustration, not a real session</figcaption></figure>
+</div></section>
+
+<section class="scene" id="light" style="--n:4.6"><div class="pin">
+  <div class="sum" data-e><h2 data-t="l0h">8 GB of memory.</h2><p data-t="l0p">Each star is one megabyte.</p></div>
+  <div class="sum" data-e><h2 data-t="l1h">Nox is these twelve.</h2><p data-t="l1p">All the others stay yours.</p></div>
+  <div class="stats" data-e>
+    <div><b data-t="mb12">≈ 12 MB</b><span data-t="s0">of memory at rest</span></div>
+    <div><b data-t="zero">≈ 0 %</b><span data-t="s1">CPU once settled</span></div>
+    <div><b data-t="mb25">2.5 MB</b><span data-t="s2">on disk</span></div>
+    <small data-t="lightNote">Short samples on a virtual Mac with macOS 15.8, with no player or calendar connected. An early indication, not a benchmark.</small>
+  </div>
+</div></section>
+
+<section class="scene" id="more" style="--n:2.8"><div class="pin">
+  <h2 data-t="moreH">The rest of the sky.</h2>
+  <svg id="lines" aria-hidden="true"><path/></svg>
+  <ul id="points">
+    <li><h3 data-t="m0h">File Shelf</h3><p data-t="m0p">Drop files on the notch. Originals stay in place.</p></li><li><h3 data-t="m1h">Clipboard</h3><p data-t="m1p">Saves an entry only when you press Capture.</p></li>
+    <li><h3 data-t="m2h">Any display</h3><p data-t="m2p">Draws a virtual notch where there is none.</p></li><li><h3 data-t="m3h">Local progress</h3><p data-t="m3p">Apps can show a download, a build or a transfer.</p></li>
+    <li><h3 data-t="m4h">Setup guide</h3><p data-t="m4p">Four short questions on first launch.</p></li><li><h3 data-t="m5h">Calm motion</h3><p data-t="m5p">Animations reverse midway and respect Reduce Motion.</p></li>
+  </ul>
+</div></section>
+
+<section class="scene" id="privacy" style="--n:2.4"><div class="pin">
+  <h2 data-t="privH">Locked means locked.</h2>
+  <div class="facts"><p data-t="p0">While the Mac is locked, the notch shows a padlock. A small music player can join it, only if you ask.</p><p data-t="p1">No account, no analytics, no ads. No network request until you turn on lyrics and Spotify covers.</p><p data-t="p2">The clipboard is never read in the background. The calendar is read, never edited.</p></div>
+</div></section>
+
+<section class="scene" id="dawn" style="--n:3"><div class="pin"><h2 data-t="dawnH">Good morning.</h2><p data-t="dawnP">You stayed up for <b id="stay">00:00</b>. The notch kept count.</p></div></section>
+
+<section id="install">
+  <div class="desk">
+    <div class="win dmg"><div class="top"><i></i><i></i><i></i><span>Nox</span></div>
+      <div class="body" id="drop">
+        <div class="ico" id="app"><img src="img/icon.png" alt="" width="104" height="104" draggable="false"><span>Nox</span></div>
+        <svg class="arrow" viewBox="0 0 90 30" aria-hidden="true"><path d="M3 15C28 5 56 5 82 15M71 6L83 15L70 23"/></svg>
+        <div class="ico" id="folder"><svg viewBox="0 0 104 104" aria-hidden="true"><defs><linearGradient id="fo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b9a4ff"/><stop offset="1" stop-color="#7d5cf0"/></linearGradient></defs><path fill="#6b4bdc" d="M8 28a9 9 0 0 1 9-9h22c4 0 6 2 8 5l3 5h37a9 9 0 0 1 9 9v10H8Z"/><rect x="8" y="35" width="88" height="54" rx="9" fill="url(#fo)"/><path d="M52 47L68 76M52 47L36 76M40 68H64" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="5" stroke-linecap="round"/></svg><span data-t="apps">Applications</span></div>
+      </div>
+      <p class="say" id="say" data-t="dragMe">Drag Nox into Applications</p>
+      <p class="act"><a class="cta" href="https://github.com/20ch/Nox/releases/latest/download/Nox.dmg" data-t="get">Download for Mac</a></p>
+      <p class="fine" data-t="need">macOS 14 or newer. Free and open source.</p>
+    </div>
+    <div class="win doc"><div class="top"><i></i><i></i><i></i><span data-t="read">First launch</span></div>
+      <ol><li data-t="r0">Open <b>Nox.dmg</b> and drag Nox to Applications.</li><li data-t="r1">Open Nox. macOS blocks this first launch, because Apple has not notarized the preview.</li><li data-t="r2">Go to <b>System Settings → Privacy &amp; Security</b> and choose <b>Open Anyway</b>.</li><li data-t="r3">The night comes out of the notch and guides you.</li></ol></div>
+    <aside class="note"><h3 data-t="noteH">To be honest</h3><p data-t="note">Nox is a preview. So far it has only run on virtual Macs, not on a physical notch. If something looks wrong, open an issue.</p><a href="https://github.com/20ch/Nox/issues">Issues</a></aside>
+  </div>
+  <footer><p class="go"><a href="https://github.com/20ch/Nox" data-t="source">Read the code</a><a href="#top" id="again" data-t="again">Live the night again</a></p><p data-t="foot">MIT License. Made in Rust, without a web view. Not affiliated with Apple, Anthropic or Spotify. Content shown in the notch is invented.</p></footer>
+</section>
+</main>
+</body>
+</html>
