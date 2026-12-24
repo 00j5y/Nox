@@ -179,7 +179,7 @@ fn hidden(c: char) -> bool {
                 | '\u{17b5}'
                 | '\u{e0001}'
         )
-        || matches!(c, '\u{180b}'..='\u{180f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fff9}'..='\u{fffb}')
+        || matches!(c, '\u{180b}'..='\u{180f}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fff9}'..='\u{fffb}')
 }
 /// At most `limit` characters, the last one an ellipsis when some are gone.
 pub fn shorten(text: &str, limit: usize) -> String {
@@ -520,6 +520,7 @@ mod tests {
             "\u{200b}\u{202e}",
             "\u{200d}\u{301}",
             "\u{3164}",
+            "\u{1d173}\u{1bca0}",
             "\u{2800}\u{2800}",
             "\u{180e}\u{115f}\u{1160}\u{ffa0}",
             "<pasted_content id=\"1\">\n</pasted_content id=\"1\">",
@@ -529,6 +530,7 @@ mod tests {
             "\n <command-name>/clear</command-name>",
             "<\u{200b}tag>x",
             "\u{3164}<tag>x",
+            "\u{1d17a}\u{1bca3}<tag>x",
             "\u{2800}<tag>x",
             "\u{200d}\u{301} <tag>x",
             "<pasted_content id=\"1\">\n<tag a=\"b\">x</tag>",
