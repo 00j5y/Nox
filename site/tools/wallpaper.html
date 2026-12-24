@@ -1,0 +1,61 @@
+<!doctype html>
+<!-- The two wallpapers of the page. Open this file: a click on a picture saves it as PNG; img/day.webp and img/night.webp are the same pictures in WebP. -->
+<meta charset="utf-8"><title>Nox wallpapers</title>
+<style>body{margin:0;background:#000}canvas{display:block;width:100%;cursor:pointer}</style>
+<body>
+<script type="x-shader" id="paint">#version 300 es
+precision highp float;
+uniform vec2 R;uniform float N;out vec4 o;
+float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<5;i++){s+=a*noise(p);p=mat2(.8,.6,-.6,.8)*p*2.03+vec2(17.1,9.2);a*=.5;}return s/.97;}
+float ridge(float x,float k){return .058*sin(x*(1.5+k*.4)+k*2.3+.6)+.026*sin(x*(3.7-k*.3)+k*4.1)+.010*sin(x*(7.3+k)+k*1.7);}
+vec3 stars(vec2 f,float K){vec3 c=vec3(0);for(int l=0;l<3;l++){float g=(26.+22.*float(l))*K;vec2 q=f/g+float(l)*31.7,i=floor(q);float h=hash(i+3.1);if(h>.62){vec2 j=vec2(hash(i+7.7),hash(i+1.3))*.8+.1;float d=length(fract(q)-j)*g/K;float m=pow(hash(i+9.9),7.);c+=mix(vec3(.8,.82,1.),vec3(1.,.9,.82),hash(i+5.5))*(.22+1.5*m)*exp(-d*d/(.35+1.7*m));}}return c;}
+void main(){
+ vec2 f=gl_FragCoord.xy,uv=f/R;float asp=R.x/R.y,K=R.y/516.;float x=(uv.x-.5)*asp,y=uv.y;
+ vec2 s=vec2(.235,mix(.485,.60,N));float d=length(vec2(x,y)-s),r=mix(.092,.072,N);
+ // sky
+ float h=clamp((y-.36)/.64,0.,1.);
+ vec3 a=mix(vec3(1.,.77,.55),vec3(.98,.56,.60),smoothstep(0.,.24,h));a=mix(a,vec3(.62,.44,.84),smoothstep(.16,.6,h));a=mix(a,vec3(.26,.24,.62),smoothstep(.5,1.05,h));
+ float cl=fbm(vec2(x*1.1+3.,y*6.5));float band=smoothstep(.5,.78,cl)*smoothstep(.35,.55,y)*(1.-smoothstep(.75,1.,y));
+ a=mix(a,mix(vec3(1.,.72,.62),vec3(.85,.60,.88),h),band*.5);
+ a+=vec3(1.,.55,.32)*(.34*exp(-d*4.)+.2*exp(-d*d*40.));
+ a=mix(a,mix(vec3(1.,.93,.74),vec3(1.,.80,.60),smoothstep(s.y+r,s.y-r,y)),smoothstep(.9/R.y,-.9/R.y,d-r));
+ vec3 b=mix(vec3(.17,.13,.40),vec3(.030,.026,.095),smoothstep(0.,.95,h));
+ vec2 w=vec2(fbm(vec2(x*1.2,y*1.1)+1.7),fbm(vec2(x*1.2,y*1.1)+5.2));
+ float cur=.60+.16*sin(x*1.9+1.1)+.22*(w.x-.5);float up=y-cur;float veil=1.5*(.35+.9*fbm(vec2(x*7.+w.y*3.,y*.5)))/(exp(up*6.5)+exp(-up*26.));
+ b+=mix(vec3(.36,.22,.92),vec3(.16,.62,.72),smoothstep(.42,.6,w.y)*smoothstep(.2,-.1,up))*veil*.62;
+ float cur2=.52+.10*sin(x*2.6-1.)+.18*(w.y-.5);up=y-cur2;b+=vec3(.62,.24,.70)*.30*(.3+fbm(vec2(x*5.+9.,1.)))/(exp(up*8.)+exp(-up*22.));
+ b+=stars(f,K)*smoothstep(.40,.70,y)*(1.-smoothstep(.0,.02,.115-d));
+ b+=vec3(.62,.55,1.)*(.24*exp(-d*5.)+.30*exp(-max(d-r,0.)*26.));
+ {vec2 q=(vec2(x,y)-s)/r;float in_=smoothstep(.9/R.y/r,-.9/R.y/r,length(q)-1.);float z=sqrt(max(0.,1.-dot(q,q)));vec2 m=q/(1.+.35*z)*2.1;
+  float sea=smoothstep(.30,.74,fbm(m*.85+4.));float lit=smoothstep(-.12,.55,dot(vec3(q,z),normalize(vec3(-.55,.35,.62))));
+  vec3 mo=mix(vec3(1.,.97,.93),vec3(.76,.72,.90),sea)*(.92+.08*noise(m*7.))*lit+vec3(.10,.08,.20);b=mix(b,mo,in_);}
+ vec3 c=mix(a,b,N);
+ for(int i=0;i<5;i++){float k=float(i),t=k/4.;
+  float g=mix(.44,.02,pow(t,.92))+ridge(x+k*.37,k)*(1.+t*.7);float u=g-y;
+  float slope=ridge(x+k*.37+.01,k)-ridge(x+k*.37-.01,k);
+  vec3 p=mix(mix(vec3(.80,.42,.62),vec3(.46,.24,.58),smoothstep(0.,.45,t)),vec3(.155,.085,.30),smoothstep(.35,1.,t));
+  p*=mix(vec3(1.16),vec3(.66,.60,.90),smoothstep(0.,.30,u));p+=vec3(.95,.45,.28)*exp(-u*30.)*(.30-.05*k)*exp(-abs(x-s.x)*1.5);
+  p+=vec3(.9,.42,.30)*max(0.,(s.x-x>0.?1.:-1.)*slope*5.)*.10*exp(-u*8.);
+  p=mix(p,vec3(1.,.62,.60),.20*(1.-t)*smoothstep(.02,.16,u));
+  vec3 n=mix(vec3(.165,.120,.39),vec3(.030,.022,.082),smoothstep(0.,1.,t));
+  n*=mix(1.25,.62,smoothstep(0.,.28,u));n+=vec3(.50,.44,1.)*exp(-u*42.)*(.30-.05*k)*(.25+exp(-abs(x-s.x)*2.));
+  n=mix(n,vec3(.30,.24,.64),.20*(1.-t)*smoothstep(.02,.16,u));
+  c=mix(c,mix(p,n,N),smoothstep(-.8/R.y,.8/R.y,u));}
+ c+=(hash(f*.731+.5)-.5)*2.2/255.;
+ o=vec4(c,1);}
+</script>
+<script>
+for (const [name, night] of [['day', 0], ['night', 1]]) {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 1840, height: 1034 }); document.body.append(canvas);
+  const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true }), program = gl.createProgram();
+  const add = (type, text) => { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); gl.attachShader(program, s); };
+  add(gl.VERTEX_SHADER, '#version 300 es\nvoid main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0,1);}');
+  add(gl.FRAGMENT_SHADER, document.getElementById('paint').textContent);
+  gl.linkProgram(program); gl.useProgram(program);
+  gl.uniform2f(gl.getUniformLocation(program, 'R'), canvas.width, canvas.height); gl.uniform1f(gl.getUniformLocation(program, 'N'), night);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  canvas.onclick = () => canvas.toBlob(b => Object.assign(document.createElement('a'), { href: URL.createObjectURL(b), download: name + '.png' }).click());
+}
+</script>
