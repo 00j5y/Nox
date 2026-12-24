@@ -469,6 +469,11 @@ mod tests {
         assert_eq!(connected(&less, APP), Ok(false));
         assert_eq!(left(&less), Ok(true));
         assert_eq!(connect(&less, APP), Ok(on));
+        // One alone is enough to offer to remove it.
+        let hook = format!(r#"{{"type":"command","command":"{}"}}"#, command("/Nox"));
+        let one = format!(r#"{{"hooks":{{"Stop":[{{"hooks":[{hook}]}}]}}}}"#);
+        assert_eq!((left(&one), connected(&one, "/Nox")), (Ok(true), Ok(false)));
+        assert_eq!(left(&disconnect(&one).unwrap()), Ok(false));
     }
     #[test]
     fn anything_doubtful_is_refused() {
