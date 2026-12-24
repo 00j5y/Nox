@@ -33,13 +33,16 @@ impl Refusal {
 }
 type Edit<T> = Result<T, Refusal>;
 
-const HEAD: &str = "test ! -x ";
-const MIDDLE: &str = " || exec ";
-const END: &str = " --hook claude";
+/// The shell stays until the end: a copy of Nox that is damaged or killed would
+/// otherwise answer with its own code and words, and one code blocks the prompt.
+const HEAD: &str = "exec >/dev/null 2>&1; test ! -x ";
+const MIDDLE: &str = " || ";
+const END: &str = " --hook claude; exit 0";
 /// More than this in one file never came from Nox.
 const MANY: usize = 100;
 
-/// What Claude Code runs. A success that says nothing once Nox has moved away.
+/// What Claude Code runs. Always a success that says nothing, even once Nox has
+/// moved away or cannot start.
 pub fn command(app: &str) -> String {
     let app = shell(app);
     format!("{HEAD}{app}{MIDDLE}{app}{END}")
@@ -542,27 +545,29 @@ mod tests {
     }
     #[test]
     fn only_the_exact_command_is_ours() {
-        for app in ["/Nox", "/a b/N'o x", "/é/$HOME/`x`", "/a || exec '/b", "/'"] {
+        for app in ["/Nox", "/a b/N'o x", "/é/$HOME/`x`", "/a || '/b", "/'"] {
             assert!(ours(&command(app)), "{app}");
         }
         let real = command(APP);
         for other in [
             "",
-            "test ! -x  --hook claude",
+            "exec >/dev/null 2>&1; test ! -x  --hook claude; exit 0",
+            real.strip_suffix("; exit 0").unwrap(),
+            real.strip_prefix("exec >/dev/null 2>&1; ").unwrap(),
             &real.replace("claude", "codex"),
             &real.replacen("Nox'", "Other'", 1),
             &format!("{real}; say done"),
             &format!("cd /; {real}"),
             &command("relative/Nox"),
-            "test ! -x '/a'b' || exec '/a'b' --hook claude",
-            "test ! -x /a || exec /a --hook claude",
+            "exec >/dev/null 2>&1; test ! -x '/a'b' || '/a'b' --hook claude; exit 0",
+            "exec >/dev/null 2>&1; test ! -x /a || /a --hook claude; exit 0",
         ] {
             assert!(!ours(other), "{other}");
         }
     }
     #[cfg(unix)]
     #[test]
-    fn a_real_shell_finds_the_app_wherever_it_is() {
+    fn a_real_shell_finds_the_app_and_never_says_a_word() {
         use std::{fs, os::unix::fs::PermissionsExt, process::Command};
         let root = std::env::temp_dir().join(format!("nox-hooks-{}", std::process::id()));
         for name in [
@@ -591,21 +596,40 @@ mod tests {
                     .output()
                     .unwrap()
             };
-            let script = "#!/bin/sh\nprintf '%s|' \"$0\" \"$@\"\nexit 7\n";
-            // Not there, then there without the right to run: silent success.
-            for ready in [false, true] {
+            let silent = |state: &str| {
                 let out = run(&app);
-                assert!(out.status.success(), "{name}");
-                assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{name}");
-                if !ready {
-                    fs::write(&app, script).unwrap()
-                }
-            }
-            fs::set_permissions(&app, fs::Permissions::from_mode(0o700)).unwrap();
-            let out = run(&app);
-            assert_eq!(out.status.code(), Some(7), "{name}");
+                assert_eq!(out.status.code(), Some(0), "{name}, {state}");
+                assert!(out.stdout.is_empty(), "{name}, {state}");
+                assert!(out.stderr.is_empty(), "{name}, {state}");
+            };
+            silent("missing");
+            let write = |program: &[u8]| {
+                fs::write(&app, program).unwrap();
+                fs::set_permissions(&app, fs::Permissions::from_mode(0o700)).unwrap()
+            };
+            let script = b"#!/bin/sh\nprintf '%s|' \"$0\" \"$@\" > \"$0.said\"\n\
+                echo out; echo error >&2; exit 2\n";
+            write(script);
+            fs::set_permissions(&app, fs::Permissions::from_mode(0o600)).unwrap();
+            silent("without the right to run");
+            assert!(!folder.join("Nox.said").exists(), "{name}");
+            write(script);
+            silent("noisy failure");
             let said = format!("{}|--hook|claude|", app.display());
-            assert_eq!(String::from_utf8(out.stdout).unwrap(), said);
+            let heard = fs::read_to_string(folder.join("Nox.said"));
+            assert_eq!(heard.unwrap(), said);
+            // Damaged, cut short, or stopped by the system.
+            for program in [
+                &b"\x00\xff\x07 not a program"[..],
+                b"\x7fELF\x02\x01\x01",
+                b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01",
+                b"#!/nowhere/sh\n",
+                b"#!/bin/sh\nkill -9 $$\n",
+                b"#!/bin/sh\nkill -6 $$\n",
+            ] {
+                write(program);
+                silent("cannot run")
+            }
         }
         fs::remove_dir_all(root).unwrap();
     }
