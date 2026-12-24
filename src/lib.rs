@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 pub mod activity;
 pub mod files;
+pub mod guide;
 pub mod hooks;
 pub mod icon;
 pub mod lyrics;

@@ -19,6 +19,7 @@ mod cover;
 mod distribution;
 mod ears;
 mod glass;
+mod guide;
 mod jobs;
 mod media;
 mod monitor;
@@ -405,6 +406,8 @@ struct AppData {
     talk: Cell<claude::Talk>,
     /// The full screen player, only while it is open.
     show: RefCell<Option<std::rc::Rc<player::Show>>>,
+    /// The guide of the first launch, only while it is open.
+    guide: RefCell<Option<std::rc::Rc<guide::Guide>>>,
     /// The card of the lock screen.
     card: RefCell<Option<std::rc::Rc<player::Card>>>,
     ears: ears::Ears,
@@ -447,7 +450,13 @@ define_class!(
             }
             if settings::on("LocalEvents")&&!std::env::args_os().any(|a|a=="--baseline"){self.jobs()}
             if !std::env::args_os().any(|a|a=="--baseline"){self.ivars().sources.borrow_mut().configure();calendar::restore(self.mtm());if settings::on("ClaudeCode"){self.claude()}}
-            self.rebuild(!settings::on("SkipIntro") && !std::env::args_os().any(|arg|arg=="--no-intro"));
+            let plain=std::env::args_os().any(|a|a=="--baseline"||a=="--no-intro");
+            let intro=!plain&&!settings::on("SkipIntro");
+            let first=!plain&&!settings::on(guide::SEEN);
+            self.rebuild(intro&&!first);
+            // A screen without room for the guide keeps the short welcome.
+            if first&&!self.open_guide(0)&&intro{self.rebuild(true)}
+            if !std::env::args_os().any(|a|a=="--baseline"){self.follow();self.resume();}
             // SAFETY: both centers invoke a one-notification selector. Delegate
             // is retained for the duration of the application run loop.
             unsafe {
@@ -496,6 +505,15 @@ define_class!(
         }
         #[unsafe(method(noxCurtain:))]
         fn curtain(&self,_sender:Option<&AnyObject>){self.drop_show()}
+        #[unsafe(method(noxGuide:))]
+        fn guide_button(&self,b:&NSButton){
+            use nox::guide::Press;
+            self.answer(match b.tag(){0=>Press::Next,1=>Press::Back,2=>Press::Later,n=>Press::Tile((n-10).max(0) as usize)})
+        }
+        #[unsafe(method(noxPage:))]
+        fn page_gone(&self,_sender:Option<&AnyObject>){self.guide_page()}
+        #[unsafe(method(noxNight:))]
+        fn night_over(&self,_sender:Option<&AnyObject>){self.guide_over()}
         #[unsafe(method(noxPlayerExit:))]
         fn player_exit(&self,_note:&NSNotification){self.check_player()}
         #[unsafe(method(noxClockChanged:))]
@@ -510,7 +528,7 @@ define_class!(
             }
         }
         #[unsafe(method(noxMusicRead:))]
-        fn read_music(&self,_sender:Option<&AnyObject>){self.transport(None)}
+        fn read_music(&self,_sender:Option<&AnyObject>){if !self.resume(){self.transport(None)}}
         #[unsafe(method(noxTool:))]
         fn tool(&self,item:&NSMenuItem){
             self.tool_action(item.tag())
@@ -543,6 +561,7 @@ define_class!(
         #[unsafe(method(noxChanged:))]
         fn changed(&self,_note:&NSNotification){
             self.rebuild(false);
+            self.guide_moved();
             if self.ivars().pane.get()==9 && self.ivars().settings.get().is_some_and(|win|win.isVisible()){
                 self.preferences_at(9)
             }
@@ -747,6 +766,13 @@ impl Delegate {
                 ns_string!(""),
             );
             replay.setTarget(Some(self));
+            let guide = menu.addItemWithTitle_action_keyEquivalent(
+                ns_string!("Setup guide…"),
+                Some(sel!(noxTool:)),
+                ns_string!(""),
+            );
+            guide.setTarget(Some(self));
+            guide.setTag(19);
             menu.addItem(&NSMenuItem::separatorItem(mtm));
             menu.addItemWithTitle_action_keyEquivalent(
                 ns_string!("Quit Nox"),
@@ -822,6 +848,11 @@ impl Delegate {
                 self.ears_card(true, 3800);
             }
             "music" | "player" | "lock-player" | "tour" | "bubbles" => self.rehearse(name),
+            name if name.starts_with("guide") => {
+                // `guide`, or `guide-3` for one page.
+                let step = name.strip_prefix("guide-").and_then(|n| n.parse().ok());
+                self.open_guide(step.unwrap_or(0));
+            }
             pane => self.preferences_at(pane.parse().unwrap_or(0)),
         }
     }
@@ -870,6 +901,7 @@ impl Delegate {
                 assert!(data.show.borrow().is_some());
                 assert_eq!(d.beads.standing(), 0);
                 self.drop_show();
+                self.exercise_guide();
                 data.deck.borrow_mut().track = None;
                 self.pump();
                 assert_eq!(d.beads.standing(), 1);

@@ -123,6 +123,7 @@ The open notch lets your desktop through, with the clear glass of macOS 26 or a 
 | **Any display** | Follows the real notch, or draws a virtual one on screens without it. |
 | **Claude Code** | Shows when a task runs, ends or fails. Opt-in. |
 | **Local progress** | Cooperating apps can show a download, build or transfer. Opt-in. |
+| **Setup guide** | Four short questions on first launch, with a live example in the notch. Every window and layer is freed when it closes. |
 | **Calm motion** | Animations reverse mid-flight and respect Reduce Motion. |
 
 ## Install
@@ -132,14 +133,15 @@ Nox needs **macOS 14 or newer**. One app covers Apple silicon and Intel.
 1. [Download `Nox.dmg`](https://github.com/20ch/Nox/releases/latest/download/Nox.dmg), open it and drag **Nox** to **Applications**.
 2. Open Nox. macOS blocks this first launch because the preview is not notarized by Apple.
 3. Go to **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
-4. Move the pointer to the top center of the screen.
+4. The setup guide opens once. Pick what Nox should follow, or choose **Set up later**.
+5. Move the pointer to the top center of the screen.
 
 You only do this once per version. Leave Gatekeeper on, and only open a copy from the [releases page](https://github.com/20ch/Nox/releases).
 
 Nox has no Dock icon. Look for **Nox** in the menu bar to open Settings or quit.
 
 > [!NOTE]
-> Launch asks for no permission. macOS asks for calendar or player access only when you press Connect.
+> Nothing changes before the last click of the guide, and macOS asks for calendar or player access only after it. Nox then remembers the player you chose and follows it each time both are open. **Disconnect player** in the menu makes it forget. **Setup guide…** in the same menu opens the guide again.
 
 ### Connect Claude Code
 

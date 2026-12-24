@@ -84,6 +84,13 @@ impl Tile {
                 }
                 true
             }
+            (Paint::Aura, Paint::Aura) if old.frame == *b => {
+                let clear = color(new.color).colorWithAlphaComponent(0.);
+                self.blend(&color(new.color), &clear, reduced)
+            }
+            (Paint::Blend(was, _), Paint::Blend(r, to)) if was == r && old.frame == *b => {
+                self.blend(&color(new.color), &color(to), reduced)
+            }
             (Paint::Pill(_), Paint::Pill(r)) => {
                 self.layer.setFrame(rect_of(b));
                 self.layer.setCornerRadius(*r);
@@ -107,6 +114,30 @@ impl Tile {
             _ => false,
         }
     }
+    fn blend(&self, from: &NSColor, to: &NSColor, reduced: bool) -> bool {
+        let Some(layer) = self.layer.downcast_ref::<CAGradientLayer>() else {
+            return false;
+        };
+        let colors = pair(from, to);
+        // SAFETY: arrays of CGColor objects, for the property and its key path.
+        unsafe {
+            let old = layer.colors();
+            layer.setColors(Some(&colors));
+            if !reduced {
+                let a = CABasicAnimation::animationWithKeyPath(Some(ns_string!("colors")));
+                a.setFromValue(old.as_deref().map(|c| c.as_ref()));
+                a.setToValue(Some(&colors));
+                a.setDuration(0.18);
+                layer.addAnimation_forKey(&a, Some(ns_string!("colors")));
+            }
+        }
+        true
+    }
+}
+fn pair(from: &NSColor, to: &NSColor) -> Retained<NSArray<AnyObject>> {
+    let (from, to) = (from.CGColor(), to.CGColor());
+    let colors: [&AnyObject; 2] = [(*from).as_ref(), (*to).as_ref()];
+    NSArray::from_slice(&colors)
 }
 
 pub(super) fn clear(tiles: &mut Vec<Tile>) {
@@ -385,10 +416,8 @@ fn ring(b: &scene::Box2, ratio: f64, stroke: f64, tint: &str) -> Retained<CAShap
 /// The system draws gradients on the GPU, without a bitmap per layer.
 pub(super) fn gradient(from: &NSColor, to: &NSColor, radial: bool) -> Retained<CAGradientLayer> {
     let layer = CAGradientLayer::layer();
-    let (from, to) = (from.CGColor(), to.CGColor());
-    let colors: [&AnyObject; 2] = [(*from).as_ref(), (*to).as_ref()];
     // SAFETY: the array holds CGColor objects, as documented for this property.
-    unsafe { layer.setColors(Some(&NSArray::from_slice(&colors))) };
+    unsafe { layer.setColors(Some(&pair(from, to))) };
     if radial {
         // SAFETY: constant supplied by QuartzCore.
         layer.setType(unsafe { kCAGradientLayerRadial });

@@ -74,21 +74,7 @@ impl Scene {
         let this = Self::alloc(mtm).set_ivars(card);
         // SAFETY: Standard designated initializer.
         let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: all] };
-        let options = NSTrackingAreaOptions::MouseEnteredAndExited
-            | NSTrackingAreaOptions::MouseMoved
-            | NSTrackingAreaOptions::ActiveAlways
-            | NSTrackingAreaOptions::InVisibleRect;
-        // SAFETY: the view owns the area and implements its selectors.
-        let area = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                NSRect::default(),
-                options,
-                Some(&view),
-                None,
-            )
-        };
-        view.addTrackingArea(&area);
+        track(&view);
         let host = CALayer::layer();
         view.setLayer(Some(&host));
         view.setWantsLayer(true);
@@ -113,7 +99,25 @@ impl Scene {
         })
     }
 }
-fn board(mtm: MainThreadMarker, frame: NSRect, view: &NSView) -> Retained<Board> {
+/// Reports the pointer to a view that implements its mouse selectors.
+pub(super) fn track(view: &NSView) {
+    let options = NSTrackingAreaOptions::MouseEnteredAndExited
+        | NSTrackingAreaOptions::MouseMoved
+        | NSTrackingAreaOptions::ActiveAlways
+        | NSTrackingAreaOptions::InVisibleRect;
+    // SAFETY: the view owns the area and implements its selectors.
+    let area = unsafe {
+        NSTrackingArea::initWithRect_options_owner_userInfo(
+            NSTrackingArea::alloc(),
+            NSRect::default(),
+            options,
+            Some(view),
+            None,
+        )
+    };
+    view.addTrackingArea(&area);
+}
+pub(super) fn board(mtm: MainThreadMarker, frame: NSRect, view: &NSView) -> Retained<Board> {
     let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
     // SAFETY: designated initializer of NSPanel, no added instance variables.
     let window: Retained<Board> = unsafe {
@@ -140,7 +144,7 @@ fn board(mtm: MainThreadMarker, frame: NSRect, view: &NSView) -> Retained<Board>
     window
 }
 /// Runs in one transaction without the default fades of Core Animation.
-fn still(f: impl FnOnce()) {
+pub(super) fn still(f: impl FnOnce()) {
     CATransaction::begin();
     CATransaction::setDisableActions(true);
     f();

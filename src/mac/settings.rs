@@ -51,7 +51,7 @@ const PANES: [Pane; 14] = [
         "Media",
         "music.note",
         ui::PINK,
-        "Connect a running player for this session only.",
+        "Nox follows the player you choose each time it opens.",
     ),
     pane(
         "Live Activities",
@@ -316,6 +316,7 @@ const OPTIONS: &[Choice] = &[
 ];
 /// Pane, row title, button, tool.
 const LINKS: &[(usize, &str, &str, isize)] = &[
+    (0, "Setup guide", "Open", 19),
     (0, "Welcome animation", "Replay", 8),
     (2, "See the current motion", "Preview", 8),
     (3, "Apple Music", "Connect", 5),
@@ -737,6 +738,9 @@ impl Delegate {
                 });
                 self.preferences_at(LIVE)
             }
+            19 => {
+                self.open_guide(0);
+            }
             _ => {}
         }
         if matches!(tag, 5 | 6 | 9..=11) {
@@ -755,50 +759,14 @@ impl Delegate {
         let Some(choice) = OPTIONS.get(b.tag() as usize) else {
             return;
         };
-        let key = &choice.key;
-        let set = (b.state() != 0) != choice.inverted();
-        if *key == "Login" {
-            // SAFETY: only register the main bundle on an explicit click.
-            unsafe {
-                let s = SMAppService::mainAppService();
-                let result = if set {
-                    s.registerAndReturnError()
-                } else {
-                    s.unregisterAndReturnError()
-                };
-                if result.is_err() || s.status() == SMAppServiceStatus::RequiresApproval {
-                    SMAppService::openSystemSettingsLoginItems()
-                }
-            }
+        let key = choice.key;
+        self.apply(key, (b.state() != 0) != choice.inverted());
+        if key == "Login" {
             b.setState(on(key) as isize);
             return;
         }
-        NSUserDefaults::standardUserDefaults().setBool_forKey(set, &NSString::from_str(key));
-        self.ivars().deck.borrow_mut().prefer_music = on("MusicFirst");
-        if matches!(*key, "NoPower" | "NoVolume" | "NoBluetooth") {
-            self.ivars().sources.borrow_mut().configure();
-        }
-        if *key == "CalendarAtLaunch" {
-            if set {
-                calendar::restore(self.mtm())
-            } else {
-                calendar::disable()
-            }
+        if key == "CalendarAtLaunch" {
             return;
-        }
-        if *key == "LocalEvents" {
-            self.jobs();
-        }
-        if *key == "ClaudePrompt" {
-            self.ivars().deck.borrow_mut().agents.show_words(set);
-        }
-        if *key == "NoArtwork" {
-            self.ivars().media.forget();
-            self.transport(None);
-        }
-        if *key == "Online" {
-            self.ivars().media.words.take();
-            self.transport(None);
         }
         if let Some(menu) = self.ivars().status.get().and_then(|s| s.menu(self.mtm())) {
             for i in 0..6 {
@@ -813,6 +781,50 @@ impl Delegate {
         self.rebuild(false);
         if self.ivars().pane.get() == 9 {
             self.preferences_at(9)
+        }
+    }
+    /// Writes one setting and tells what depends on it. The caller redraws.
+    pub(super) fn apply(&self, key: &str, set: bool) {
+        if key == "Login" {
+            // SAFETY: only register the main bundle on an explicit click.
+            unsafe {
+                let s = SMAppService::mainAppService();
+                let result = if set {
+                    s.registerAndReturnError()
+                } else {
+                    s.unregisterAndReturnError()
+                };
+                if result.is_err() || s.status() == SMAppServiceStatus::RequiresApproval {
+                    SMAppService::openSystemSettingsLoginItems()
+                }
+            }
+            return;
+        }
+        NSUserDefaults::standardUserDefaults().setBool_forKey(set, &NSString::from_str(key));
+        self.ivars().deck.borrow_mut().prefer_music = on("MusicFirst");
+        if matches!(key, "NoPower" | "NoVolume" | "NoBluetooth") {
+            self.ivars().sources.borrow_mut().configure();
+        }
+        if key == "CalendarAtLaunch" {
+            if set {
+                calendar::restore(self.mtm())
+            } else {
+                calendar::disable()
+            }
+        }
+        if key == "LocalEvents" {
+            self.jobs();
+        }
+        if key == "ClaudePrompt" {
+            self.ivars().deck.borrow_mut().agents.show_words(set);
+        }
+        if key == "NoArtwork" {
+            self.ivars().media.forget();
+            self.transport(None);
+        }
+        if key == "Online" {
+            self.ivars().media.words.take();
+            self.transport(None);
         }
     }
 }

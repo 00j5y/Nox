@@ -68,6 +68,8 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 3
         run: |
+          # The setup guide opens by itself once. It has its own step below.
+          defaults write local.nox.prototype Guided -bool true
           scripts/measure-mac.sh dist/local.*/Nox.app smoke 2>&1 | tee report/measure.log
       - name: Compare idle cost with and without the interface
         if: ${{ !cancelled() }}
@@ -146,6 +148,15 @@ jobs:
           "$stage" unlock
           wait "$film" || true
           pkill -x Nox || true
+      - name: Walk through the setup guide with real clicks
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          defaults delete local.nox.prototype Guided || true
+          scripts/photo-guide.sh "$RUNNER_TEMP/stage" report/guide local.nox.prototype \
+            "$(echo dist/local.*/Nox.app)/Contents/MacOS/Nox" 2>&1 | tee report/guide.log
+          defaults write local.nox.prototype Guided -bool true
       - name: Photograph every window with invented content
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -203,6 +214,7 @@ jobs:
           sleep 2
           "$stage" motion | tee glass/motion.log
           scripts/photo-music.sh "$stage" glass
+          scripts/photo-guide.sh "$stage" glass/guide nox target/debug/nox 2>&1 | tee glass/guide.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

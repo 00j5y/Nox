@@ -121,6 +121,11 @@ pub(super) fn show(mtm: MainThreadMarker) {
     owner.tick();
 }
 
+/// The answer of the guide. Prompts only if macOS never asked before.
+pub(super) fn ask(mtm: MainThreadMarker) {
+    owner(mtm).request()
+}
+
 /// Never creates a store, requests permission, or fetches events.
 pub(super) fn next_event() -> Option<(String, u64)> {
     let owner = AGENDA.with_borrow(Clone::clone)?;

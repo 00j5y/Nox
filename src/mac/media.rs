@@ -1,4 +1,4 @@
-//! Session-scoped approval per player. Fixed AppleScript commands only.
+//! One player at a time, chosen by the user and remembered. Fixed AppleScript commands only.
 //! Distributed messages are untrusted hints, never commands or metadata.
 use super::*;
 use cover::Turn;
@@ -92,6 +92,14 @@ fn hint(p: Player) -> &'static NSString {
         Player::Music => ns_string!("com.apple.Music.playerInfo"),
         Player::Spotify => ns_string!("com.spotify.client.PlaybackStateChanged"),
     }
+}
+/// The player to follow each time Nox opens. Only its name is kept.
+pub(super) fn chosen() -> Option<Player> {
+    let id = NSUserDefaults::standardUserDefaults().stringForKey(ns_string!("Player"))?;
+    let id = id.to_string();
+    [Player::Music, Player::Spotify]
+        .into_iter()
+        .find(|p| p.id() == id)
 }
 pub(super) fn running(p: Player) -> bool {
     NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(p.id()))
@@ -294,12 +302,58 @@ fn thumbnail(bytes: &[u8], side: i32) -> Option<CFRetained<CGImage>> {
 impl Delegate {
     pub(super) fn check_player(&self) {
         if self.ivars().media.player.get().is_some_and(|p| !running(p)) {
-            self.player(None);
+            self.attach(None);
         }
     }
+    /// A choice of the user, kept for the next launch.
     pub(super) fn player(&self, p: Option<Player>) {
+        let defaults = NSUserDefaults::standardUserDefaults();
+        match p {
+            // SAFETY: a string is a property list value.
+            Some(p) => unsafe {
+                let id = NSString::from_str(p.id());
+                defaults.setObject_forKey(Some(&id), ns_string!("Player"))
+            },
+            None => defaults.removeObjectForKey(ns_string!("Player")),
+        }
+        self.follow();
+        if p.is_some() {
+            self.ivars().deck.borrow_mut().page = Page::Music;
+        }
+        self.attach(p)
+    }
+    /// The chosen player tells when it plays, even if it opens after Nox.
+    pub(super) fn follow(&self) {
+        let center = NSDistributedNotificationCenter::defaultCenter();
+        let chosen = chosen();
+        for p in [Player::Music, Player::Spotify] {
+            // SAFETY: delegate lives for the app lifetime. Ignore payload.
+            unsafe {
+                center.removeObserver_name_object(self, Some(hint(p)), None);
+                if chosen == Some(p) {
+                    center.addObserver_selector_name_object(
+                        self,
+                        sel!(noxMusicHint:),
+                        Some(hint(p)),
+                        None,
+                    )
+                }
+            }
+        }
+    }
+    /// Connects the chosen player again if it runs. Never opens it.
+    pub(super) fn resume(&self) -> bool {
+        if self.ivars().media.player.get().is_none()
+            && let Some(p) = chosen().filter(|p| running(*p))
+        {
+            self.attach(Some(p));
+            return true;
+        }
+        false
+    }
+    fn attach(&self, p: Option<Player>) {
         let m = &self.ivars().media;
-        if let Some(old) = m.player.replace(None) {
+        if m.player.replace(None).is_some() {
             // SAFETY: same observer and notification as below.
             unsafe {
                 NSWorkspace::sharedWorkspace()
@@ -308,12 +362,7 @@ impl Delegate {
                         self,
                         Some(NSWorkspaceDidTerminateApplicationNotification),
                         None,
-                    );
-                NSDistributedNotificationCenter::defaultCenter().removeObserver_name_object(
-                    self,
-                    Some(hint(old)),
-                    None,
-                )
+                    )
             }
         }
         m.epoch.set(m.epoch.get().wrapping_add(1));
@@ -325,7 +374,6 @@ impl Delegate {
         m.spoken.take();
         m.status.set("Choose a player in the Nox menu");
         if let Some(p) = p {
-            self.ivars().deck.borrow_mut().page = Page::Music;
             if running(p) {
                 m.player.set(Some(p));
                 // SAFETY: delegate lives for the app lifetime. Ignore payload.
@@ -337,18 +385,11 @@ impl Delegate {
                             sel!(noxPlayerExit:),
                             Some(NSWorkspaceDidTerminateApplicationNotification),
                             None,
-                        );
-                    NSDistributedNotificationCenter::defaultCenter()
-                        .addObserver_selector_name_object(
-                            self,
-                            sel!(noxMusicHint:),
-                            Some(hint(p)),
-                            None,
                         )
                 }
                 self.transport(None);
             } else {
-                m.status.set("Start playback, then connect again")
+                m.status.set("Press play and Nox follows")
             }
         }
         self.pump()
@@ -374,7 +415,7 @@ impl Delegate {
         }
         if !running(p) {
             m.busy.set(false);
-            self.player(None);
+            self.attach(None);
             return;
         }
         m.status.set("Connecting…");
@@ -414,7 +455,7 @@ impl Delegate {
                             d.verses();
                             d.pump();
                         } else {
-                            d.player(None);
+                            d.attach(None);
                             m.status.set("Check playback and Automation access");
                             controller::repaint();
                         }
