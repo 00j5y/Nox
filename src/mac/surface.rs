@@ -609,6 +609,8 @@ impl Surface {
         unsafe { self.sleeve.setContents(picture) };
         let kept = self.awake.replace(true) && old.as_ref().is_some_and(|o| o.same_kind(&wing));
         if kept && old.as_ref() == Some(&wing) {
+            // The picture often arrives after the title. Only the colour is new then.
+            dye(&self.marks.borrow(), media.accent());
             return changed;
         }
         let size = self.rest();
@@ -987,12 +989,12 @@ pub(super) fn sync(
         }
     }
 }
-/// Sound bars take a colour of the cover.
+/// Sound bars take a colour of the cover, or their own without one.
 pub(super) fn dye(tiles: &[Tile], tint: Option<[f64; 3]>) {
-    let Some(c) = tint else { return };
-    let tint = rgb(c, 1.).CGColor();
     for tile in tiles {
         if matches!(tile.node.paint, Paint::Wave(_)) {
+            let tint = tint.map_or_else(|| color(tile.node.color), |c| rgb(c, 1.));
+            let tint = tint.CGColor();
             tile.layer.setBackgroundColor(Some(&tint))
         }
     }
