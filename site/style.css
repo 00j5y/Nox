@@ -148,6 +148,12 @@ h1{width:min(78vw,1040px,122vh);left:50%;top:43%;transform:translate(-50%,-50%);
 footer{text-align:center;font-size:14px;color:#fff;max-width:60em;margin:0 auto;text-shadow:0 0 14px #1c123899}
 .go{display:flex;justify-content:center;gap:26px;font-size:16px;font-weight:600;margin-bottom:12px}
 
+/* short screens: the opening keeps every line apart */
+@media (max-height:880px) and (min-width:761px) and (orientation:landscape){
+ h1{top:39%;width:min(78vw,1040px,104vh)}.low{top:calc(39% + min(78vw,1040px,104vh)*.168 + 4vh)}
+}
+@media (max-height:660px){.hint{display:none}}
+
 @media (max-width:760px),(max-aspect-ratio:1/1){
  #bar nav,#bar .right>a{display:none}
  #bar{justify-content:space-between;padding:0 8px}
@@ -168,5 +174,10 @@ footer{text-align:center;font-size:14px;color:#fff;max-width:60em;margin:0 auto;
  #privacy h2{top:43vh}.facts{grid-template-columns:1fr;gap:12px;top:56vh;font-size:15px;line-height:1.45}
  .desk{grid-template-columns:1fr}.dmg{grid-row:auto}
  #install{padding-left:16px;padding-right:16px}
+}
+@media (max-height:600px) and (orientation:portrait){h1{top:36%}.low{top:calc(36% + 84vw*.168 + 3vh)}}
+@media (max-height:560px) and (orientation:landscape){
+ h1{top:34%;width:78vh}.low{top:calc(34% + 78vh*.168 + 3vh)}
+ .sub{margin-top:8px}.sub br{display:none}.act{margin-top:14px}.fine{margin-top:8px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}

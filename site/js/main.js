@@ -122,8 +122,8 @@ function measure() {
   sky?.resize(W, Math.max(H, innerHeight, $('#sky').clientHeight), dpr);
   notch.resize(W, Math.min(H, 560), dpr);
   // where the O of the wordmark is
-  const w = tall ? W * .84 : Math.min(W * .78, 1040, H * 1.22), u = w / 460;
-  mark = { x: W / 2 - w / 2 + 244.5 * u, y: H * .43, r: 74 * u };
+  const h1 = $('h1'), w = h1.offsetWidth, u = w / 460;
+  mark = { x: W / 2 - w / 2 + 244.5 * u, y: h1.offsetTop, r: 74 * u };
   const c = $('#cover'); cover = { s: c.offsetWidth, x: c.offsetLeft + c.offsetWidth / 2, y: c.offsetTop + c.offsetHeight / 2 };
   // words of the story
   const saga = $('#saga'), top = saga.offsetTop - saga.offsetHeight / 2;

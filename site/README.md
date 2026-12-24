@@ -1,5 +1,7 @@
 # Nox website
 
+Live at <https://20ch.github.io/Nox/>. GitHub Pages serves the `gh-pages` branch, a copy of this folder without `tools` and this file.
+
 One page, no framework and no build step. One scroll takes you from sunset to sunrise, and the notch at the top is live: it uses the same drawings as the app. English and French.
 
 Serve this folder and open it:
