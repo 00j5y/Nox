@@ -148,6 +148,8 @@ Nox has no Dock icon. Look for **Nox** in the menu bar to open Settings or quit.
 
 Nox adds one [hook](https://code.claude.com/docs/en/hooks) to five events of `~/.claude/settings.json` and leaves the rest of the file as it is. **Disconnect** removes only these hooks.
 
+Before each change, Nox keeps one copy of the file as it was, in `~/Library/Application Support/Nox/claude-settings-backup.json`. After **Disconnect**, that copy is the version that still had the hooks. It can hold the same secrets as your settings: only your account can read it, and it stays there until you delete it. If Nox cannot keep a copy, or cannot change the file safely, it writes nothing. **Copy lines** then gives you the hooks to add yourself, and **Listen** turns Nox on without touching the file.
+
 > [!WARNING]
 > With these hooks, **a Claude Code older than 2.1.101 ignores the whole settings file, your permission rules included**. From 2.1.101 to 2.1.334, it can show a warning when a terminal session starts. Update first, or disconnect to put everything back.
 
@@ -172,7 +174,7 @@ Nothing runs just to look alive. Core Animation handles the motion, cards refres
 - With that switch on, the title, artist and length of the current track go to [LRCLIB](https://lrclib.net) while lyrics are on screen, and Spotify covers load from Spotify. Nothing else leaves your Mac.
 - The clipboard is never read in the background.
 - The calendar is only read, never edited.
-- Claude Code is only followed after you connect it, and all of it stays on this Mac. Your prompt is read only with **Show the prompt**, kept in memory until the task ends, the Mac locks or Nox quits, and never written to disk. Answers are never kept or shown.
+- Claude Code is only followed after you connect it, and all of it stays on this Mac. Claude Code hands your prompt to the hook, which drops it at once unless **Show the prompt** is on. Nox then keeps its first words in memory until the task ends, the Mac locks or Nox quits, and never writes them to disk. Answers are never kept or shown.
 - File Shelf stores references and never moves or deletes your files.
 - While the Mac is locked, the notch shows a padlock and nothing else. A small music player can join it, only if you ask for it in Settings.
 
