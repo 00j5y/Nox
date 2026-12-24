@@ -137,15 +137,20 @@ fn app() -> Option<String> {
 /// What to say, and whether there is something to disconnect.
 /// Reads the file only while the settings are open. Shows none of it.
 pub(super) fn state() -> (&'static str, bool) {
-    let ready = || {
-        let text = patch::read(&file()?, user()).ok()?;
-        hooks::connected(&text, &app()?).ok()
-    };
-    match (settings::on("ClaudeCode"), ready()) {
-        (true, Some(true)) => ("Connected", true),
-        (true, _) => ("Its hooks are missing. Disconnect, then connect.", true),
-        (false, Some(true)) => ("Off. Its hooks are still in the file.", true),
-        (false, _) => ("Shows its icon while it works", false),
+    let text = file().and_then(|file| patch::read(&file, user()).ok());
+    let text = text.as_deref().unwrap_or_default();
+    let ready = || app().is_some_and(|app| hooks::connected(text, &app) == Ok(true));
+    if settings::on("ClaudeCode") {
+        let said = if ready() {
+            "Connected"
+        } else {
+            "Its hooks are missing. Disconnect, then connect."
+        };
+        (said, true)
+    } else if hooks::left(text) == Ok(true) {
+        ("Off. Its hooks are still in the file.", true)
+    } else {
+        ("Shows its icon while it works", false)
     }
 }
 /// Access lists and extended attributes stay with the file.

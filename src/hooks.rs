@@ -108,6 +108,15 @@ pub fn connected(source: &str, app: &str) -> Edit<bool> {
     complete(source, &command(app))
 }
 
+/// Whether a hook of Nox is left, even from another place or without the others.
+pub fn left(source: &str) -> Edit<bool> {
+    if blank(source) {
+        return Ok(false);
+    }
+    let root = json::parse(source).ok_or(Refusal::Format)?;
+    Ok(!find(&root)?.is_empty())
+}
+
 fn blank(source: &str) -> bool {
     source.bytes().all(space)
 }
@@ -377,6 +386,7 @@ mod tests {
             let on = connect(&file, APP).unwrap_or_else(|e| panic!("{e:?} {file:?}"));
             assert_eq!(connected(&on, APP), Ok(true), "{on}");
             assert_eq!(connected(&file, APP), Ok(false));
+            assert_eq!((left(&on), left(&file)), (Ok(true), Ok(false)));
             assert_eq!(connect(&on, APP).as_ref(), Ok(&on), "twice adds nothing");
             assert_eq!(disconnect(&on).as_ref(), Ok(&file), "{on}");
             assert_eq!(disconnect(&file).as_ref(), Ok(&file));
@@ -390,6 +400,7 @@ mod tests {
         for file in files() {
             let old = connect(&file, "/Users/me/Downloads/Nox.app/Contents/MacOS/Nox").unwrap();
             assert_eq!(connected(&old, APP), Ok(false));
+            assert_eq!(left(&old), Ok(true));
             let new = connect(&old, APP).unwrap();
             assert_eq!(new, connect(&file, APP).unwrap());
             assert!(!new.contains("Downloads"));
@@ -456,6 +467,7 @@ mod tests {
         let on = connect("{}\n", APP).unwrap();
         let less = on.replacen("SessionEnd", "Setup", 1);
         assert_eq!(connected(&less, APP), Ok(false));
+        assert_eq!(left(&less), Ok(true));
         assert_eq!(connect(&less, APP), Ok(on));
     }
     #[test]
