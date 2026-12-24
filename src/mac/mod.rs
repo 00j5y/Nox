@@ -907,6 +907,7 @@ impl Delegate {
                 assert_eq!(d.beads.standing(), 1);
             }
             5 => {
+                self.guide_freed();
                 island.send(Event::DragEnter);
                 self.pump();
                 assert_eq!(d.state.get(), State::Dragging);

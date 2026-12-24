@@ -888,6 +888,14 @@ fn arrive(layer: &CALayer, x: f64, y: f64, small: f64, after: f64) {
     }
 }
 
+unsafe extern "C" {
+    fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+}
+#[cfg(feature = "gallery")]
+thread_local! {
+    static LAST_SKY: RefCell<Option<objc2::rc::Weak<Sky>>> = const { RefCell::new(None) };
+    static LAST_NIGHT: RefCell<Option<objc2::rc::Weak<CALayer>>> = const { RefCell::new(None) };
+}
 /// Written once the guide was closed, whatever the answers.
 pub(super) const SEEN: &str = "Guided";
 impl Delegate {
@@ -964,8 +972,11 @@ impl Delegate {
     pub(super) fn guide_page(&self) {
         let guide = self.ivars().guide.borrow().clone();
         if let Some(guide) = guide {
-            guide.tidy()
+            return guide.tidy();
         }
+        // The guide is over: its empty pages go back to macOS at once.
+        // SAFETY: documented call, a null zone means every zone.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
     }
     fn close_guide(&self, keep: bool) {
         let Some(guide) = self.ivars().guide.borrow().clone() else {
@@ -1001,6 +1012,8 @@ impl Delegate {
         };
         let (before, picks, keep) = (guide.before, guide.picks.get(), guide.keep.get());
         drop(guide);
+        // SAFETY: registered selector with one nullable object.
+        unsafe { self.performSelector_withObject_afterDelay(sel!(noxPage:), None, 3.) }
         if keep {
             for (key, set) in picks.changes(before) {
                 self.apply(key, set)
@@ -1057,6 +1070,15 @@ impl Delegate {
             })
         }
     }
+    /// One turn of the run loop later: nothing of the guide is left in memory.
+    #[cfg(feature = "gallery")]
+    pub(super) fn guide_freed(&self) {
+        let sky = LAST_SKY.with_borrow(|w| w.as_ref().is_some_and(|w| w.load().is_none()));
+        let night = LAST_NIGHT.with_borrow(|w| w.as_ref().is_some_and(|w| w.load().is_none()));
+        assert!(sky, "The view of the guide is still alive");
+        assert!(night, "The layers of the guide are still alive");
+        println!("Guide freed");
+    }
     /// From the first page to the last, without applying anything.
     #[cfg(feature = "gallery")]
     pub(super) fn exercise_guide(&self) {
@@ -1071,6 +1093,10 @@ impl Delegate {
             assert_eq!(g.step.get(), LAST);
             assert_ne!(g.picks.get(), before);
             assert_eq!(g.buttons.borrow().len(), 2);
+        });
+        with(|_, g| {
+            LAST_SKY.set(Some(objc2::rc::Weak::from_retained(&g.sky)));
+            LAST_NIGHT.set(Some(objc2::rc::Weak::from_retained(&g.night)));
         });
         self.drop_guide();
         assert!(self.ivars().guide.borrow().is_none());

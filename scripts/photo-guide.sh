@@ -58,6 +58,7 @@ echo "after the last click:"
 defaults read "$domain"
 sleep 8
 weigh 7-after 10
+heap "$pid" 2>/dev/null | grep -E "Physical footprint|nodes|CAGradientLayer|Sky" | head -20 || true
 kill "$pid"
 wait "$pid" 2>/dev/null || true
 defaults delete "$domain" LocalEvents
