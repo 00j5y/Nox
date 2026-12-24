@@ -1,7 +1,10 @@
 //! Offline design sheet. Uses the exact vector nodes and layout of the app.
 use nox::{
     Layout, Screen, Size,
-    scene::{self, Align, Face, Icon, Node, Paint, Type},
+    bubble::{Motion, Pose, Side, outline, strip, travel, window},
+    gallery::Detached,
+    icon::Step,
+    scene::{self, Align, DASH, DASHES, Face, Icon, Node, Paint, Type},
     stage::Stage,
     wing::Wing,
 };
@@ -55,6 +58,84 @@ fn rest(index: usize, wing: &Wing) -> String {
         r - 15.,
     );
     paint(&mut s, wing.draw(closed), h, &format!("w{index}"));
+    s.push_str("</g></g></svg>");
+    s
+}
+/// The notch at rest between its two bubbles, at any point of their movement.
+fn detached(index: usize, scene: &Detached) -> String {
+    let closed = scene.layout.closed;
+    let side = scene.row.wing.as_ref().map_or(0., Wing::side);
+    let (w, h) = (closed.w + 2. * side, closed.h);
+    let lip = (h * 0.18).min(7.);
+    let radius = (h * 0.44).min(22.);
+    let (l, r, b) = (lip, w - lip, h - radius);
+    let mut s = format!(
+        r##"<svg viewBox="{} 0 480 90" xmlns="http://www.w3.org/2000/svg"><rect x="-200" width="900" height="{}" fill="#fff" opacity=".16"/>"##,
+        (w - 480.) / 2.,
+        h - 4.,
+    );
+    let sides = Side::BOTH.into_iter().zip(&scene.row.bubbles);
+    for (side, bubble) in sides {
+        let (Some(bubble), Some(spot)) = (bubble, scene.row.spot) else {
+            continue;
+        };
+        let at = |x: f64| w / 2. + side.sign() * (spot.flank + x);
+        let (size, y) = (spot.size(), |v: f64| spot.depth() - v);
+        let pose = Pose {
+            flank: spot.flank,
+            width: bubble.width(size),
+            out: scene.out,
+        };
+        let mut d = String::new();
+        for step in outline(&spot, pose) {
+            match step {
+                Step::Move([a, b]) => write!(d, "M{} {}", at(a), y(b)),
+                Step::Line([a, b]) => write!(d, "L{} {}", at(a), y(b)),
+                Step::Quad([a, b, c, e]) => write!(d, "Q{} {} {} {}", at(a), y(b), at(c), y(e)),
+                Step::Cubic([a, b, c, e, f, g]) => {
+                    let (a, c, f) = (at(a), at(c), at(f));
+                    write!(d, "C{a} {} {c} {} {f} {}", y(b), y(e), y(g))
+                }
+                Step::Close => write!(d, "Z"),
+            }
+            .unwrap();
+        }
+        // The same frame as the panel of the app, at rest or during a movement.
+        let near = pose.flank + travel(&spot, pose);
+        let ends = if pose.out == 1. {
+            (near, near + pose.width)
+        } else {
+            let go =
+                Motion::still(Pose { out: 0., ..pose }).turn(Pose { out: 1., ..pose }, 0., false);
+            strip(&spot, &go.poses().collect::<Vec<_>>())
+        };
+        let panel = window(&scene.layout, &spot, side, ends);
+        let (x, y) = (
+            panel.x - scene.layout.center + w / 2.,
+            scene.layout.top - panel.y - panel.h,
+        );
+        let left = at(travel(&spot, pose) + pose.width / 2.) - size / 2.;
+        let id = format!("b{index}{}", side as usize);
+        write!(
+            s,
+            r##"<clipPath id="p{id}"><rect x="{x}" y="{y}" width="{}" height="{}"/></clipPath><g clip-path="url(#p{id})"><path d="{d}" fill="black"/><g transform="translate({left} {})">"##,
+            panel.w, panel.h, h - size,
+        )
+        .unwrap();
+        paint(&mut s, bubble.draw(size), size, &id);
+        s.push_str("</g></g>");
+    }
+    write!(
+        s,
+        r##"<g class="island" style="transform-origin:{}px 0"><path d="M0 0Q{l} 0 {l} {lip}V{b}Q{l} {h} {} {h}H{}Q{r} {h} {r} {b}V{lip}Q{r} 0 {w} 0Z" fill="black"/><g class="body">"##,
+        w / 2.,
+        l + radius,
+        r - radius,
+    )
+    .unwrap();
+    if let Some(wing) = &scene.row.wing {
+        paint(&mut s, wing.draw(closed), h, &format!("d{index}"))
+    }
     s.push_str("</g></g></svg>");
     s
 }
@@ -135,6 +216,24 @@ fn paint(s: &mut String, nodes: Vec<Node>, h: f64, index: &str) {
                 let (cx, cy) = (x + b.w / 2., y + b.h / 2.);
                 write!(s, r##"<circle class="ring" cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="#{tint}" stroke-width="{stroke}" stroke-linecap="round" pathLength="100" stroke-dasharray="{} 200" transform="rotate(-90 {cx} {cy})"/>"##, ratio * 100.).unwrap();
             }
+            Paint::Dial(ratio, stroke) => {
+                let r = (b.w - stroke) / 2.;
+                let (cx, cy) = (x + b.w / 2., y + b.h / 2.);
+                let turn = 100. / DASHES as f64;
+                let space = turn * (1. - DASH);
+                let mut dashes = format!("0 {}", space / 2.);
+                for i in 0..DASHES {
+                    let start = turn * i as f64 + space / 2.;
+                    let long = (ratio * 100. - start).clamp(0., turn * DASH);
+                    // A short dash is the last one: nothing follows it.
+                    let after = if long < turn * DASH { 200. } else { space };
+                    write!(dashes, " {long} {after}").unwrap();
+                    if after > space {
+                        break;
+                    }
+                }
+                write!(s, r##"<circle class="dial" cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="#{tint}" stroke-width="{stroke}" pathLength="100" stroke-dasharray="{dashes}" transform="rotate(-90 {cx} {cy})"/>"##).unwrap();
+            }
             Paint::Aura => {
                 write!(s, r##"<radialGradient id="{id}"><stop stop-color="#{tint}"/><stop offset="1" stop-color="#{tint}" stop-opacity="0"/></radialGradient><rect {area} fill="url(#{id})"/>"##).unwrap();
             }
@@ -177,6 +276,11 @@ fn main() {
     for (i, (name, wing)) in nox::gallery::wings().iter().enumerate() {
         write!(wings,r#"<button aria-label="Rejouer {name}"><span>{name}</span><div class="wall w{}">{}</div></button>"#,i%4,rest(i, wing)).unwrap();
     }
+    let mut bubbles = String::new();
+    for (i, scene) in nox::gallery::bubbles().iter().enumerate() {
+        let (name, drawing) = (scene.name, detached(i, scene));
+        write!(bubbles,r#"<button aria-label="Rejouer {name}"><span>{name}</span><div class="wall w{}">{drawing}</div></button>"#,i%4).unwrap();
+    }
     let mut full = String::new();
     for lyrics in [false, true] {
         write!(full, r#"<div class="full">{}</div>"#, player(lyrics)).unwrap();
@@ -184,6 +288,7 @@ fn main() {
     println!(
         "{}",
         include_str!("preview.html")
+            .replace("<!--bubbles-->", &bubbles)
             .replace("<!--full-->", &full)
             .replace("<!--wings-->", &wings)
             .replace("<!--cards-->", &cards)

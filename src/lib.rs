@@ -31,6 +31,8 @@ pub struct Layout {
     pub closed: Size,
     pub open: Size,
     pub physical: bool,
+    /// From the camera to the nearest side of the screen.
+    pub reach: f64,
 }
 
 impl Screen {
@@ -81,6 +83,7 @@ impl Screen {
             closed,
             open,
             physical: gap.is_some(),
+            reach: limit / 2.,
         })
     }
 }
@@ -259,6 +262,7 @@ mod tests {
     }
 }
 pub mod agenda;
+pub mod bubble;
 pub mod distribution;
 pub mod gallery;
 pub mod jobs;

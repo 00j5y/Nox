@@ -9,6 +9,7 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_quartz_core::*;
 use std::cell::{Cell, OnceCell, RefCell};
+mod bubble;
 mod calendar;
 mod clipboard;
 mod controller;
@@ -29,6 +30,7 @@ mod skylight;
 mod surface;
 mod ui;
 use nox::activity::{Action, Deck, Lock, Page};
+use nox::bubble::Row;
 use surface::Surface;
 
 fn motion_reduced() -> bool {
@@ -66,6 +68,7 @@ struct IslandData {
     locked: Cell<bool>,
     raised: Cell<bool>,
     area: OnceCell<Retained<NSTrackingArea>>,
+    beads: bubble::Beads,
 }
 
 define_class!(
@@ -87,6 +90,8 @@ define_class!(
             let d=self.ivars();
             if !d.retired.get() && !d.state.get().expanded(){d.closing.set(false);d.resize(false);if let Some(s)=&d.surface{s.paint(None,true);s.rested()}}
         }
+        #[unsafe(method(noxLand:))]
+        fn land(&self,_sender:Option<&AnyObject>){self.ivars().beads.land()}
     }
 );
 
@@ -116,29 +121,35 @@ impl IslandData {
     }
 }
 
+/// A clear panel over the menu bar that never takes the focus.
+fn overlay(mtm: MainThreadMarker, frame: NSRect) -> Retained<NSPanel> {
+    let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+        NSPanel::alloc(mtm),
+        frame,
+        NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
+        NSBackingStoreType::Buffered,
+        false,
+    );
+    // SAFETY: the caller owns the panel for its whole lifetime.
+    unsafe { panel.setReleasedWhenClosed(false) };
+    panel.setOpaque(false);
+    panel.setBackgroundColor(Some(&NSColor::clearColor()));
+    panel.setHasShadow(false);
+    panel.setMovable(false);
+    panel.setHidesOnDeactivate(false);
+    panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
+    panel.setLevel(NSStatusWindowLevel);
+    panel.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+    panel
+}
+
 impl Island {
     fn new(mtm: MainThreadMarker, layout: Layout, scale: f64, baseline: bool) -> Retained<Self> {
-        let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
-            NSPanel::alloc(mtm),
-            rect(layout, layout.closed),
-            NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
-            NSBackingStoreType::Buffered,
-            false,
-        );
-        // SAFETY: Island owns the panel for its whole lifetime.
-        unsafe { panel.setReleasedWhenClosed(false) };
-        panel.setOpaque(false);
-        panel.setBackgroundColor(Some(&NSColor::clearColor()));
-        panel.setHasShadow(false);
-        panel.setMovable(false);
-        panel.setHidesOnDeactivate(false);
-        panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
-        panel.setLevel(NSStatusWindowLevel);
-        panel.setCollectionBehavior(
-            NSWindowCollectionBehavior::CanJoinAllSpaces
-                | NSWindowCollectionBehavior::FullScreenAuxiliary
-                | NSWindowCollectionBehavior::IgnoresCycle,
-        );
+        let panel = overlay(mtm, rect(layout, layout.closed));
         let view = panel.contentView().expect("content view");
         let mut canvas_ref = None;
         let surface = if baseline {
@@ -171,6 +182,7 @@ impl Island {
             locked: Cell::new(false),
             raised: Cell::new(false),
             area: OnceCell::new(),
+            beads: Default::default(),
         });
         // SAFETY: NSObject init, then owner implements both mouse selectors and
         // outlives the tracking area, removed explicitly on teardown.
@@ -324,10 +336,33 @@ impl Island {
         // SAFETY: same selector contract as above.
         unsafe { self.performSelector_withObject_afterDelay(sel!(noxTrim:), None, duration + 0.02) }
     }
+    /// Bubbles stand beside a resting notch only. Returns whether they may show.
+    fn bubbles(&self, row: Option<&Row>, media: &media::Transport, reduced: bool) -> bool {
+        let d = self.ivars();
+        let Some(surface) = &d.surface else {
+            return false;
+        };
+        let rest = !d.state.get().expanded() && !d.locked.get();
+        let row = row.filter(|_| rest);
+        if let Some(wait) = d.beads.show(&d.panel, surface, row, media, reduced) {
+            // SAFETY: noxLand: is registered on Island and takes one nullable object.
+            unsafe {
+                NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(
+                    self,
+                    sel!(noxLand:),
+                    None,
+                );
+                self.performSelector_withObject_afterDelay(sel!(noxLand:), None, wait + 0.02)
+            }
+        }
+        row.is_some()
+    }
     /// Behind the lock screen the notch only shows a padlock and takes no input.
     fn lock(&self, locked: bool) {
         let d = self.ivars();
         if locked {
+            // At once: a movement would show what is running.
+            d.beads.clear();
             self.send(Event::Lock);
             if !d.raised.get() {
                 d.raised.set(skylight::raise(&d.panel))
@@ -344,6 +379,7 @@ impl Island {
         if let (Some(v), Some(area)) = (d.panel.contentView(), d.area.get()) {
             v.removeTrackingArea(area);
         }
+        d.beads.clear();
         d.panel.orderOut(None);
     }
 }
@@ -594,15 +630,17 @@ impl Delegate {
                 } else if let Some(surface) = &island.ivars().surface {
                     // Same content as before the rebuild: no second entrance.
                     let deck = self.ivars().deck.borrow();
-                    let wing =
-                        nox::wing::current(&deck, controller::now(), !settings::on("NoBadge"));
+                    let row = controller::row(&deck, controller::now(), &layout);
                     let shut = matches!(deck.lock, Lock::Closing(_) | Lock::Closed);
                     drop(deck);
-                    surface.wings(wing, false, &self.ivars().media, motion_reduced(), true);
+                    let media = &self.ivars().media;
+                    surface.wings(row.wing.clone(), false, media, motion_reduced(), true);
                     surface.transition(false, true, false);
                     island.ivars().resize(false);
                     if shut {
                         island.lock(true)
+                    } else {
+                        island.bubbles(Some(&row), media, true);
                     }
                 }
                 next.push(island);
@@ -801,9 +839,32 @@ impl Delegate {
                 self.act(Action::Select(Page::Watch));
             }
             3 => {
+                // Two clocks at rest: the second one stands in a bubble.
+                self.act(Action::Main);
+                self.act(Action::Start(15));
+                assert_eq!(d.beads.standing(), 0);
+                island.send(Event::Peek);
+                island.send(Event::Timeout);
+                self.pump();
+                assert_eq!(d.state.get(), State::Closed);
+                assert_eq!(d.beads.standing(), 1);
+            }
+            4 => {
+                // The full screen player hides the bubble until it is gone.
+                data.deck.borrow_mut().track = Some(nox::gallery::track());
+                self.open_show();
+                assert!(data.show.borrow().is_some());
+                assert_eq!(d.beads.standing(), 0);
+                self.drop_show();
+                data.deck.borrow_mut().track = None;
+                self.pump();
+                assert_eq!(d.beads.standing(), 1);
+            }
+            5 => {
                 island.send(Event::DragEnter);
                 self.pump();
                 assert_eq!(d.state.get(), State::Dragging);
+                assert_eq!(d.beads.standing(), 0);
                 island.send(Event::DragExit);
                 island.send(Event::Timeout);
                 self.rebuild(false);

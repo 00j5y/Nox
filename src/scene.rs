@@ -226,6 +226,9 @@ pub enum Type {
     /// Rounded, with fixed-width digits: a running clock never shifts.
     Digits,
 }
+pub const DASHES: usize = 8;
+/// Drawn part of a dash. The rest is space, half of it on each side.
+pub const DASH: f64 = 0.8;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Paint {
     /// Flat shape with a corner radius.
@@ -237,6 +240,8 @@ pub enum Paint {
     /// Soft light, fading to nothing at the edge of its box.
     Aura,
     Ring(f64, f64),
+    /// Same values as a ring, cut into `DASHES` equal dashes from the top.
+    Dial(f64, f64),
     Icon(Icon),
     Wave(bool),
     Text(String, f64, Align, Type),

@@ -1,6 +1,9 @@
 //! Durations count continuous milliseconds. Wall time is only for calendar dates
 //! and the minute shown on the Today card. No periodic idle heartbeat.
-use crate::activity::{Deck, Page};
+use crate::{
+    activity::{Deck, Page},
+    bubble::Live,
+};
 
 #[derive(Clone, Copy, Default)]
 pub struct Display {
@@ -68,6 +71,30 @@ pub fn next_update(deck: &Deck, now: u64, wall_ms: u64, display: Display) -> Opt
         _ => {}
     }
     next
+}
+/// Next redraw for the clocks inside visible bubbles. One bubble at most sets
+/// the pace, and none does while the notch itself counts the seconds.
+pub fn next_bubble(
+    deck: &Deck,
+    now: u64,
+    shown: impl Iterator<Item = Live>,
+    saving: bool,
+) -> Option<u64> {
+    if matches!(deck.compact(now), Some(Page::Focus | Page::Watch)) {
+        return None;
+    }
+    let step = if saving { 4000 } else { 1000 };
+    let delay = match shown.max_by_key(|live| match live {
+        Live::Watch => 2,
+        Live::Focus => 1,
+        _ => 0,
+    })? {
+        Live::Watch => next_step(deck.watch.value(now), step),
+        // A long session turns too slowly to need every second.
+        Live::Focus => next_step(deck.focus.value(now), step.max(deck.length / 180)),
+        _ => return None,
+    };
+    Some(now.saturating_add(delay))
 }
 /// Keep only the earliest pending main-loop callback. A stream of progress
 /// messages must never push a timer or the first progress frame into the future.
@@ -203,5 +230,42 @@ mod tests {
         assert_eq!(next_update(&d, 80_000, 0, eco), Some(84_200));
         d.advance(84_200);
         assert_eq!(next_update(&d, 84_200, 0, eco), None);
+    }
+    #[test]
+    fn bubbles_wake_at_most_once_a_second_and_never_when_hidden() {
+        let mut d = Deck::default();
+        d.apply(Action::Start(25), 100);
+        d.apply(Action::Select(Page::Watch), 100);
+        d.apply(Action::Main, 350);
+        d.page = Page::Home;
+        let badge = |saving| Display {
+            badge: true,
+            saving,
+            ..Default::default()
+        };
+        let both = [Live::Focus, Live::Watch];
+        // The notch counts the seconds: its own tick also moves the bubbles.
+        assert_eq!(next_bubble(&d, 900, both.into_iter(), false), None);
+        d.meeting = Some(("Private".into(), 200_000));
+        for (saving, step) in [(false, 1000), (true, 4000)] {
+            let (mut now, mut wakes) = (900, 0);
+            while now < 60_900 {
+                let next = [
+                    next_update(&d, now, 0, badge(saving)),
+                    next_bubble(&d, now, both.into_iter(), saving),
+                ];
+                now = next.into_iter().flatten().min().unwrap();
+                wakes += 1;
+            }
+            // One more for the minutes of the meeting, shown before bubbles.
+            assert!(wakes <= 60_000 / step + 2, "{wakes}");
+        }
+        // A session alone moves a ring by less than a point: no need to hurry.
+        let focus = next_bubble(&d, 900, [Live::Focus].into_iter(), false).unwrap();
+        assert!((1900..=9300).contains(&focus), "{focus}");
+        for quiet in [Live::Music, Live::Meeting, Live::Progress] {
+            assert_eq!(next_bubble(&d, 900, [quiet].into_iter(), false), None);
+        }
+        assert_eq!(next_bubble(&d, 900, std::iter::empty(), false), None);
     }
 }

@@ -68,6 +68,7 @@ impl Tile {
                 true
             }
             (Paint::Ring(from, was), Paint::Ring(to, stroke))
+            | (Paint::Dial(from, was), Paint::Dial(to, stroke))
                 if was == stroke && old.frame == *b =>
             {
                 let Some(shape) = self.layer.downcast_ref::<CAShapeLayer>() else {
@@ -108,12 +109,19 @@ impl Tile {
     }
 }
 
+pub(super) fn clear(tiles: &mut Vec<Tile>) {
+    for tile in tiles.drain(..) {
+        tile.layer.removeFromSuperlayer()
+    }
+}
+
 /// An empty level shows nothing. A tiny one never rounds past its own width.
 fn level(layer: &CALayer, b: &scene::Box2) {
     layer.setCornerRadius(b.h.min(b.w) / 2.);
     layer.setHidden(b.w < 0.5);
 }
 
+use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{CGMutablePath as Path, CGPath};
 use std::ptr::null;
 
@@ -125,7 +133,7 @@ struct Pane {
 }
 
 pub(super) struct Surface {
-    layout: Layout,
+    pub(super) layout: Layout,
     body: Retained<CALayer>,
     /// Black at the camera, then clearer towards the bottom.
     veil: Retained<CAGradientLayer>,
@@ -141,7 +149,7 @@ pub(super) struct Surface {
     card: Retained<CALayer>,
     art: Cover,
     tiles: RefCell<Vec<Tile>>,
-    scale: f64,
+    pub(super) scale: f64,
     refresh: f32,
     /// The resting notch: content on each side of the camera.
     beside: Retained<CALayer>,
@@ -272,28 +280,44 @@ fn ink(shape: &CAShapeLayer, tint: &str, solid: bool) {
     shape.setFillColor(solid.then_some(&*tint));
 }
 
-/// Icons are drawn on a 24 point grid with y down.
-fn trace(shape: &CAShapeLayer, icon: Icon, side: f64, tint: &str) {
-    let k = side / 24.;
+/// Copies portable steps into a system path. `place` changes the axes.
+pub(super) fn path_of(
+    steps: impl IntoIterator<Item = Step>,
+    place: impl Fn(f64, f64) -> (f64, f64),
+) -> CFRetained<Path> {
     let path = Path::new();
     let p = Some(&*path);
-    let (x, y) = (|v: f64| v * k, |v: f64| side - v * k);
     // SAFETY: path is live and exclusive here. Null means identity transform.
     unsafe {
-        for step in icon.steps() {
+        for step in steps {
             match step {
-                Step::Move([a, b]) => Path::move_to_point(p, null(), x(a), y(b)),
-                Step::Line([a, b]) => Path::add_line_to_point(p, null(), x(a), y(b)),
+                Step::Move([a, b]) => {
+                    let (x, y) = place(a, b);
+                    Path::move_to_point(p, null(), x, y)
+                }
+                Step::Line([a, b]) => {
+                    let (x, y) = place(a, b);
+                    Path::add_line_to_point(p, null(), x, y)
+                }
                 Step::Quad([a, b, c, d]) => {
-                    Path::add_quad_curve_to_point(p, null(), x(a), y(b), x(c), y(d))
+                    let ((a, b), (x, y)) = (place(a, b), place(c, d));
+                    Path::add_quad_curve_to_point(p, null(), a, b, x, y)
                 }
                 Step::Cubic([a, b, c, d, e, f]) => {
-                    Path::add_curve_to_point(p, null(), x(a), y(b), x(c), y(d), x(e), y(f))
+                    let ((a, b), (c, d), (x, y)) = (place(a, b), place(c, d), place(e, f));
+                    Path::add_curve_to_point(p, null(), a, b, c, d, x, y)
                 }
                 Step::Close => Path::close_subpath(p),
             }
         }
     }
+    path
+}
+
+/// Icons are drawn on a 24 point grid with y down.
+fn trace(shape: &CAShapeLayer, icon: Icon, side: f64, tint: &str) {
+    let k = side / 24.;
+    let path = path_of(icon.steps(), |x, y| (x * k, side - y * k));
     shape.setPath(Some(&path));
     shape.setLineWidth(icon.stroke() * k);
     // SAFETY: constants supplied by QuartzCore.
@@ -625,25 +649,10 @@ impl Surface {
         if !kept {
             self.beside.removeAllAnimations();
             self.beside.setOpacity(1.);
-            for tile in tiles.drain(..) {
-                tile.layer.removeFromSuperlayer()
-            }
+            clear(&mut tiles);
         }
-        for (i, node) in wing.draw(self.layout.closed).into_iter().enumerate() {
-            if let Some(tile) = tiles.get_mut(i) {
-                if !tile.update(&node, reduced) {
-                    let layer = build(&node, i, reduced, self.scale);
-                    // SAFETY: every mark stays a direct child of beside.
-                    unsafe { self.beside.replaceSublayer_with(&tile.layer, &layer) };
-                    tile.layer = layer;
-                }
-                tile.node = node;
-            } else {
-                let layer = build(&node, i, reduced, self.scale);
-                self.beside.addSublayer(&layer);
-                tiles.push(Tile { node, layer })
-            }
-        }
+        let nodes = wing.draw(self.layout.closed);
+        sync(&self.beside, &mut tiles, nodes, self.scale, reduced);
         dye(&tiles, media.accent());
         if reduced || quiet {
             return changed;
@@ -869,6 +878,16 @@ impl Surface {
             number_animation(&self.art.stand, key, shift, 0., 0.32)
         }
     }
+    /// Uses the full refresh rate of a fast screen, except on a low power budget.
+    pub(super) fn smooth(&self, a: &CAAnimation) {
+        if self.refresh > 60. && !settings::on("SavePower") {
+            a.setPreferredFrameRateRange(CAFrameRateRange {
+                minimum: 60.,
+                maximum: self.refresh,
+                preferred: self.refresh,
+            });
+        }
+    }
 }
 
 /// One layer for one drawn element.
@@ -912,6 +931,20 @@ fn build(node: &Node, i: usize, reduced: bool, scale: f64) -> Retained<CALayer> 
         }
         Paint::Ring(ratio, stroke) => {
             let l = ring(b, *ratio, *stroke, node.color);
+            l.setFrame(f);
+            l.into_super()
+        }
+        Paint::Dial(ratio, stroke) => {
+            let l = ring(b, *ratio, *stroke, node.color);
+            let turn = std::f64::consts::PI * (b.w - stroke) / scene::DASHES as f64;
+            let (dash, space) = (turn * scene::DASH, turn * (1. - scene::DASH));
+            let pattern = [dash, space].map(NSNumber::numberWithDouble);
+            // SAFETY: constant supplied by QuartzCore. Round ends would close
+            // the space between dashes.
+            unsafe { l.setLineCap(kCALineCapButt) };
+            l.setLineDashPattern(Some(&NSArray::from_retained_slice(&pattern)));
+            // The top is in the middle of a space.
+            l.setLineDashPhase(dash + space / 2.);
             l.setFrame(f);
             l.into_super()
         }
@@ -1106,13 +1139,7 @@ impl Surface {
             number_animation(&self.card, ns_string!("opacity"), alpha.into(), 0., 0.105);
         }
         let a = spring(ns_string!("path"));
-        if self.refresh > 60. && !settings::on("SavePower") {
-            a.setPreferredFrameRateRange(CAFrameRateRange {
-                minimum: 60.,
-                maximum: self.refresh,
-                preferred: self.refresh,
-            });
-        }
+        self.smooth(&a);
         if let (Some(from), Some(to)) = (prior, self.mask.path()) {
             // SAFETY: Core Animation takes CGPath objects for CAShapeLayer.path.
             // These are retained CF objects of the same type and path topology.
@@ -1139,7 +1166,7 @@ impl Surface {
     }
 }
 
-fn as_object(path: &CGPath) -> &AnyObject {
+pub(super) fn as_object(path: &CGPath) -> &AnyObject {
     path.as_ref()
 }
 
@@ -1177,7 +1204,8 @@ pub(super) fn render_gallery() -> Option<()> {
     let w = layout.open.w;
     let h = layout.open.h;
     let scenes = nox::gallery::scenes();
-    let export = |surface: &Surface, name: &str| -> Option<()> {
+    let export = |surface: &Surface, beads: &[Retained<CALayer>], name: &str| -> Option<()> {
+        let Size { w, h } = surface.layout.open;
         // SAFETY: CoreGraphics allocates its own data. RGBA 8 bits per channel.
         let ctx = unsafe {
             CGBitmapContextCreate(
@@ -1199,6 +1227,10 @@ pub(super) fn render_gallery() -> Option<()> {
             .chain(surface.marks.borrow().iter())
         {
             tile.layer.displayIfNeeded()
+        }
+        // The notch covers the root of a bubble that leaves it.
+        for bead in beads {
+            bead.renderInContext(&ctx)
         }
         surface.body.renderInContext(&ctx);
         // Validate the active pixels before encoding, excluding row padding.
@@ -1276,7 +1308,7 @@ pub(super) fn render_gallery() -> Option<()> {
             surface.paint(face, true);
         }
         CATransaction::commit();
-        export(&surface, &format!("{:02}", i + 1))?;
+        export(&surface, &[], &format!("{:02}", i + 1))?;
     }
     for (i, (name, wing)) in nox::gallery::wings().into_iter().enumerate() {
         let view = NSView::initWithFrame(NSView::alloc(mtm), frame(0., 0., w, h));
@@ -1288,7 +1320,25 @@ pub(super) fn render_gallery() -> Option<()> {
         surface.transition(false, true, false);
         CATransaction::commit();
         println!("wing {:02} {name}", i + 1);
-        export(&surface, &format!("wing-{:02}", i + 1))?;
+        export(&surface, &[], &format!("wing-{:02}", i + 1))?;
+    }
+    for (i, scene) in nox::gallery::bubbles().into_iter().enumerate() {
+        // Bubbles reach further than an open card: the canvas is larger here.
+        let mut layout = scene.layout;
+        layout.open.w = 480.;
+        let open = layout.open;
+        let view = NSView::initWithFrame(NSView::alloc(mtm), frame(0., 0., open.w, open.h));
+        let surface = Surface::new(&view, layout, 2.);
+        let media = media::Transport::default();
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        surface.wings(scene.row.wing.clone(), false, &media, true, true);
+        surface.place(open);
+        surface.transition(false, true, false);
+        let beads = bubble::still(mtm, &surface, &scene.row, scene.out);
+        CATransaction::commit();
+        println!("bubble {:02} {}", i + 1, scene.name);
+        export(&surface, &beads, &format!("bubble-{:02}", i + 1))?;
     }
     Some(())
 }

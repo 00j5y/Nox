@@ -851,6 +851,8 @@ impl Delegate {
             };
             show.window.orderOut(None);
             self.sharpen(false);
+            // The bubbles come back.
+            self.schedule(0.)
         }
     }
     pub(super) fn drop_card(&self) {
