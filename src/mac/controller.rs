@@ -103,6 +103,7 @@ define_class!(
                 let list=d.ivars().islands.borrow().clone();
                 if let Some(i)=list.iter().find(|i|i.ivars().panel.windowNumber()==window.windowNumber()){
                     if !matches!(i.ivars().state.get(),State::Expanded|State::Leaving){
+                        d.ivars().deck.borrow_mut().local=false;
                         i.send(Event::Open);
                         return
                     }
@@ -199,15 +200,15 @@ fn face(deck: &Deck, t: u64, notice: bool, app: &AppData) -> Face {
     };
     match deck.page {
         Home => {
-            if let Some(task) = deck.agents.visible(t) {
-                return Face::agent(task.words(), deck.controls());
-            }
-            if let Some(j) = deck.jobs.visible(t) {
+            if let Some(j) = deck.job(t) {
                 let detail = format!("Local event   ·   {}%", j.percent);
                 let mut f = new(j.title(), &detail, j.ratio(), MINT);
                 f.task = true;
                 f.icon = Icon::Transfer;
                 return f;
+            }
+            if let Some(task) = deck.agents.visible(t) {
+                return Face::agent(task.words(), deck.controls());
             }
             let today = date(ns_string!("EEEE, d MMMM"), 0.);
             let mut f = new(&hour(0.), &today, 0., GLOW);

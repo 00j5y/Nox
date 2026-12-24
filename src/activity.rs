@@ -38,6 +38,8 @@ pub enum Action {
     Cycle,
     Seek(u8),
     Select(Page),
+    /// Opens Today on the local progress, even while an assistant works.
+    Progress,
     Start(u64),
     Shuffle,
     Repeat,
@@ -129,6 +131,8 @@ pub struct Deck {
     pub lock: Lock,
     pub jobs: crate::jobs::Jobs,
     pub agents: Agents,
+    /// The local progress goes first in Today, as its bubble asked.
+    pub local: bool,
     pub page: Page,
     pub focus: Clock,
     pub watch: Clock,
@@ -144,6 +148,7 @@ impl Default for Deck {
             lock: Lock::Off,
             jobs: Default::default(),
             agents: Agents::default(),
+            local: false,
             page: Page::Home,
             focus: Clock::default(),
             watch: Clock::default(),
@@ -234,6 +239,11 @@ impl Deck {
             until: now.saturating_add(ms),
         });
     }
+    /// The local progress, when it is what Today shows.
+    pub fn job(&self, now: u64) -> Option<crate::jobs::Job> {
+        let first = self.local || self.agents.visible(now).is_none();
+        self.jobs.visible(now).filter(|_| first)
+    }
     /// Applies what a coding assistant tells. A known turn that ends is
     /// announced, without a word of its answer or of its error.
     pub fn agent(&mut self, event: Event, now: u64) {
@@ -276,6 +286,7 @@ impl Deck {
         {
             self.banner = None;
         }
+        self.local &= self.jobs.visible(now).is_some();
         if let Some(track) = &mut self.track
             && track.playing
             && track.duration > 0
@@ -361,10 +372,12 @@ impl Deck {
     pub fn apply(&mut self, action: Action, now: u64) {
         self.advance(now);
         self.banner = None;
+        self.local = action == Action::Progress;
         use Action::*;
         use Page::*;
         match (self.page, action) {
             (_, Select(p)) => self.page = p,
+            (_, Progress) => self.page = Home,
             (_, Cycle) => {
                 self.page = Page::ALL
                     .iter()

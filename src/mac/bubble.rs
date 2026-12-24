@@ -121,7 +121,7 @@ impl Bead {
             let Some(island) = islands.iter().find(here) else {
                 return;
             };
-            owner.act(Action::Select(bubble.live.page()));
+            owner.act(bubble.live.action());
             island.send(Event::Open);
             island.send(Event::Peek)
         });

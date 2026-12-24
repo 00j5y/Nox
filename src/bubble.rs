@@ -4,7 +4,7 @@
 //! bubble, which gives every size inside the bubble.
 use crate::{
     Layout,
-    activity::{Deck, Lock, Page},
+    activity::{Action, Deck, Lock, Page},
     icon::{Icon, Step},
     scene::{Box2, GLOW, MINT, Node, PEACH, Paint, app, icon, shape},
     wing::{self, Mark, Wing},
@@ -32,6 +32,13 @@ impl Live {
             Live::Watch => Page::Watch,
             Live::Music => Page::Music,
             Live::Agent | Live::Progress => Page::Home,
+        }
+    }
+    /// What a click on its bubble does.
+    pub fn action(self) -> Action {
+        match self {
+            Live::Progress => Action::Progress,
+            _ => Action::Select(self.page()),
         }
     }
     /// Spoken name. It never holds a value, a title or a file name.
@@ -533,7 +540,7 @@ mod tests {
     use super::*;
     use crate::{
         Screen, Size,
-        activity::{Action, Track},
+        activity::Track,
         agent,
         jobs::Job,
         scene::{DASH, DASHES},
@@ -663,6 +670,30 @@ mod tests {
             let none = Row::new(&d, NOW, l, false, true);
             assert_eq!((none.wing, none.bubbles), (None, [None; 2]));
         }
+    }
+    #[test]
+    fn a_click_on_a_bubble_opens_what_it_shows() {
+        for bits in 0..128 {
+            for live in row(&deck(bits)).lives().collect::<Vec<_>>() {
+                let mut d = deck(bits);
+                d.apply(live.action(), NOW);
+                assert_eq!(d.page, live.page(), "{bits}");
+                if live.page() != Page::Home {
+                    continue;
+                }
+                assert_eq!(d.job(NOW).is_some(), live == Live::Progress, "{bits}");
+                // Any other choice gives its place back to the assistant.
+                let assistant = d.agents.visible(NOW).is_some();
+                d.apply(Action::Select(Page::Home), NOW);
+                assert_eq!(d.job(NOW).is_some(), !assistant, "{bits}");
+            }
+        }
+        // So does the end of the progress.
+        let mut d = deck(1 << Live::Agent as u32 | 1 << Live::Progress as u32);
+        d.apply(Live::Progress.action(), NOW);
+        d.jobs = Default::default();
+        d.advance(NOW);
+        assert!(!d.local);
     }
     #[test]
     fn time_goes_left_and_the_rest_goes_right() {
