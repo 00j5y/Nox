@@ -2,6 +2,7 @@
 use crate::{
     Layout, Screen, Size,
     activity::{Action, Deck, Page, Repeat, Track},
+    agent::{Event, Step},
     bubble::Row,
     lyrics::Lyrics,
     pods::Pods,
@@ -64,8 +65,20 @@ pub fn wings() -> Vec<(&'static str, Wing)> {
     add("Sur batterie", &|d| {
         notice(d, "Power", "18% · Battery", 0.18)
     });
+    add("Claude Code", &|d| ask(d, true));
+    add("Claude Code, sans la demande", &|d| ask(d, false));
     list
 }
+/// A coding assistant at work, with a prompt written for Nox.
+fn ask(deck: &mut Deck, words: bool) {
+    deck.agents.show_words(words);
+    let step = Step::Start(Some(PROMPT.into()));
+    if let Some(event) = Event::new("example", step) {
+        deck.agent(event, 0)
+    }
+}
+const PROMPT: &str = "Make the settings page easier to read, then check that every label \
+                      still fits on a small screen and in the dark theme";
 /// A resting notch with its bubbles, all with invented content.
 pub struct Detached {
     pub name: &'static str,
@@ -113,6 +126,18 @@ pub fn bubbles() -> Vec<Detached> {
             ..Track::default()
         })
     };
+    let assistant = |d: &mut Deck| {
+        clocks(d);
+        d.watch = Default::default();
+        ask(d, true)
+    };
+    let song = |d: &mut Deck| {
+        ask(d, true);
+        d.track = Some(Track {
+            playing: true,
+            ..Track::default()
+        })
+    };
     let charging = |d: &mut Deck| {
         three(d);
         d.notice(now, "Power".into(), "72% · Charging".into(), 0.72, 1000)
@@ -124,6 +149,14 @@ pub fn bubbles() -> Vec<Detached> {
         make("En charge, les bulles suivent", real, 1., &charging),
         make("La bulle s’étire", real, 0.62, &three),
         make("Le col s’amincit", real, 0.84, &three),
+        make("Minuteur et Claude Code", real, 1., &assistant),
+        make("Claude Code et musique", real, 1., &song),
+        make(
+            "Claude Code et musique, encoche virtuelle",
+            plain,
+            1.,
+            &song,
+        ),
     ]
     .into_iter()
     .flatten()
@@ -220,6 +253,7 @@ pub fn scenes() -> Vec<(&'static str, Face)> {
     );
     task.task = true;
     task.icon = Icon::Transfer;
+    let agent = |words| Face::agent(words, ["Stopwatch", "Focus 25m", "Music"]);
     vec![
         ("Accueil", home),
         ("Musique", music),
@@ -307,5 +341,12 @@ pub fn scenes() -> Vec<(&'static str, Face)> {
         ),
         ("Volume", Face::alert("Volume", "Speakers", 0.74)),
         ("Muet", Face::alert("Muted", "Speakers", 0.)),
+        ("Claude Code", agent(PROMPT)),
+        ("Claude Code, sans la demande", agent("Working")),
+        ("Claude Code a fini", Face::turn("Claude Code is done", "")),
+        (
+            "Claude Code s’est arrêté",
+            Face::turn("Claude Code stopped", "An error ended the turn"),
+        ),
     ]
 }

@@ -4,9 +4,9 @@
 //! bubble, which gives every size inside the bubble.
 use crate::{
     Layout,
-    activity::{Deck, Lock, Page},
+    activity::{Action, Deck, Lock, Page},
     icon::{Icon, Step},
-    scene::{Box2, GLOW, MINT, Node, PEACH, Paint, icon, shape},
+    scene::{Box2, GLOW, MINT, Node, PEACH, Paint, app, icon, shape},
     wing::{self, Mark, Wing},
 };
 use std::f64::consts::PI;
@@ -16,6 +16,7 @@ pub enum Live {
     Meeting,
     Focus,
     Watch,
+    Agent,
     Music,
     Progress,
 }
@@ -30,12 +31,20 @@ impl Live {
             Live::Focus => Page::Focus,
             Live::Watch => Page::Watch,
             Live::Music => Page::Music,
-            Live::Progress => Page::Home,
+            Live::Agent | Live::Progress => Page::Home,
+        }
+    }
+    /// What a click on its bubble does.
+    pub fn action(self) -> Action {
+        match self {
+            Live::Progress => Action::Progress,
+            _ => Action::Select(self.page()),
         }
     }
     /// Spoken name. It never holds a value, a title or a file name.
     pub fn name(self) -> &'static str {
         match self {
+            Live::Agent => "Claude Code, working",
             Live::Progress => "Progress",
             _ => self.page().name(),
         }
@@ -43,7 +52,7 @@ impl Live {
     fn side(self) -> Side {
         match self {
             Live::Meeting | Live::Focus | Live::Watch => Side::Left,
-            Live::Music | Live::Progress => Side::Right,
+            Live::Agent | Live::Music | Live::Progress => Side::Right,
         }
     }
 }
@@ -75,6 +84,7 @@ pub fn running(deck: &Deck, now: u64) -> Vec<Live> {
         (music && deck.prefer_music, Live::Music),
         (deck.focus.running(), Live::Focus),
         (deck.watch.running(), Live::Watch),
+        (deck.agents.visible(now).is_some(), Live::Agent),
         (music && !deck.prefer_music, Live::Music),
         (deck.jobs.visible(now).is_some(), Live::Progress),
     ]
@@ -106,7 +116,7 @@ fn split(list: &[Live]) -> [Option<Live>; 2] {
 /// Height of a bubble, as a share of the notch. Both have the same lower edge:
 /// the rest stays empty between the bubble and the top of the screen.
 const TALL: f64 = 0.9;
-/// Width of a bubble with an album cover. The other ones are discs.
+/// Width of a bubble with an album cover or the icon of an app. The other ones are discs.
 const WIDE: f64 = 1.23;
 /// Free space on the centre line of a bubble, between the visible sides, as a
 /// share of the notch.
@@ -135,6 +145,7 @@ impl Bubble {
             Live::Meeting => (Mark::Icon(Icon::Calendar), PEACH),
             Live::Focus => (wing::session(deck, now), GLOW),
             Live::Watch => (wing::lap(deck, now), PEACH),
+            Live::Agent => (Mark::App, GLOW),
             Live::Music => (Mark::Cover, MINT),
             Live::Progress => {
                 let ratio = deck.jobs.visible(now).map_or(0., |j| j.ratio());
@@ -146,7 +157,7 @@ impl Bubble {
     /// The sign decides, not the side. `size` is the height of the bubble.
     pub fn width(&self, size: f64) -> f64 {
         match self.mark {
-            Mark::Cover => size * WIDE,
+            Mark::Cover | Mark::App => size * WIDE,
             _ => size,
         }
     }
@@ -167,6 +178,10 @@ impl Bubble {
                     shape(b.x, b.y, b.w, b.h, Paint::Blend(round, "0F2622"), "2C6A5B"),
                     icon(middle, middle, b.w * 0.6, Icon::Note, c),
                 ]
+            }
+            Mark::App => {
+                let (b, round) = cover(size);
+                app(&b, round, c).to_vec()
             }
             Mark::Icon(sign) => vec![icon(middle, middle, size * CALENDAR, sign, c)],
             Mark::None | Mark::Lock(_) => Vec::new(),
@@ -190,7 +205,7 @@ fn centred(size: f64, side: f64) -> Box2 {
         h: side,
     }
 }
-/// Where the app draws the album picture, and the radius of its corners.
+/// Where the app draws the album picture or an icon, and the radius of its corners.
 pub fn cover(size: f64) -> (Box2, f64) {
     let side = size * COVER;
     (centred(size, side), side * ROUND)
@@ -525,15 +540,17 @@ mod tests {
     use super::*;
     use crate::{
         Screen, Size,
-        activity::{Action, Track},
+        activity::Track,
+        agent,
         jobs::Job,
         scene::{DASH, DASHES},
     };
     const NOW: u64 = 508_000;
-    const ALL: [Live; 5] = [
+    const ALL: [Live; 6] = [
         Live::Meeting,
         Live::Focus,
         Live::Watch,
+        Live::Agent,
         Live::Music,
         Live::Progress,
     ];
@@ -561,7 +578,12 @@ mod tests {
         if on(Live::Progress) {
             d.jobs.update(Job::parse("transfer 64", NOW).unwrap())
         }
-        d.prefer_music = bits & 32 != 0;
+        if on(Live::Agent) {
+            d.agents.show_words(true);
+            let step = agent::Step::Start(Some("Private prompt".into()));
+            d.agent(agent::Event::new("a", step).unwrap(), 0)
+        }
+        d.prefer_music = bits & 64 != 0;
         d
     }
     fn wide() -> Screen {
@@ -590,10 +612,10 @@ mod tests {
 
     #[test]
     fn every_combination_shows_three_things_at_most() {
-        for bits in 0..64 {
+        for bits in 0..128 {
             let d = deck(bits);
             let list = running(&d, NOW);
-            assert_eq!(list.len(), (bits & 31).count_ones() as usize);
+            assert_eq!(list.len(), (bits & 63).count_ones() as usize);
             for live in ALL {
                 let on = bits & (1 << live as u32) != 0;
                 assert_eq!(list.iter().filter(|l| **l == live).count(), on as usize);
@@ -603,6 +625,7 @@ mod tests {
             assert_eq!(first.map(|l| l.page()), d.compact(NOW), "{bits}");
             let mut order = ALL.to_vec();
             if d.prefer_music {
+                order.swap(3, 4);
                 order.swap(2, 3);
                 order.swap(1, 2);
             }
@@ -626,7 +649,7 @@ mod tests {
     }
     #[test]
     fn small_sets_and_the_switch_keep_the_wing_as_it_was() {
-        for bits in 0..64 {
+        for bits in 0..128 {
             let d = deck(bits);
             let list = running(&d, NOW);
             let plain = Row {
@@ -649,6 +672,52 @@ mod tests {
         }
     }
     #[test]
+    fn a_click_on_a_bubble_opens_what_it_shows() {
+        use crate::{Event::*, State};
+        for bits in 0..128 {
+            for live in row(&deck(bits)).lives().collect::<Vec<_>>() {
+                let mut d = deck(bits);
+                d.apply(live.action(), NOW);
+                assert_eq!(d.page, live.page(), "{bits}");
+                if live.page() != Page::Home {
+                    continue;
+                }
+                assert_eq!(d.job(NOW).is_some(), live == Live::Progress, "{bits}");
+                // Any other choice gives its place back to the assistant.
+                let assistant = d.agents.visible(NOW).is_some();
+                d.apply(Action::Select(Page::Home), NOW);
+                assert_eq!(d.job(NOW).is_some(), !assistant, "{bits}");
+            }
+        }
+        // So does the pointer, once the card of the bubble has closed.
+        for hand in [&[Enter, Timeout][..], &[ShowHud, Enter], &[Launch, Enter]] {
+            let mut d = deck(1 << Live::Agent as u32 | 1 << Live::Progress as u32);
+            let mut state = State::Closed;
+            let mut send = |d: &mut Deck, event| {
+                d.enter(state, event);
+                state = state.next(event);
+                state
+            };
+            d.apply(Live::Progress.action(), NOW);
+            for event in [Open, Peek, Enter, Exit, Enter, Exit] {
+                send(&mut d, event);
+                assert!(d.job(NOW).is_some(), "{event:?}");
+            }
+            assert_eq!(send(&mut d, Timeout), State::Closed);
+            for event in hand {
+                send(&mut d, *event);
+            }
+            assert_eq!(send(&mut d, Enter), State::Expanded);
+            assert!(d.job(NOW).is_none(), "{hand:?}");
+        }
+        // So does the end of the progress.
+        let mut d = deck(1 << Live::Agent as u32 | 1 << Live::Progress as u32);
+        d.apply(Live::Progress.action(), NOW);
+        d.jobs = Default::default();
+        d.advance(NOW);
+        assert!(!d.local);
+    }
+    #[test]
     fn time_goes_left_and_the_rest_goes_right() {
         use Live::*;
         for (list, sides) in [
@@ -660,6 +729,11 @@ mod tests {
             // Same wish: the first one keeps its side, the other one crosses.
             (&[Meeting, Focus, Watch], [Some(Focus), Some(Watch)]),
             (&[Watch, Music, Progress], [Some(Progress), Some(Music)]),
+            (&[Focus, Agent], [None, Some(Agent)]),
+            (&[Agent, Music], [None, Some(Music)]),
+            (&[Focus, Agent, Music], [Some(Music), Some(Agent)]),
+            (&[Music, Watch, Agent], [Some(Watch), Some(Agent)]),
+            (&[Meeting, Agent, Progress], [Some(Progress), Some(Agent)]),
             (&[Focus, Music], [None, None]),
             (&[Music, Watch], [None, None]),
         ] {
@@ -668,7 +742,7 @@ mod tests {
     }
     #[test]
     fn a_new_value_never_moves_a_bubble() {
-        for bits in 0..64 {
+        for bits in 0..128 {
             let mut d = deck(bits);
             let sides = |r: Row| r.bubbles.map(|b| b.map(|b| b.live));
             let before = sides(row(&d));
@@ -684,7 +758,7 @@ mod tests {
     }
     #[test]
     fn no_bubble_behind_the_padlock() {
-        for bits in 0..64 {
+        for bits in 0..128 {
             for lock in [
                 Lock::Closing(NOW + 260),
                 Lock::Closed,
@@ -705,7 +779,7 @@ mod tests {
     }
     #[test]
     fn a_bubble_shows_one_sign_and_no_word() {
-        for bits in 0..64 {
+        for bits in 0..128 {
             for bubble in row(&deck(bits)).bubbles.into_iter().flatten() {
                 for size in [22., 37., 43.] {
                     let nodes = bubble.draw(size);
@@ -732,10 +806,10 @@ mod tests {
         let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
         for l in layouts() {
             let h = l.closed.h;
-            for bits in 0..64 {
+            for bits in 0..128 {
                 let row = Row::new(&deck(bits), NOW, &l, true, true);
                 for b in row.bubbles.into_iter().flatten() {
-                    let wide = b.live == Live::Music;
+                    let wide = matches!(b.live, Live::Music | Live::Agent);
                     let (s, tall) = (row.spot.unwrap(), 0.9 * h);
                     let n = b.draw(s.size());
                     assert!(near(b.width(tall), if wide { 1.23 * tall } else { tall }));
@@ -746,7 +820,7 @@ mod tests {
                     assert!(near(s.depth() + s.radius(), h));
                     let f = &n[0].frame;
                     match b.mark {
-                        Mark::Cover => {
+                        Mark::Cover | Mark::App => {
                             assert!(near(f.w, 0.6 * tall) && f.w == f.h);
                             let Paint::Blend(round, _) = n[0].paint else {
                                 panic!()
@@ -1255,5 +1329,38 @@ mod tests {
         assert!(slow.left(10.01) > quick.left(10.01));
         assert_eq!(slow.at(10.01 + slow.left(10.01) + 1e-9), at(1.));
         assert_eq!((slow.left(99.), Motion::still(at(1.)).left(10.)), (0., 0.));
+    }
+    #[test]
+    fn an_assistant_only_adds_its_own_bubble() {
+        let bit = 1 << Live::Agent as u32;
+        for bits in (0..128).filter(|bits| bits & bit == 0) {
+            let without = running(&deck(bits), NOW);
+            let mut with = running(&deck(bits | bit), NOW);
+            with.retain(|l| *l != Live::Agent);
+            assert_eq!(with, without, "{bits}");
+        }
+        // A clock and music alone still share the notch.
+        let shared = row(&deck(0b10010));
+        assert_eq!(
+            (shared.wing.unwrap().mark, shared.spot),
+            (Mark::Cover, None)
+        );
+        // The icon stands exactly where a cover would, on both shapes.
+        let l = &layouts()[1];
+        let place = |bits| {
+            let row = Row::new(&deck(bits), NOW, l, true, true);
+            let bubble = row.bubbles[1].unwrap();
+            let size = row.spot.unwrap().size();
+            (bubble.width(size), bubble.draw(size)[0].frame.clone())
+        };
+        assert_eq!(place(0b1001), place(0b10001));
+        let mark = |bits| {
+            wing::current(&deck(bits), NOW, true)
+                .unwrap()
+                .draw(l.closed)[0]
+                .frame
+                .clone()
+        };
+        assert_eq!(mark(0b1000), mark(0b10000));
     }
 }

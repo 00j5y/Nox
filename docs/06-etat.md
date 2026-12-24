@@ -1,4 +1,4 @@
-# Nox · Version de développement du 23 décembre 2026
+# Nox · Version de développement du 24 décembre 2026
 
 L’application se construit, passe ses tests et se lance sur un Mac virtuel GitHub sous macOS 15.8.3. L’ouverture, le survol, un clic et la fermeture y ont été filmés. Le rendu HTML reste un aperçu. Les autorisations, les lecteurs, les fichiers, les écrans multiples et l’encoche réelle demandent encore un Mac physique.
 
@@ -10,6 +10,7 @@ L’application se construit, passe ses tests et se lance sur un Mac virtuel Git
 | Écrans | Encoche virtuelle, écran principal ou sélection individuelle parmi les sept premiers, tailles normale et large, échelle native | La sélection individuelle expire à la déconnexion ou à la fermeture. Tester Spaces, veille, ProMotion et plein écran |
 | Activités | Minuteur, chronomètre, batterie, musique, rendez-vous et tâches locales. Les rendez-vous des cinq prochaines minutes sont prioritaires | Les compteurs de session ne sont pas restaurés au redémarrage. Vérifier les changements d’heure |
 | Bulles latérales | Première activité dans l’encoche, deux suivantes au plus dans des bulles noires un peu moins hautes que l’encoche et décollées du haut de l’écran, un seul signe chacune, sans titre ni nom : pochette ou anneau de huit traits, sans icône. Clic vers la carte, option **Side bubbles** active par défaut. Musique et horloge unique restent sans bulle : elles partagent l’encoche, ou la musique l’occupe seule avec **Music before timers** | Non essayées sur un Mac physique. Une bulle peut couvrir un menu ou une icône de la barre de menus, l’option permet alors de les couper. Elle y prend, intervalle compris, jusqu’à 55 points de plus de chaque côté sur la plus haute encoche testée, 43 points. Focus et chronomètre se distinguent par leur couleur, et par leur nom dans VoiceOver. Sans Retina, les huit traits se touchent sur une encoche virtuelle, mais la part allumée se lit. Un clic dans la moitié de l’intervalle proche de l’encoche peut l’ouvrir. Elles se cachent sans place suffisante, sous une carte ouverte, pendant le lecteur plein écran et au verrouillage. Fluidité, clics voisins, VoiceOver, mémoire et processeur à mesurer |
+| Claude Code | Désactivé par défaut. **Connect** ajoute un hook à cinq événements de `~/.claude/settings.json`, après un second clic et une [copie du fichier](#suivre-claude-code), et **Disconnect** retire uniquement ces hooks. À défaut, les lignes sont à coller soi-même. Pendant une tâche : icône à gauche, **Working** ou les premiers mots de la demande à droite, texte sur deux lignes au plus dans Today. Fin ou erreur annoncée quatre secondes, sans la réponse ni le détail. Huit sessions suivies au plus, la plus récente affichée. Ordre : rendez-vous, musique avec **Music before timers**, Focus, chronomètre, Claude Code, musique, progression | Non essayé sur un Mac, ni avec Claude Code. L’identifiant de l’application Claude, qui sert à trouver son icône, reste à confirmer : à défaut, un signe neutre dessiné par Nox. À droite de la caméra, la place ne laisse voir qu’un ou deux mots. Voir les [limites](#suivre-claude-code) |
 | Musique | Détection des lecteurs ouverts à la consultation du réglage, connexion volontaire, titre, artiste, commandes et recherche dans la piste | Music et Spotify uniquement. Les notifications sont des indices. Autorisations et dictionnaires AppleScript à tester avec les lecteurs installés |
 | Carte transparente | Noire contre la caméra, puis verre clair laissant voir le bureau une fois ouverte. Verre système sur macOS 26, flou système avant. L’encoche au repos reste noire. Réglage dédié et respect de Réduire la transparence | Rendu, contraste et consommation à vérifier sur un vrai Mac |
 | Lecteur plein écran | S’ouvre depuis la pochette de la carte. Fond tiré de la pochette, heure, piste, volume, aléatoire, répétition et paroles. Échap ferme, espace met en pause, les flèches changent de piste ou de volume, L affiche les paroles | Commandes à essayer avec Music et Spotify. Spotify n’a pas de répétition d’un seul titre |
@@ -35,6 +36,33 @@ Nox.app/Contents/MacOS/Nox --activity transfer 100
 ```
 
 Les catégories sont `download`, `transfer`, `build`, `agent`, `brightness` et `keyboard`. Les valeurs vont de 0 à 100. Les deux dernières donnent une indication temporaire et ne modifient aucun réglage système. Nox ne surveille ni les téléchargements d’autres applications ni leurs dossiers. Une autre application locale peut émettre ces messages sans authentification. Ils ne doivent déclencher aucune commande. Couper l’option vide les progressions.
+
+## Suivre Claude Code
+
+Claude Code lance `Nox --hook claude` à chaque événement et lui donne un texte JSON. Cette commande n’ouvre pas Nox, n’écrit rien et se termine toujours avec succès, même si l’application est absente, abîmée ou figée. Elle ne transmet que l’identifiant de session, l’étape et, si **Show the prompt** est actif, 160 caractères au plus de la demande.
+
+| Événement | Effet |
+|---|---|
+| `UserPromptSubmit` | La tâche commence, ou remplace celle de la même session |
+| `Stop` | Fin annoncée, sauf si un sous-agent ou un workflow tourne encore en arrière-plan |
+| `StopFailure` | Arrêt sur erreur annoncé |
+| `Interrupt`, `SessionEnd` | La tâche disparaît sans annonce |
+
+**Copie avant chaque changement.** Connect et Disconnect gardent d’abord les octets exacts du fichier dans `~/Library/Application Support/Nox/claude-settings-backup.json`, lisible par le seul utilisateur. Une seule copie, remplacée à chaque écriture : après Connect puis Disconnect, elle contient la version avec nos hooks, pas celle d’avant Connect. Elle peut contenir des secrets et reste là jusqu’à ce que l’utilisateur la supprime, même après Disconnect ou le retrait de Nox. Rien n’est copié si rien n’est écrit, ni si le fichier n’existait pas. Si la copie est impossible, le fichier de Claude Code n’est pas touché.
+
+**Ajout à la main.** Quand Nox refuse d’écrire, **Copy lines** met dans le presse-papiers de ce Mac nos seuls hooks, en JSON valide, sans rien du fichier. S’il contient déjà `hooks`, y ajouter les cinq événements. **Listen** active ensuite l’écoute sans écrire dans le fichier. Si Nox peut le lire et n’y trouve pas toutes ses lignes, il le dit et reste coupé. S’il ne peut pas le lire, il se fie à l’utilisateur et indique qu’il ne peut pas vérifier. Disconnect coupe toujours l’écoute et, s’il ne peut pas retirer les lignes, demande de le faire à la main. Si le fichier vient de changer, **Try again** relance l’essai.
+
+Limites connues :
+
+- Claude Code 2.1.335 ou plus récent est nécessaire, à cause de `Interrupt`. De 2.1.101 à 2.1.334, cet événement inconnu est ignoré, avec un avertissement possible à l’ouverture de chaque session de terminal. Avant 2.1.101, **tout** le fichier de réglages est ignoré, règles de permission comprises. Nox ne lit pas la version installée : il donne ce minimum avant le second clic. Disconnect remet tout en ordre. Lu dans la documentation et le journal des versions de Claude Code, non essayé.
+- La mort du processus de Claude Code n’est pas suivie. Le parent du hook peut n’être qu’un shell de passage, et une erreur effacerait une tâche en cours. Sans événement de fin, la tâche disparaît au bout de deux heures.
+- Claude Code envoie aussi `UserPromptSubmit` pour une tâche planifiée ou le retour d’un sous-agent. Un texte qui commence par une balise est remplacé par **Working**.
+- `CLAUDE_CONFIG_DIR`, défini dans un terminal, n’est pas visible depuis l’application. Copier alors les hooks dans le fichier de ce dossier. `disableAllHooks` ou une règle d’entreprise peut aussi les couper.
+- Un fichier qui n’est pas du JSON strict, trop grand, en lecture seule, lié deux fois ou d’un autre propriétaire est refusé et reste intact. Un lien symbolique est conservé, seul le fichier visé change. Un très court instant sépare la dernière relecture du remplacement : une écriture faite exactement à ce moment serait perdue.
+- Si le fichier n’existait pas, Disconnect laisse un fichier contenant `{}`. Si un autre programme a remis le fichier en forme entre-temps, les hooks partent, mais la mise en forme de ce programme reste.
+- Un arrêt brutal pendant l’écriture, comme une coupure de courant, peut laisser un fichier caché `.nox-…` à côté des réglages ou de leur copie. Il contient tout ou partie du texte des réglages, avec des droits jamais plus larges que les leurs. Nox ne le relit pas et ne le retire pas : le supprimer à la main.
+- Un hook attend 150 ms au plus. Sur un Mac trop chargé pour lancer la commande, lire le texte et l’envoyer dans ce délai, l’événement est perdu, et une fin perdue laisse la tâche affichée jusqu’à la suivante de cette session, sa fermeture ou deux heures. Un message déjà envoyé, lui, est lu même si le hook est parti entre-temps.
+- Après un déplacement de Nox, les hooks ne font plus rien. Déconnecter puis reconnecter.
 
 ## Vérification sur Mac
 

@@ -103,6 +103,7 @@ define_class!(
                 let list=d.ivars().islands.borrow().clone();
                 if let Some(i)=list.iter().find(|i|i.ivars().panel.windowNumber()==window.windowNumber()){
                     if !matches!(i.ivars().state.get(),State::Expanded|State::Leaving){
+                        d.ivars().deck.borrow_mut().local=false;
                         i.send(Event::Open);
                         return
                     }
@@ -189,6 +190,9 @@ fn face(deck: &Deck, t: u64, notice: bool, app: &AppData) -> Face {
         {
             return Face::pods(pods, app.ears.here.get());
         }
+        if b.kind == NoticeKind::Agent {
+            return Face::turn(&b.title, &b.detail);
+        }
         return Face::alert(&b.title, &b.detail, b.ratio);
     }
     let new = |title: &str, detail: &str, ratio, color| {
@@ -196,12 +200,15 @@ fn face(deck: &Deck, t: u64, notice: bool, app: &AppData) -> Face {
     };
     match deck.page {
         Home => {
-            if let Some(j) = deck.jobs.visible(t) {
+            if let Some(j) = deck.job(t) {
                 let detail = format!("Local event   ·   {}%", j.percent);
                 let mut f = new(j.title(), &detail, j.ratio(), MINT);
                 f.task = true;
                 f.icon = Icon::Transfer;
                 return f;
+            }
+            if let Some(task) = deck.agents.visible(t) {
+                return Face::agent(task.words(), deck.controls());
             }
             let today = date(ns_string!("EEEE, d MMMM"), 0.);
             let mut f = new(&hour(0.), &today, 0., GLOW);
@@ -436,12 +443,18 @@ impl Delegate {
                     active = true;
                     let card = regular.get_or_insert_with(|| face(&deck, t, false, data));
                     if let Some(canvas) = &d.canvas {
-                        canvas.setAccessibilityLabel(Some(&NSString::from_str(&format!(
-                            "Nox · {} · {} · {}",
-                            deck.page.name(),
-                            card.title,
-                            card.detail
-                        ))));
+                        let name = if card.agent {
+                            // Never the prompt, which could be read aloud.
+                            format!("Nox · {}", nox::bubble::Live::Agent.name())
+                        } else {
+                            format!(
+                                "Nox · {} · {} · {}",
+                                deck.page.name(),
+                                card.title,
+                                card.detail
+                            )
+                        };
+                        canvas.setAccessibilityLabel(Some(&NSString::from_str(&name)));
                     }
                     surface.cover(card, &data.media, reduced);
                     surface.paint(Some(card), reduced);

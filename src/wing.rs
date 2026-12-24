@@ -17,6 +17,8 @@ pub enum Mark {
     Ring(Icon, f64),
     /// Album cover. A note stands in until the app draws the picture.
     Cover,
+    /// Icon of an app. A drawn sign stands in until the app finds the real one.
+    App,
     /// Padlock, open or closed.
     Lock(bool),
 }
@@ -24,6 +26,8 @@ pub enum Mark {
 pub enum Tail {
     None,
     Text(String),
+    /// First words of a sentence, already short enough.
+    Words(String),
     /// Battery outline with its fill and its percentage.
     Cell(u8),
     Wave,
@@ -38,6 +42,8 @@ pub struct Wing {
 const EDGE: f64 = 17.;
 const INNER: f64 = 5.;
 const CELL: f64 = 26.;
+/// Widest words, so that no wing grows past the widest news.
+const WORDS: f64 = 60.;
 
 impl Wing {
     fn new(mark: Mark, word: &str, tail: Tail, color: &'static str) -> Self {
@@ -66,7 +72,7 @@ impl Wing {
             Mark::None => 0.,
             Mark::Icon(_) | Mark::Lock(_) => 15.,
             Mark::Ring(..) => 18.,
-            Mark::Cover => 20.,
+            Mark::Cover | Mark::App => 20.,
         };
         let gap = if mark > 0. { 5. } else { 0. };
         let word = match self.tail {
@@ -75,7 +81,7 @@ impl Wing {
         };
         let tail = match &self.tail {
             Tail::None => 0.,
-            Tail::Text(t) => width(t),
+            Tail::Text(t) | Tail::Words(t) => width(t),
             Tail::Cell(p) => width(&format!("{p}%")) + 5. + CELL,
             Tail::Wave => 20.,
         };
@@ -115,6 +121,11 @@ impl Wing {
                 n.push(icon(b.x + b.w / 2., y, b.w * 0.6, Icon::Note, c));
                 x += b.w + 5.;
             }
+            Mark::App => {
+                let b = cover(closed);
+                n.extend(scene::app(&b, 5., c));
+                x += b.w + 5.;
+            }
             Mark::Lock(open) => {
                 let part = |i| icon(x + 7.5, y + 0.5, 17., i, c);
                 n.push(part(if open { Icon::Loose } else { Icon::Shackle }));
@@ -133,6 +144,11 @@ impl Wing {
                 let room = side - EDGE;
                 let font = Font(12., Align::Right, Type::Digits);
                 n.push(text(end - room, y - 8., room, t, font, c));
+            }
+            Tail::Words(t) => {
+                let room = side - EDGE;
+                let font = Font(12., Align::Right, Type::Strong);
+                n.push(text(end - room, y - 8., room, t, font, INK));
             }
             Tail::Cell(percent) => {
                 let ratio = f64::from((*percent).min(100)) / 100.;
@@ -234,6 +250,10 @@ pub(crate) fn activity(deck: &Deck, now: u64, shared: bool) -> Option<Wing> {
         ),
         Some(Page::Watch) => timer(lap(deck, now), duration(deck.watch.value(now)), PEACH),
         Some(Page::Music) => Wing::new(Mark::Cover, "", Tail::Wave, MINT),
+        Some(Page::Home) => {
+            let words = scene::fit(deck.agents.visible(now)?.words(), 12., WORDS);
+            Wing::new(Mark::App, "", Tail::Words(words), GLOW)
+        }
         Some(Page::Agenda) => {
             let start = deck.meeting.as_ref().map_or(now, |(_, t)| *t);
             let left = start.saturating_sub(now).div_ceil(60_000);
@@ -322,5 +342,35 @@ mod tests {
         let b = current(&d, 1000, true).unwrap();
         assert!(a != b && a.same_kind(&b) && a.side() == b.side());
         assert!(current(&d, 0, false).is_none());
+    }
+    #[test]
+    fn a_prompt_never_widens_the_notch_past_the_widest_news() {
+        let mut d = Deck::default();
+        d.agents.show_words(true);
+        for prompt in [
+            "Hi",
+            "Refactor the settings page",
+            "Supercalifragilistic",
+            "WWWWWWWWWWWWWWWWWWWW",
+            "Поправь тесты",
+            "設定画面を直してください",
+            "👩\u{200d}👩\u{200d}👧\u{200d}👦👩\u{200d}👩\u{200d}👧\u{200d}👦👩\u{200d}👩\u{200d}👧\u{200d}👦",
+        ] {
+            let step = crate::agent::Step::Start(Some(prompt.into()));
+            d.agent(crate::agent::Event::new("a", step).unwrap(), 0);
+            let wing = current(&d, 1, true).unwrap();
+            assert!(wing.side() <= 86., "{} {wing:?}", wing.side());
+            let Tail::Words(words) = &wing.tail else {
+                panic!("{wing:?}")
+            };
+            assert!(prompt.starts_with(words.trim_end_matches('…')));
+            assert!(words != "…", "{prompt}");
+            for closed in NOTCHES {
+                assert_eq!(wing.draw(closed)[0].frame, cover(closed));
+            }
+        }
+        d.agents.show_words(false);
+        let wing = current(&d, 1, true).unwrap();
+        assert_eq!(wing.tail, Tail::Words("Working".into()));
     }
 }

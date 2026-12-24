@@ -2,6 +2,7 @@
 pub use crate::icon::Icon;
 use crate::{
     activity::{Action, Page, Repeat},
+    agent,
     pods::Pods,
 };
 pub const INK: &str = "FFFFFF";
@@ -114,6 +115,8 @@ pub struct Face {
     pub pair: Option<(String, String)>,
     /// A one-off activity takes the place of the clock on Home.
     pub task: bool,
+    /// A coding assistant: the app draws its icon over `badge`.
+    pub agent: bool,
     /// Shuffle and repeat, only while a track is loaded.
     pub modes: Option<(bool, Repeat)>,
 }
@@ -138,6 +141,7 @@ impl Face {
             stats: Vec::new(),
             pair: None,
             task: false,
+            agent: false,
             modes: None,
         }
     }
@@ -178,6 +182,36 @@ impl Face {
             face.color = GLOW;
         }
         face
+    }
+    /// A coding assistant at work, with the prompt when it may be shown.
+    pub fn agent(words: &str, buttons: [&'static str; 3]) -> Self {
+        let mut face = Self::new(Page::Home, "Claude Code", words, 0., buttons, GLOW);
+        face.icon = Icon::Prompt;
+        face.agent = true;
+        face
+    }
+    /// The end of its turn.
+    pub fn turn(title: &str, detail: &str) -> Self {
+        let mut face = Self::alert(title, detail, 0.);
+        face.icon = Icon::Prompt;
+        face.color = GLOW;
+        face.agent = true;
+        face
+    }
+    /// Where the icon of the assistant goes, and the radius of its corners.
+    pub fn badge(&self) -> Option<(Box2, f64)> {
+        let b = if self.banner {
+            Box2 {
+                x: EDGE,
+                y: LANE - 58.,
+                w: 38.,
+                h: 38.,
+            }
+        } else {
+            HERO
+        };
+        let round = b.w * 0.23;
+        self.agent.then_some((b, round))
     }
     /// Only quantities get a gauge, never a yes or no.
     fn level(&self) -> bool {
@@ -302,7 +336,53 @@ pub(crate) fn text(x: f64, y: f64, w: f64, value: &str, font: Font, color: &'sta
     let h = (pt * 1.35).ceil();
     shape(x, y, w, h, Paint::Text(t, pt, align, kind), color)
 }
-/// Rough advance of a short Latin label, only to centre an icon beside it.
+/// The sign of an app on its tile, at the size of its real icon.
+pub(crate) fn app(b: &Box2, round: f64, color: &'static str) -> [Node; 2] {
+    let tile = Paint::Blend(round, "1D1830");
+    [
+        shape(b.x, b.y, b.w, b.h, tile, "51457A"),
+        icon(
+            b.x + b.w / 2.,
+            b.y + b.h / 2.,
+            b.w * 0.6,
+            Icon::Prompt,
+            color,
+        ),
+    ]
+}
+/// Bytes from the start that fit in `room`, up to the end of a word when it can
+/// be, never inside a character.
+fn head(value: &str, pt: f64, room: f64) -> usize {
+    let mut used = 0.;
+    let count = value.chars().take_while(|c| {
+        used += advance(c.encode_utf8(&mut [0; 4]), pt);
+        used <= room
+    });
+    let end = agent::cut(value, count.count());
+    match value[..end].rfind(' ') {
+        _ if end == value.len() || value[end..].starts_with(' ') => end,
+        Some(space) if space * 2 >= end => space,
+        _ => end,
+    }
+}
+/// The beginning of a text. An ellipsis says when some words are missing.
+pub(crate) fn fit(value: &str, pt: f64, room: f64) -> String {
+    if advance(value, pt) <= room {
+        return value.into();
+    }
+    let end = head(value, pt, room - advance("…", pt));
+    format!("{}…", value[..end].trim_end())
+}
+/// The same on two lines at most.
+fn wrap(value: &str, pt: f64, room: f64) -> Vec<String> {
+    let (first, rest) = value.split_at(head(value, pt, room));
+    let mut lines = vec![first.trim_end().into()];
+    if !rest.is_empty() {
+        lines.push(fit(rest.trim_start(), pt, room))
+    }
+    lines
+}
+/// Rough advance of a short label, to place an icon beside it or to cut it.
 pub(crate) fn advance(value: &str, pt: f64) -> f64 {
     value
         .chars()
@@ -310,6 +390,13 @@ pub(crate) fn advance(value: &str, pt: f64) -> f64 {
             'i' | 'j' | 'l' | 't' | 'f' | 'r' | ' ' | '1' => 0.36,
             'm' | 'w' | 'M' | 'W' => 0.86,
             'A'..='Z' | '0'..='9' | '+' => 0.65,
+            '…' | '@' => 1.,
+            // Other alphabets, then full width characters and pictures.
+            '\u{250}'..='\u{10ff}' => 0.75,
+            '\u{1100}'..='\u{11ff}'
+            | '\u{2600}'..='\u{27bf}'
+            | '\u{2e80}'..='\u{ffdc}'
+            | '\u{10000}'.. => 1.25,
             _ => 0.565,
         })
         .sum::<f64>()
@@ -543,6 +630,10 @@ pub fn draw(width: f64, face: &Face) -> Vec<Node> {
     }
     let halo = shape(8., 34., 196., 112., Paint::Aura, shade(c));
     match face.page {
+        Page::Home if face.agent => {
+            n.push(halo);
+            turn(&mut n, width, face)
+        }
         Page::Home if !face.task => {
             n.push(halo);
             clock(&mut n, width, face)
@@ -653,26 +744,35 @@ fn alert(n: &mut Vec<Node>, width: f64, face: &Face) {
     let level = face.level();
     let y = LANE - if level { 50. } else { 58. };
     n.push(shape(8., LANE - HUD, 150., HUD, Paint::Aura, shade(c)));
-    n.push(shape(EDGE, y, 38., 38., Paint::Pill(12.), shade(c)));
-    // A real product keeps its own white, and fills its tile.
-    let (side, tint) = match face.icon.symbol() {
-        Some(_) => (28., INK),
-        None => (21., c),
-    };
-    n.push(icon(EDGE + 19., y + 19., side, face.icon, tint));
+    if let Some((b, round)) = face.badge() {
+        n.extend(app(&b, round, c))
+    } else {
+        n.push(shape(EDGE, y, 38., 38., Paint::Pill(12.), shade(c)));
+        // A real product keeps its own white, and fills its tile.
+        let (side, tint) = match face.icon.symbol() {
+            Some(_) => (28., INK),
+            None => (21., c),
+        };
+        n.push(icon(EDGE + 19., y + 19., side, face.icon, tint));
+    }
     let x = EDGE + 50.;
     let rings = face.stats.len().min(3) as f64;
     let side = if level { 62. } else { rings * 42. };
     let w = width - EDGE - x - side;
+    // Alone, the title stands in the middle of the tile.
+    let alone = face.agent && face.detail.is_empty();
+    let rise = if alone { 8.5 } else { 18. };
     n.push(text(
         x,
-        y + 18.,
+        y + rise,
         w,
         &face.title,
         left(15., Type::Strong),
         INK,
     ));
-    n.push(text(x, y + 1., w, &face.detail, left(12., Type::Body), DIM));
+    if !alone {
+        n.push(text(x, y + 1., w, &face.detail, left(12., Type::Body), DIM))
+    }
     for (i, s) in face.stats.iter().take(3).enumerate() {
         let r = Box2 {
             x: width - EDGE - (rings - i as f64) * 42. + 6.,
@@ -748,6 +848,22 @@ fn clock(n: &mut Vec<Node>, width: f64, face: &Face) {
             center(d * 0.265, Type::Digits),
             INK,
         ));
+    }
+}
+/// The assistant and what it was asked, on two lines at most.
+fn turn(n: &mut Vec<Node>, width: f64, face: &Face) {
+    if let Some((b, round)) = face.badge() {
+        n.extend(app(&b, round, face.color))
+    }
+    let w = width - EDGE - COLUMN;
+    let lines = wrap(&face.detail, 12.5, w);
+    let two = lines.len() > 1;
+    let title = left(18., Type::Strong);
+    let top = if two { 95. } else { 88. };
+    n.push(text(COLUMN, top, w, &face.title, title, INK));
+    for (i, line) in lines.iter().enumerate() {
+        let y = top - 19. - 17. * i as f64;
+        n.push(text(COLUMN, y, w, line, left(12.5, Type::Body), DIM));
     }
 }
 fn dial(n: &mut Vec<Node>, width: f64, face: &Face) {
@@ -1185,5 +1301,32 @@ mod tests {
         assert!(!Face::alert("Time’s up", "", 1.).level());
         assert!(!Face::alert("Drop on File Shelf", "", 1.).level());
         assert_eq!(Face::alert("Music", "", 0.).icon, Icon::Note);
+    }
+    #[test]
+    fn a_long_prompt_is_cut_between_two_words() {
+        assert_eq!(fit("Fix the tests", 12., 300.), "Fix the tests");
+        assert_eq!(fit("Fix the settings page", 12., 60.), "Fix the…");
+        assert_eq!(fit("A supercalifragilistic word", 12., 60.), "A super…");
+        assert_eq!(wrap("Working", 12.5, 200.), ["Working"]);
+        let long = "Add a dark theme to the settings page then check every label ".repeat(4);
+        for width in [240., 260., 300., 368., 426.] {
+            let room = width - EDGE - COLUMN;
+            let lines = wrap(long.trim(), 12.5, room);
+            assert!(lines.len() == 2 && lines[1].ends_with('…'), "{lines:?}");
+            assert!(lines.iter().all(|l| advance(l, 12.5) <= room), "{lines:?}");
+            let kept = lines.join(" ");
+            assert!(long.starts_with(kept.trim_end_matches('…')), "{kept}");
+        }
+        for size in 0..60 {
+            for text in [
+                "é".repeat(size),
+                "a ".repeat(size),
+                "👍\u{1f3fd}".repeat(size),
+            ] {
+                for room in [0., 1., 30., 200.] {
+                    assert!(wrap(&text, 12., room).len() <= 2);
+                }
+            }
+        }
     }
 }

@@ -2,8 +2,11 @@
 #![forbid(unsafe_code)]
 pub mod activity;
 pub mod files;
+pub mod hooks;
 pub mod icon;
 pub mod lyrics;
+#[cfg(unix)]
+pub mod patch;
 pub mod pods;
 pub mod scene;
 pub mod stage;
@@ -262,11 +265,15 @@ mod tests {
     }
 }
 pub mod agenda;
+pub mod agent;
 pub mod bubble;
 pub mod distribution;
 pub mod gallery;
 pub mod jobs;
+pub mod json;
 pub mod media;
+#[cfg(unix)]
+pub mod relay;
 pub mod signals;
 pub mod timing;
 pub mod wing;

@@ -59,7 +59,11 @@ pub fn next_update(deck: &Deck, now: u64, wall_ms: u64, display: Display) -> Opt
                 add(next_step(track.at(now), step))
             }
         }
-        Some(Page::Home) if deck.jobs.visible(now).is_none() => add(next_step(wall_ms, 60_000)),
+        Some(Page::Home)
+            if deck.jobs.visible(now).is_none() && deck.agents.visible(now).is_none() =>
+        {
+            add(next_step(wall_ms, 60_000))
+        }
         Some(Page::Agenda) => {
             if let Some((_, start)) = &deck.meeting
                 && *start > now
@@ -115,7 +119,7 @@ impl Wakeup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::activity::Action;
+    use crate::{activity::Action, agent};
     fn open() -> Display {
         Display {
             card: true,
@@ -267,5 +271,35 @@ mod tests {
             assert_eq!(next_bubble(&d, 900, [quiet].into_iter(), false), None);
         }
         assert_eq!(next_bubble(&d, 900, std::iter::empty(), false), None);
+    }
+    #[test]
+    fn an_assistant_at_work_never_wakes_the_app() {
+        let mut deck = Deck::default();
+        let event = |step| agent::Event::new("a", step).unwrap();
+        deck.agent(event(agent::Step::Start(None)), 0);
+        let expiry = 2 * 60 * 60 * 1000;
+        for (card, badge) in [(true, true), (true, false), (false, true), (false, false)] {
+            let display = Display {
+                card,
+                badge,
+                ..open()
+            };
+            for now in [0, 1, 59_000, 3_600_000, expiry - 1] {
+                assert_eq!(next_update(&deck, now, 41_123, display), Some(expiry));
+            }
+        }
+        for shown in [Live::Agent, Live::Music] {
+            assert_eq!(next_bubble(&deck, 5, [shown].into_iter(), false), None);
+        }
+        // Once over, only the end of the alert is awaited.
+        deck.agent(event(agent::Step::Done), 10_000);
+        let closed = Display {
+            card: false,
+            badge: true,
+            ..open()
+        };
+        assert_eq!(next_update(&deck, 10_000, 0, closed), Some(14_000));
+        deck.advance(14_000);
+        assert_eq!(next_update(&deck, 14_000, 0, closed), None);
     }
 }

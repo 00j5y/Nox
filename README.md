@@ -58,6 +58,8 @@ Short news stays level with the menu bar, on each side of the camera, then folds
 
 They take a little room in the menu bar and can cover a menu title. Turn them off in **Settings → Appearance → Side bubbles**.
 
+**Claude Code.** While Claude Code works, its icon stays on the left of the camera with **Working** on the right, or the first words of your prompt if you turn on **Show the prompt**. When the task ends or fails, the notch opens for four seconds and says so. Off by default, see [how to connect it](#connect-claude-code).
+
 ## Six cards, one notch
 
 Hover to open. Swipe, click a page marker or click the title to move between cards.
@@ -119,6 +121,7 @@ The open notch lets your desktop through, with the clear glass of macOS 26 or a 
 | **Clipboard** | Off by default. Saves an entry only when you press Capture. |
 | **System alerts** | Padlock, volume, charging, low battery and Bluetooth audio, each with its own switch. The macOS indicators stay in place. |
 | **Any display** | Follows the real notch, or draws a virtual one on screens without it. |
+| **Claude Code** | Shows when a task runs, ends or fails. Opt-in. |
 | **Local progress** | Cooperating apps can show a download, build or transfer. Opt-in. |
 | **Calm motion** | Animations reverse mid-flight and respect Reduce Motion. |
 
@@ -137,6 +140,20 @@ Nox has no Dock icon. Look for **Nox** in the menu bar to open Settings or quit.
 
 > [!NOTE]
 > Launch asks for no permission. macOS asks for calendar or player access only when you press Connect.
+
+### Connect Claude Code
+
+1. Update Claude Code to **2.1.335 or later**. `claude --version` shows yours.
+2. Open **Settings → Live Activities**, choose **Connect**, read which file changes, then click again to confirm.
+
+Nox adds one [hook](https://code.claude.com/docs/en/hooks) to five events of `~/.claude/settings.json` and leaves the rest of the file as it is. **Disconnect** removes only these hooks.
+
+Before each change, Nox keeps one copy of the file as it was, in `~/Library/Application Support/Nox/claude-settings-backup.json`. After **Disconnect**, that copy is the version that still had the hooks. It can hold the same secrets as your settings: only your account can read it, and it stays there until you delete it. If Nox cannot keep a copy, or cannot change the file safely, it writes nothing. **Copy lines** then gives you the hooks to add yourself, and **Listen** turns Nox on without touching the file.
+
+> [!WARNING]
+> With these hooks, **a Claude Code older than 2.1.101 ignores the whole settings file, your permission rules included**. From 2.1.101 to 2.1.334, it can show a warning when a terminal session starts. Update first, or disconnect to put everything back.
+
+What each event does and the known limits are in [features and limits](docs/06-etat.md#suivre-claude-code).
 
 ## Light by design
 
@@ -157,6 +174,7 @@ Nothing runs just to look alive. Core Animation handles the motion, cards refres
 - With that switch on, the title, artist and length of the current track go to [LRCLIB](https://lrclib.net) while lyrics are on screen, and Spotify covers load from Spotify. Nothing else leaves your Mac.
 - The clipboard is never read in the background.
 - The calendar is only read, never edited.
+- Claude Code is only followed after you connect it, and all of it stays on this Mac. Claude Code hands your prompt to the hook, which drops it at once unless **Show the prompt** is on. Nox then keeps its first words in memory until the task ends, the Mac locks or Nox quits, and never writes them to disk. Answers are never kept or shown.
 - File Shelf stores references and never moves or deletes your files.
 - While the Mac is locked, the notch shows a padlock and nothing else. A small music player can join it, only if you ask for it in Settings.
 
@@ -221,6 +239,7 @@ Nox 0.1 is a development preview.
 | AirPods card, with sample levels | Levels from real AirPods |
 | Compact countdown in the notch | File Shelf drops and a real clipboard |
 | Side bubbles, their movement and a click on each one | Clicks around the bubbles, VoiceOver |
+| | Claude Code: connection, real tasks, icon of the app |
 | Virtual notch, menu bar item and every window | Intel Macs, sleep and long sessions |
 | Clear card, full screen player and lyrics, with sample tracks | Player controls, covers and lyrics with real tracks |
 

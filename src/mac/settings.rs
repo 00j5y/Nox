@@ -1,6 +1,8 @@
 //! Native, lazy settings. All controls share the delegate's main-thread lifetime.
+use super::claude::{self, Talk};
 use super::ui::{self, Ink, rect};
 use super::*;
+use nox::hooks::Link;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 // Display numbers are only used while attached, never persisted across launches.
 pub(super) fn screen_id(screen: &NSScreen) -> Option<u32> {
@@ -140,6 +142,10 @@ const fn choice(
         detail,
     }
 }
+/// The pane that also connects Claude Code.
+const LIVE: usize = 4;
+/// Row under that button, not a pane of its own.
+const CLAUDE: usize = PANES.len();
 const OPTIONS: &[Choice] = &[
     choice(0, "Login", "Open at login", "Nox starts with your Mac"),
     choice(
@@ -221,6 +227,12 @@ const OPTIONS: &[Choice] = &[
         "LocalEvents",
         "Progress from other apps",
         "Accept reports sent on this Mac",
+    ),
+    choice(
+        CLAUDE,
+        "ClaudePrompt",
+        "Show the prompt",
+        "Its first words, in memory only, never while locked",
     ),
     choice(
         5,
@@ -417,6 +429,7 @@ impl Delegate {
             return;
         };
         self.ivars().pane.set(index);
+        let talk = self.ivars().talk.take();
         let mtm = self.mtm();
         let win = self.ivars().settings.get_or_init(|| {
             let w = unsafe {
@@ -449,15 +462,9 @@ impl Delegate {
         if index == 13 {
             top = self.about(&v, top);
         }
-        let count = OPTIONS.iter().filter(|c| c.pane == index).count();
-        if count > 0 {
-            let mut rows = Rows::new(&v, top, count, 48.);
-            for (i, c) in OPTIONS.iter().enumerate().filter(|(_, c)| c.pane == index) {
-                let b = rows.switch(c.title, c.detail, on(c.key) != c.inverted());
-                b.setTag(i as isize);
-                self.wire(&b, sel!(noxPref:));
-            }
-            top = rows.y - 16.;
+        top = self.options(&v, index, top);
+        if index == LIVE {
+            top = self.assistant(&v, talk, top);
         }
         if index == 9 {
             top = self.displays(&v, top);
@@ -472,12 +479,7 @@ impl Delegate {
                     continue;
                 }
                 let y = rows.add(title, "", 170.);
-                let b = self.button(name, 100 + tag);
-                b.sizeToFit();
-                let w = b.frame().size.width.max(84.);
-                b.setFrame(rect(LEFT + WIDTH - 12. - w, y - 15., w, 30.));
-                b.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title}, {name}"))));
-                v.addSubview(&b);
+                self.press(&v, title, name, tag, (LEFT + WIDTH - 12., y));
             }
             top = rows.y - 16.;
         }
@@ -502,6 +504,7 @@ impl Delegate {
             top = rows.y - 16.;
         }
         let note = match index {
+            LIVE => &talk.note(),
             5 => "Nox adds to the macOS indicators, it does not replace them.",
             6 => "Up to 128 references, cleared when Nox quits.",
             7 => "History stays in memory only. Pinned entries expire too.",
@@ -512,12 +515,76 @@ impl Delegate {
             _ => "",
         };
         if !note.is_empty() {
-            let frame = rect(LEFT + 16., top - 26., WIDTH - 32., 30.);
+            // Three lines at most, the last thing in the window.
+            let frame = rect(LEFT + 16., top - 44., WIDTH - 32., 48.);
             ui::prose(&v, note, frame, 11.);
         }
         win.setContentView(Some(&v));
         NSApplication::sharedApplication(mtm).activate();
         win.makeKeyAndOrderFront(None);
+    }
+    fn options(&self, v: &NSView, group: usize, top: f64) -> f64 {
+        let count = OPTIONS.iter().filter(|c| c.pane == group).count();
+        if count == 0 {
+            return top;
+        }
+        let mut rows = Rows::new(v, top, count, 48.);
+        self.switches(&mut rows, group);
+        rows.y - 16.
+    }
+    fn switches(&self, rows: &mut Rows, group: usize) {
+        for (i, c) in OPTIONS.iter().enumerate().filter(|(_, c)| c.pane == group) {
+            let b = rows.switch(c.title, c.detail, on(c.key) != c.inverted());
+            b.setTag(i as isize);
+            self.wire(&b, sel!(noxPref:));
+        }
+    }
+    /// The file of another app only changes after a second, explicit click.
+    fn assistant(&self, v: &NSView, talk: Talk, top: f64) -> f64 {
+        let mut rows = Rows::new(v, top, 2, 48.);
+        let right = LEFT + WIDTH - 12.;
+        let (cancel, listen, disconnect) = (("Cancel", 15), ("Listen", 18), ("Disconnect", 16));
+        let state = claude::state();
+        let write = if talk == Talk::Again {
+            "Try again"
+        } else {
+            "Add hooks"
+        };
+        // The last button of the row, then the one before it.
+        let (title, detail, last, before) = match (talk, state) {
+            (Talk::Ask | Talk::Again, _) => (
+                "Change ~/.claude/settings.json?",
+                "Adds one Nox hook to 5 events",
+                (write, 14),
+                Some(cancel),
+            ),
+            (Talk::Paste(_) | Talk::Copied | Talk::Absent, _) => (
+                "Add the lines yourself",
+                "Copies only the hooks of Nox",
+                listen,
+                Some(("Copy lines", 17)),
+            ),
+            (_, Link::Out) => ("Claude Code", state.text(), ("Connect…", 13), None),
+            (_, Link::Ready) => ("Claude Code", state.text(), listen, Some(disconnect)),
+            _ => ("Claude Code", state.text(), disconnect, None),
+        };
+        let y = rows.add(title, detail, if before.is_some() { 200. } else { 130. });
+        let left = self.press(v, title, last.0, last.1, (right, y));
+        if let Some((name, tag)) = before {
+            self.press(v, title, name, tag, (left - 6., y));
+        }
+        self.switches(&mut rows, CLAUDE);
+        rows.y - 16.
+    }
+    /// A button that ends at this place. Returns its left edge.
+    fn press(&self, v: &NSView, title: &str, name: &str, tag: isize, end: (f64, f64)) -> f64 {
+        let b = self.button(name, 100 + tag);
+        b.sizeToFit();
+        let w = b.frame().size.width.max(84.);
+        b.setFrame(rect(end.0 - w, end.1 - 15., w, 30.));
+        b.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title}, {name}"))));
+        v.addSubview(&b);
+        end.0 - w
     }
     fn wire(&self, control: &NSControl, action: Sel) {
         // SAFETY: the app delegate outlives its windows. Its selectors take one sender.
@@ -659,6 +726,17 @@ impl Delegate {
                     self.preferences_at(13);
                 }
             }
+            13..=18 => {
+                self.ivars().talk.set(match tag {
+                    13 => Talk::Ask,
+                    14 => self.claude_connect(),
+                    16 => self.claude_disconnect(),
+                    17 => self.claude_lines(),
+                    18 => self.claude_listen(),
+                    _ => Talk::Rest,
+                });
+                self.preferences_at(LIVE)
+            }
             _ => {}
         }
         if matches!(tag, 5 | 6 | 9..=11) {
@@ -666,6 +744,7 @@ impl Delegate {
         }
     }
     pub(super) fn peek(&self) {
+        self.ivars().deck.borrow_mut().local = false;
         let list = self.ivars().islands.borrow().clone();
         for island in list {
             island.send(Event::Open);
@@ -709,6 +788,9 @@ impl Delegate {
         }
         if *key == "LocalEvents" {
             self.jobs();
+        }
+        if *key == "ClaudePrompt" {
+            self.ivars().deck.borrow_mut().agents.show_words(set);
         }
         if *key == "NoArtwork" {
             self.ivars().media.forget();

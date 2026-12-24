@@ -5,7 +5,6 @@
 use super::surface::{Tile, as_object, clear, frame, path_of, rect_of, sync};
 use super::*;
 use nox::bubble::{Bubble, Motion, Pose, Side, Spot, Zone, cover, outline, strip, travel, window};
-use nox::wing::Mark;
 use objc2::Message;
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::CGMutablePath;
@@ -122,7 +121,7 @@ impl Bead {
             let Some(island) = islands.iter().find(here) else {
                 return;
             };
-            owner.act(Action::Select(bubble.live.page()));
+            owner.act(bubble.live.action());
             island.send(Event::Open);
             island.send(Event::Peek)
         });
@@ -130,11 +129,8 @@ impl Bead {
     }
     fn dress(&self, bubble: Bubble, media: &media::Transport, reduced: bool) {
         let d = self.ivars();
-        let image = media.cover.borrow();
-        let picture = image
-            .as_deref()
-            .filter(|_| bubble.mark == Mark::Cover)
-            .map(|image| image.as_ref() as &AnyObject);
+        let image = surface::picture(bubble.mark, media);
+        let picture = image.as_deref().map(|image| image.as_ref() as &AnyObject);
         // SAFETY: only a retained CGImage is used as layer content.
         unsafe { d.picture.setContents(picture) };
         let old = d.bubble.replace(Some(bubble));

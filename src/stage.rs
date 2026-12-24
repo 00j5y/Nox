@@ -364,6 +364,23 @@ pub fn next(track: &Track, lyrics: Option<&Lyrics>, now: u64, wall_ms: u64) -> u
     minute.min(second).min(line).max(1)
 }
 
+/// The square an app icon really fills, without the empty edge macOS leaves
+/// around it: left, top and side. Input: RGBA pixels of a square picture.
+pub fn solid(pixels: &[u8], side: usize) -> Option<(usize, usize, usize)> {
+    let (mut left, mut top, mut right, mut bottom) = (side, side, 0, 0);
+    for (i, p) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        // Its shadow is not part of it.
+        if p[3] > 200 {
+            let (x, y) = (i % side, i / side);
+            (left, top) = (left.min(x), top.min(y));
+            (right, bottom) = (right.max(x + 1), bottom.max(y + 1));
+        }
+    }
+    let (w, h) = (right.checked_sub(left)?, bottom.checked_sub(top)?);
+    let size = w.min(h);
+    // Anything smaller is not an icon drawn on the usual grid.
+    (size > 0 && size * 2 >= side).then(|| (left + (w - size) / 2, top + (h - size) / 2, size))
+}
 /// Three colours of a cover for the background, from bright to deep.
 /// Input: RGBA pixels of a small copy.
 pub fn palette(pixels: &[u8]) -> Option<[[f64; 3]; 3]> {
@@ -459,6 +476,29 @@ mod tests {
         v.date = "Wed 23 December".into();
         v.clock = "09:41".into();
         v
+    }
+    #[test]
+    fn an_app_icon_is_cut_to_its_body() {
+        const SIDE: usize = 32;
+        let draw = |body: std::ops::Range<usize>, rows: std::ops::Range<usize>| {
+            let mut pixels = vec![0u8; SIDE * SIDE * 4];
+            for y in 0..SIDE {
+                for x in 0..SIDE {
+                    let inside = body.contains(&x) && rows.contains(&y);
+                    // Around it, a soft shadow.
+                    pixels[(y * SIDE + x) * 4 + 3] = if inside { 255 } else { 60 };
+                }
+            }
+            pixels
+        };
+        assert_eq!(solid(&draw(3..29, 3..29), SIDE), Some((3, 3, 26)));
+        assert_eq!(solid(&draw(0..32, 0..32), SIDE), Some((0, 0, 32)));
+        // Not square: the middle, never beyond the picture.
+        assert_eq!(solid(&draw(2..30, 6..26), SIDE), Some((6, 6, 20)));
+        // Empty, or too small to be worth it: the neutral sign stays.
+        assert_eq!(solid(&draw(0..0, 0..0), SIDE), None);
+        assert_eq!(solid(&draw(10..20, 10..20), SIDE), None);
+        assert_eq!(solid(&[], 0), None);
     }
     #[test]
     fn everything_stays_on_screen_and_nothing_overlaps() {
