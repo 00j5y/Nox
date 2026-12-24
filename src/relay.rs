@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 const PATIENCE: Duration = Duration::from_millis(150);
 /// Whether the process at the other end belongs to the same user.
 pub type Trust = fn(&UnixStream) -> bool;
+/// Sets how long a read may wait.
+type Delay = fn(&UnixStream, Option<Duration>) -> io::Result<()>;
 
 pub fn socket(folder: &Path) -> PathBuf {
     folder.join("agent.sock")
@@ -133,14 +135,20 @@ fn serve(listener: &UnixListener, closed: &AtomicBool, trust: Trust, each: impl 
 /// The message of one connection, complete, short enough and in time.
 fn hear(stream: &UnixStream) -> Option<Event> {
     let mut raw = Vec::with_capacity(MESSAGE + 1);
-    until(stream, Instant::now() + PATIENCE, &mut raw).then(|| Event::open(&raw))?
+    let end = Instant::now() + PATIENCE;
+    until(stream, end, UnixStream::set_read_timeout, &mut raw).then(|| Event::open(&raw))?
 }
 /// Reads up to the end. False when it is late or longer than a message.
-fn until(mut stream: &UnixStream, end: Instant, raw: &mut Vec<u8>) -> bool {
+fn until(mut stream: &UnixStream, end: Instant, delay: Delay, raw: &mut Vec<u8>) -> bool {
     let mut part = [0; MESSAGE + 1];
     loop {
         let left = end.saturating_duration_since(Instant::now());
-        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+        if left.is_zero() {
+            return false;
+        }
+        // macOS refuses a delay once the other end has left. All it sent is
+        // here: read that, and never wait without a delay.
+        if delay(stream, Some(left)).is_err() && stream.set_nonblocking(true).is_err() {
             return false;
         }
         match stream.read(&mut part) {
@@ -186,7 +194,8 @@ fn send(path: &Path, trust: Trust, event: &Event) -> io::Result<()> {
     stream.write_all(event.message().as_bytes())?;
     stream.shutdown(std::net::Shutdown::Write)?;
     // Stay until the app has looked at who is calling, not a moment more.
-    until(&stream, Instant::now() + PATIENCE, &mut Vec::new());
+    let end = Instant::now() + PATIENCE;
+    until(&stream, end, UnixStream::set_read_timeout, &mut Vec::new());
     Ok(())
 }
 
@@ -343,11 +352,49 @@ mod tests {
             // Apart: the socket may hold less than the largest one.
             let writer = std::thread::spawn(move || from.write_all(&vec![b'a'; size]));
             let mut raw = Vec::new();
-            assert_eq!(until(&to, Instant::now() + SOON, &mut raw), whole, "{size}");
+            let end = Instant::now() + SOON;
+            let read = until(&to, end, UnixStream::set_read_timeout, &mut raw);
+            assert_eq!(read, whole, "{size}");
             assert!(raw.len() <= MESSAGE, "{size}");
             drop(to);
             let _ = writer.join().unwrap();
         }
+    }
+    #[test]
+    fn a_whole_message_is_read_after_its_sender_has_left() {
+        // What macOS answers then. Linux never does.
+        let refused: Delay = |_, _| Err(ErrorKind::InvalidInput.into());
+        for delay in [refused, UnixStream::set_read_timeout] {
+            for (size, whole) in [(0, true), (MESSAGE, true), (MESSAGE + 1, false)] {
+                let (mut from, to) = UnixStream::pair().unwrap();
+                from.write_all(&vec![b'a'; size]).unwrap();
+                drop(from);
+                let mut raw = Vec::new();
+                assert_eq!(until(&to, Instant::now() + SOON, delay, &mut raw), whole);
+                assert_eq!(raw.len(), if whole { size } else { 0 });
+            }
+        }
+        // Without a delay, a sender that is still there is not waited for.
+        let (mut from, to) = UnixStream::pair().unwrap();
+        from.write_all(b"half").unwrap();
+        let since = Instant::now();
+        assert!(!until(&to, since + SOON, refused, &mut Vec::new()));
+        assert!(since.elapsed() < SOON / 2);
+    }
+    #[test]
+    fn a_sender_that_left_the_line_is_still_heard() {
+        let place = Place::new();
+        let (_host, events) = place.open(|_| true).unwrap();
+        let path = socket(&place.folder());
+        let silent = [(); 2].map(|_| UnixStream::connect(&path).unwrap());
+        let mut hook = UnixStream::connect(&path).unwrap();
+        let since = Instant::now();
+        hook.write_all(start(Some("Hi")).message().as_bytes())
+            .unwrap();
+        drop(hook);
+        assert_eq!(events.recv_timeout(SOON), Ok(start(Some("Hi"))));
+        assert!(since.elapsed() >= PATIENCE, "it waited behind the others");
+        drop(silent);
     }
     #[test]
     fn only_a_dead_socket_is_replaced() {
