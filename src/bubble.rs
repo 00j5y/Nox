@@ -673,6 +673,7 @@ mod tests {
     }
     #[test]
     fn a_click_on_a_bubble_opens_what_it_shows() {
+        use crate::{Event::*, State};
         for bits in 0..128 {
             for live in row(&deck(bits)).lives().collect::<Vec<_>>() {
                 let mut d = deck(bits);
@@ -687,6 +688,27 @@ mod tests {
                 d.apply(Action::Select(Page::Home), NOW);
                 assert_eq!(d.job(NOW).is_some(), !assistant, "{bits}");
             }
+        }
+        // So does the pointer, once the card of the bubble has closed.
+        for hand in [&[Enter, Timeout][..], &[ShowHud, Enter], &[Launch, Enter]] {
+            let mut d = deck(1 << Live::Agent as u32 | 1 << Live::Progress as u32);
+            let mut state = State::Closed;
+            let mut send = |d: &mut Deck, event| {
+                d.enter(state, event);
+                state = state.next(event);
+                state
+            };
+            d.apply(Live::Progress.action(), NOW);
+            for event in [Open, Peek, Enter, Exit, Enter, Exit] {
+                send(&mut d, event);
+                assert!(d.job(NOW).is_some(), "{event:?}");
+            }
+            assert_eq!(send(&mut d, Timeout), State::Closed);
+            for event in hand {
+                send(&mut d, *event);
+            }
+            assert_eq!(send(&mut d, Enter), State::Expanded);
+            assert!(d.job(NOW).is_none(), "{hand:?}");
         }
         // So does the end of the progress.
         let mut d = deck(1 << Live::Agent as u32 | 1 << Live::Progress as u32);

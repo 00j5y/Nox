@@ -725,6 +725,7 @@ impl Delegate {
         }
     }
     pub(super) fn peek(&self) {
+        self.ivars().deck.borrow_mut().local = false;
         let list = self.ivars().islands.borrow().clone();
         for island in list {
             island.send(Event::Open);

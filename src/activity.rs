@@ -1,5 +1,8 @@
 //! All inputs are snapshots. Timestamps are injected milliseconds, never ticks.
-use crate::agent::{self, Agents, Event};
+use crate::{
+    State,
+    agent::{self, Agents, Event},
+};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
     #[default]
@@ -243,6 +246,15 @@ impl Deck {
     pub fn job(&self, now: u64) -> Option<crate::jobs::Job> {
         let first = self.local || self.agents.visible(now).is_none();
         self.jobs.visible(now).filter(|_| first)
+    }
+    /// The pointer opens the notch from rest: the card shows what the notch
+    /// shows. Coming back to a card before it closes changes nothing.
+    pub fn enter(&mut self, from: State, event: crate::Event) {
+        let shown = matches!(from, State::Expanded | State::Leaving);
+        let by_hand = event != crate::Event::Open;
+        if by_hand && !shown && from.next(event) == State::Expanded {
+            self.local = false
+        }
     }
     /// Applies what a coding assistant tells. A known turn that ends is
     /// announced, without a word of its answer or of its error.

@@ -238,6 +238,7 @@ impl Island {
                 )
             }
             controller::with_owner(|owner| {
+                owner.ivars().deck.borrow_mut().enter(old, event);
                 if owner.ivars().deck.borrow().page == Page::Home {
                     owner.listen_again()
                 }
