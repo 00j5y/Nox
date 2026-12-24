@@ -111,7 +111,8 @@ fn seen(check: fn(&Deck) -> bool, step: &str, time: Duration) -> Result<()> {
     )))
 }
 
-/// Adds the hooks to a new file and removes them: same bytes, same rights.
+/// Adds the hooks to a new file and removes them: same bytes, same rights, and
+/// each time a copy of what the file held, beside it and never in its real place.
 fn edit(app: &str) -> Result<()> {
     let folder = std::env::temp_dir().join(format!("nox-smoke-{}", std::process::id()));
     // Fails if the name is taken: only what was made here is removed.
@@ -143,10 +144,24 @@ fn there_and_back(file: &Path, app: &str) -> Result<()> {
         let wrong = || Error::other(format!("rights kept: {kept}, text right: {right}"));
         (kept && right).then_some(()).ok_or_else(wrong)
     };
+    let copy = file.with_file_name("Nox").join("copy.json");
+    let copied = |text: &str| {
+        let list = Command::new("/bin/ls").arg("-le").arg(&copy).output()?;
+        let open = String::from_utf8_lossy(&list.stdout).contains(RIGHT);
+        let mode = fs::metadata(&copy)?.permissions().mode() & 0o7777;
+        let closed = list.status.success() && !open && mode == 0o600;
+        let same = fs::read(&copy)? == text.as_bytes();
+        let wrong = || Error::other(format!("copy closed: {closed}, same bytes: {same}"));
+        (closed && same).then_some(()).ok_or_else(wrong)
+    };
     let said = |why: hooks::Refusal| Error::other(why.text());
     check(false)?;
-    patch::change(file, user(), keep, |text| hooks::connect(text, app)).map_err(said)?;
+    let connect = |text: &str| hooks::connect(text, app);
+    patch::change(file, &copy, user(), keep, connect).map_err(said)?;
     check(true)?;
-    patch::change(file, user(), keep, hooks::disconnect).map_err(said)?;
-    check(false)
+    copied(TEXT)?;
+    let text = fs::read_to_string(file)?;
+    patch::change(file, &copy, user(), keep, hooks::disconnect).map_err(said)?;
+    check(false)?;
+    copied(&text)
 }

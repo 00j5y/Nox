@@ -1,6 +1,7 @@
 //! Changes a file that belongs to the user: all of it or nothing, with its
-//! rights, and never over what another program has just written.
-use crate::hooks::Refusal;
+//! rights, never over what another program has just written, and only once a
+//! copy of what it held is safe.
+use crate::{hooks::Refusal, relay};
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -22,9 +23,11 @@ pub fn read(path: &Path, user: u32) -> Result<String, Refusal> {
     }
 }
 /// Reads the file, asks for its new text and puts it in place in one step.
-/// The same text writes nothing.
+/// The bytes it had go to `copy` first, in a folder only Nox uses. The same
+/// text writes nothing, a refusal neither, and the last copy stays.
 pub fn change(
     path: &Path,
+    copy: &Path,
     user: u32,
     keep: Keep,
     edit: impl FnOnce(&str) -> Result<String, Refusal>,
@@ -39,7 +42,7 @@ pub fn change(
         return Err(Refusal::Size);
     }
     match found {
-        Some(found) => found.replace(&new, user, keep),
+        Some(found) => found.replace(&new, copy, user, keep),
         None => create(path, &new),
     }
 }
@@ -90,13 +93,30 @@ impl Found {
     fn text(&self) -> Result<String, Refusal> {
         String::from_utf8(self.bytes.clone()).map_err(|_| Refusal::Format)
     }
-    fn replace(&self, new: &str, user: u32, keep: Keep) -> Result<(), Refusal> {
+    /// The next copy, complete and on the disk, still under another name.
+    fn save(&self, copy: &Path, user: u32) -> io::Result<Draft> {
+        relay::own(copy.parent().ok_or(ErrorKind::InvalidInput)?, user)?;
+        match fs::symlink_metadata(copy) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            old => {
+                let old = old?;
+                let itself = (old.dev(), old.ino()) == (self.meta.dev(), self.meta.ino());
+                if !old.is_file() || old.uid() != user || itself {
+                    return Err(ErrorKind::AlreadyExists.into());
+                }
+            }
+        }
+        let draft = Draft::new(copy, &self.bytes)?;
+        draft.file.sync_all()?;
+        Ok(draft)
+    }
+    fn replace(&self, new: &str, copy: &Path, user: u32, keep: Keep) -> Result<(), Refusal> {
         // Read only was a choice. A second name would keep the old text.
         if self.meta.mode() & 0o200 == 0 || self.meta.nlink() != 1 {
             return Err(Refusal::Access);
         }
         let draft = || {
-            let draft = Draft::new(&self.path, new)?;
+            let draft = Draft::new(&self.path, new.as_bytes())?;
             if draft.file.metadata()?.gid() != self.meta.gid() {
                 std::os::unix::fs::fchown(&draft.file, None, Some(self.meta.gid()))?
             }
@@ -108,13 +128,16 @@ impl Found {
         };
         let draft: io::Result<Draft> = draft();
         let draft = draft.map_err(|_| Refusal::Access)?;
+        let kept = self.save(copy, user).map_err(|_| Refusal::Copy)?;
         // Just before the swap: is it still the file that was read?
         let now = Self::open(&self.path, user)?.ok_or(Refusal::Changed)?;
         let same = |m: &fs::Metadata| (m.dev(), m.ino(), m.mode());
         if now.path != self.path || same(&now.meta) != same(&self.meta) || now.bytes != self.bytes {
             return Err(Refusal::Changed);
         }
+        fs::rename(&kept.path, copy).map_err(|_| Refusal::Copy)?;
         fs::rename(&draft.path, &self.path).map_err(|_| Refusal::Access)?;
+        settle(copy);
         settle(&self.path);
         Ok(())
     }
@@ -126,7 +149,7 @@ fn create(path: &Path, new: &str) -> Result<(), Refusal> {
     {
         return Err(Refusal::Access);
     }
-    let draft = Draft::new(path, new).map_err(|_| Refusal::Access)?;
+    let draft = Draft::new(path, new.as_bytes()).map_err(|_| Refusal::Access)?;
     draft.file.sync_all().map_err(|_| Refusal::Access)?;
     // Unlike a rename, a link never takes the place of a file that just came.
     fs::hard_link(&draft.path, path).map_err(|e| match e.kind() {
@@ -149,7 +172,7 @@ struct Draft {
     file: File,
 }
 impl Draft {
-    fn new(target: &Path, text: &str) -> io::Result<Self> {
+    fn new(target: &Path, bytes: &[u8]) -> io::Result<Self> {
         let time = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
         let name = format!(".nox-{}-{}", std::process::id(), time.as_nanos());
         let path = target.with_file_name(name);
@@ -157,7 +180,7 @@ impl Draft {
         let options = options.write(true).create_new(true).mode(0o600);
         let file = options.open(&path)?;
         let mut draft = Self { path, file };
-        draft.file.write_all(text.as_bytes())?;
+        draft.file.write_all(bytes)?;
         Ok(draft)
     }
 }
@@ -188,7 +211,27 @@ mod tests {
             );
             let path = std::env::temp_dir().join(name);
             fs::create_dir(&path).unwrap();
-            Self(path)
+            fs::create_dir(path.join("user")).unwrap();
+            Self(path.join("user"))
+        }
+        /// Beside the folder of the user, like the real one.
+        fn copy(&self) -> PathBuf {
+            self.0.with_file_name("Nox").join("copy.json")
+        }
+        /// What the copy holds. Never with a draft beside it.
+        fn copied(&self) -> Option<String> {
+            let copy = self.copy();
+            if let Ok(list) = fs::read_dir(copy.parent().unwrap()) {
+                assert_eq!(list.count(), usize::from(copy.exists()));
+            }
+            fs::read_to_string(copy).ok()
+        }
+        fn on(&self, path: &Path) -> Result<(), Refusal> {
+            let keep: Keep = |_, _| Ok(());
+            change(path, &self.copy(), me(), keep, |text| connect(text, APP))
+        }
+        fn off(&self, path: &Path) -> Result<(), Refusal> {
+            change(path, &self.copy(), me(), |_, _| Ok(()), disconnect)
         }
         fn at(&self, name: &str) -> PathBuf {
             self.0.join(name)
@@ -212,7 +255,7 @@ mod tests {
     }
     impl Drop for Home {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            let _ = fs::remove_dir_all(self.0.parent().unwrap());
         }
     }
     fn me() -> u32 {
@@ -224,29 +267,26 @@ mod tests {
     fn mode(path: &Path) -> u32 {
         fs::symlink_metadata(path).unwrap().mode() & 0o7777
     }
-    fn on(path: &Path) -> Result<(), Refusal> {
-        change(path, me(), |_, _| Ok(()), |text| connect(text, APP))
-    }
-    fn off(path: &Path) -> Result<(), Refusal> {
-        change(path, me(), |_, _| Ok(()), disconnect)
-    }
 
     #[test]
     fn a_file_keeps_its_rights_and_comes_back_whole() {
         for rights in [0o600, 0o644, 0o640, 0o700] {
             let (home, path) = Home::with(TEXT, rights);
-            on(&path).unwrap();
+            home.on(&path).unwrap();
             let text = fs::read_to_string(&path).unwrap();
             assert_eq!(text, connect(TEXT, APP).unwrap());
+            assert_eq!(home.copied().as_deref(), Some(TEXT));
             assert_eq!(mode(&path), rights);
             let before = fs::metadata(&path).unwrap().ino();
-            on(&path).unwrap();
+            home.on(&path).unwrap();
             assert_eq!(
                 fs::metadata(&path).unwrap().ino(),
                 before,
                 "nothing to write"
             );
-            off(&path).unwrap();
+            assert_eq!(home.copied().as_deref(), Some(TEXT), "nothing to copy");
+            home.off(&path).unwrap();
+            assert_eq!(home.copied(), Some(text));
             assert_eq!(fs::read_to_string(&path).unwrap(), TEXT);
             assert_eq!(mode(&path), rights);
             assert_eq!(home.names(), ["settings.json"]);
@@ -256,18 +296,19 @@ mod tests {
     fn a_missing_file_is_created_for_the_user_alone() {
         let home = Home::new();
         let path = home.at("claude/settings.json");
-        off(&path).unwrap();
+        home.off(&path).unwrap();
         assert!(home.names().is_empty(), "disconnecting creates nothing");
         assert_eq!(read(&path, me()).as_deref(), Ok(NEW));
-        on(&path).unwrap();
+        home.on(&path).unwrap();
+        assert_eq!(home.copied(), None, "there was nothing to copy");
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(&home.at("claude")), 0o700);
         assert_eq!(fs::read_dir(home.at("claude")).unwrap().count(), 1);
         assert_eq!(fs::metadata(&path).unwrap().nlink(), 1);
-        off(&path).unwrap();
+        home.off(&path).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), NEW);
         // Two levels are missing: that is no home of Claude Code.
-        assert_eq!(on(&home.at("a/b/settings.json")), Err(Refusal::Access));
+        assert_eq!(home.on(&home.at("a/b/settings.json")), Err(Refusal::Access));
     }
     #[test]
     fn a_link_stays_a_link() {
@@ -275,29 +316,36 @@ mod tests {
         fs::create_dir(home.at("claude")).unwrap();
         let path = home.at("claude/settings.json");
         symlink("../settings.json", &path).unwrap();
-        on(&path).unwrap();
+        home.on(&path).unwrap();
         assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
         assert_eq!(
             fs::read_to_string(&real).unwrap(),
             connect(TEXT, APP).unwrap()
         );
         assert_eq!(fs::read_dir(home.at("claude")).unwrap().count(), 1);
-        off(&path).unwrap();
+        home.off(&path).unwrap();
         assert_eq!(fs::read_to_string(&real).unwrap(), TEXT);
         // A link to nothing: the choice of the user is unclear.
         fs::remove_file(&real).unwrap();
-        assert_eq!(on(&path), Err(Refusal::Access));
+        assert_eq!(home.on(&path), Err(Refusal::Access));
         assert!(!real.exists());
     }
     #[test]
     fn what_is_not_a_plain_file_of_the_user_is_refused() {
         let (home, path) = Home::with(TEXT, 0o600);
         let refused = |path: &Path, why| {
-            assert_eq!(on(path), Err(why));
+            assert_eq!(home.on(path), Err(why));
             assert_eq!(home.names(), ["settings.json"]);
+            assert_eq!(home.copied(), None);
         };
         assert_eq!(
-            change(&path, me() + 1, |_, _| Ok(()), |t| connect(t, APP)),
+            change(
+                &path,
+                &home.copy(),
+                me() + 1,
+                |_, _| Ok(()),
+                |t| connect(t, APP)
+            ),
             Err(Refusal::Access)
         );
         fs::set_permissions(&path, Permissions::from_mode(0o400)).unwrap();
@@ -314,9 +362,9 @@ mod tests {
         refused(&path, Refusal::Format);
         assert_eq!(fs::read_to_string(&path).unwrap(), "{ // mine\n}");
         fs::write(&path, TEXT).unwrap();
-        assert_eq!(on(&home.0), Err(Refusal::Access), "a folder");
+        assert_eq!(home.on(&home.0), Err(Refusal::Access), "a folder");
         fs::hard_link(&path, home.at("twin")).unwrap();
-        assert_eq!(on(&path), Err(Refusal::Access), "a second name");
+        assert_eq!(home.on(&path), Err(Refusal::Access), "a second name");
         fs::remove_file(home.at("twin")).unwrap();
         fs::remove_file(&path).unwrap();
         // A pipe must not hold the app.
@@ -339,6 +387,7 @@ mod tests {
             fs::write(&path, TEXT).unwrap();
             let result = change(
                 &path,
+                &home.copy(),
                 me(),
                 |_, _| Ok(()),
                 |text| {
@@ -348,10 +397,12 @@ mod tests {
             );
             assert_eq!(result, Err(Refusal::Changed));
             assert_eq!(fs::read_to_string(&path).ok().as_deref(), left);
+            assert_eq!(home.copied(), None);
         }
         // The same for a file that appears.
         let result = change(
             &path,
+            &home.copy(),
             me(),
             |_, _| Ok(()),
             |text| {
@@ -367,9 +418,110 @@ mod tests {
     fn a_failure_on_the_way_leaves_the_file_alone() {
         let (home, path) = Home::with(TEXT, 0o600);
         let fail: Keep = |_, _| Err(ErrorKind::Other.into());
-        let result = change(&path, me(), fail, |text| connect(text, APP));
+        let result = change(&path, &home.copy(), me(), fail, |text| connect(text, APP));
         assert_eq!(result, Err(Refusal::Access));
         assert_eq!(fs::read_to_string(&path).unwrap(), TEXT);
         assert_eq!(home.names(), ["settings.json"]);
+    }
+    #[test]
+    fn one_copy_for_the_user_alone_whatever_the_rights() {
+        for rights in [0o600, 0o666, 0o777] {
+            let (home, path) = Home::with(TEXT, rights);
+            home.on(&path).unwrap();
+            let folder = home.0.with_file_name("Nox");
+            assert_eq!((mode(&home.copy()), mode(&folder)), (0o600, 0o700));
+            // An older copy with other rights, in an open folder.
+            fs::write(home.copy(), "older and longer than the next one".repeat(99)).unwrap();
+            fs::set_permissions(home.copy(), Permissions::from_mode(0o444)).unwrap();
+            fs::set_permissions(&folder, Permissions::from_mode(0o755)).unwrap();
+            let text = fs::read_to_string(&path).unwrap();
+            home.off(&path).unwrap();
+            assert_eq!(home.copied(), Some(text));
+            assert_eq!((mode(&home.copy()), mode(&folder)), (0o600, 0o700));
+        }
+    }
+    #[test]
+    fn a_copy_has_the_exact_bytes() {
+        let odd = "\r\n{\t\"é\\u0000\":\"\u{7f}\u{2028}\"\r}\n\n ";
+        for text in [odd, "", " \n"] {
+            let (home, path) = Home::with(text, 0o644);
+            home.on(&path).unwrap();
+            assert_eq!(home.copied().as_deref(), Some(text));
+        }
+    }
+    #[test]
+    fn a_refusal_keeps_the_last_copy() {
+        let (home, path) = Home::with(TEXT, 0o600);
+        home.on(&path).unwrap();
+        fs::write(&path, "{ // mine\n}").unwrap();
+        assert_eq!(home.on(&path), Err(Refusal::Format));
+        fs::remove_file(&path).unwrap();
+        home.on(&path).unwrap();
+        assert_eq!(home.copied().as_deref(), Some(TEXT));
+    }
+    #[test]
+    fn without_a_copy_nothing_is_written() {
+        let (home, path) = Home::with(TEXT, 0o644);
+        let (copy, folder) = (home.copy(), home.0.with_file_name("Nox"));
+        let other = home.0.with_file_name("other");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("copy.json"), "mine").unwrap();
+        let clear = || {
+            let _ = fs::remove_file(&folder);
+            let _ = fs::remove_dir_all(&folder);
+        };
+        type Obstacle<'a> = (&'a str, &'a dyn Fn());
+        let obstacles: [Obstacle; 6] = [
+            ("a file as folder", &|| fs::write(&folder, "").unwrap()),
+            ("a link as folder", &|| symlink(&other, &folder).unwrap()),
+            ("a link as copy", &|| {
+                fs::create_dir(&folder).unwrap();
+                symlink(other.join("copy.json"), &copy).unwrap()
+            }),
+            ("a link to nothing", &|| {
+                fs::create_dir(&folder).unwrap();
+                symlink("nothing", &copy).unwrap()
+            }),
+            ("a folder as copy", &|| fs::create_dir_all(&copy).unwrap()),
+            ("a parent that is closed", &|| {
+                let closed = Permissions::from_mode(0o500);
+                fs::set_permissions(home.0.parent().unwrap(), closed).unwrap()
+            }),
+        ];
+        for (name, obstacle) in obstacles {
+            clear();
+            obstacle();
+            let before = fs::metadata(&path).unwrap();
+            let result = home.on(&path);
+            let open = Permissions::from_mode(0o700);
+            fs::set_permissions(home.0.parent().unwrap(), open).unwrap();
+            assert_eq!(result, Err(Refusal::Copy), "{name}");
+            let after = fs::metadata(&path).unwrap();
+            assert_eq!(
+                (before.ino(), before.mtime_nsec(), before.mode()),
+                (after.ino(), after.mtime_nsec(), after.mode())
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), TEXT, "{name}");
+            assert_eq!(home.names(), ["settings.json"], "{name}");
+            let kept = fs::read_to_string(other.join("copy.json"));
+            assert_eq!(kept.unwrap(), "mine", "{name}");
+            assert_eq!(fs::read_dir(&other).unwrap().count(), 1, "{name}");
+        }
+        // A folder that is missing two levels up is not made.
+        clear();
+        let result = change(
+            &path,
+            &folder.join("more/copy.json"),
+            me(),
+            |_, _| Ok(()),
+            |text| connect(text, APP),
+        );
+        assert_eq!(result, Err(Refusal::Copy));
+        // The settings are the copy itself: it would replace what it protects.
+        fs::create_dir(&folder).unwrap();
+        fs::rename(&path, &copy).unwrap();
+        symlink(&copy, &path).unwrap();
+        assert_eq!(home.on(&path), Err(Refusal::Copy));
+        assert_eq!(home.copied().as_deref(), Some(TEXT));
     }
 }

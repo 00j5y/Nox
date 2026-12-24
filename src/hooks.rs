@@ -14,6 +14,8 @@ pub enum Refusal {
     Size,
     /// Missing rights, another owner, or not an ordinary file.
     Access,
+    /// Nothing changes before the file is safe elsewhere.
+    Copy,
     /// Somebody else wrote it at the same time.
     Changed,
 }
@@ -24,6 +26,7 @@ impl Refusal {
             Refusal::Shape => "The hooks of this file have another form. Nox left it as it was.",
             Refusal::Size => "This file is too large. Nox left it as it was.",
             Refusal::Access => "Nox has no right to change this file. Nothing was written.",
+            Refusal::Copy => "Nox could not keep a copy of this file. Nothing was written.",
             Refusal::Changed => "This file changed just now. Nothing was written, try again.",
         }
     }

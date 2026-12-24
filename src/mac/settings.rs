@@ -514,7 +514,8 @@ impl Delegate {
             _ => "",
         };
         if !note.is_empty() {
-            let frame = rect(LEFT + 16., top - 26., WIDTH - 32., 30.);
+            // Three lines at most, the last thing in the window.
+            let frame = rect(LEFT + 16., top - 44., WIDTH - 32., 48.);
             ui::prose(&v, note, frame, 11.);
         }
         win.setContentView(Some(&v));

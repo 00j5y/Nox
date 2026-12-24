@@ -116,17 +116,28 @@ impl Talk {
         match self {
             Talk::Rest => "Claude Code tells Nox when a task starts and ends. All on this Mac.",
             Talk::Ask => {
-                "First update Claude Code to 2.1.335 or later. An older one shows a warning, \
-                 or ignores the whole file. Disconnect removes only these hooks."
+                "Nox first copies this file to \
+                 ~/Library/Application Support/Nox/claude-settings-backup.json. \
+                 Update Claude Code to 2.1.335 or later before: an older one shows a warning, \
+                 or ignores the whole file."
             }
             Talk::Said(text) => text,
         }
     }
 }
+/// A place in the folder of the user.
+fn home(path: &str) -> Option<PathBuf> {
+    let home = std::env::home_dir().filter(|h| h.is_absolute())?;
+    Some(home.join(path))
+}
 /// The user settings of Claude Code. A place set in a terminal is not known here.
 fn file() -> Option<PathBuf> {
-    let home = std::env::home_dir().filter(|h| h.is_absolute())?;
-    Some(home.join(".claude/settings.json"))
+    home(".claude/settings.json")
+}
+/// What they held before the last change. Far from them: that folder can be
+/// shared, and they can hold secrets.
+fn copy() -> Option<PathBuf> {
+    home("Library/Application Support/Nox/claude-settings-backup.json")
 }
 /// Where this copy of Nox is, unless macOS runs it from a place it will forget.
 fn app() -> Option<String> {
@@ -166,10 +177,10 @@ pub(super) fn keep(old: &std::fs::File, new: &std::fs::File) -> std::io::Result<
     }
 }
 fn change(edit: impl FnOnce(&str) -> Result<String, hooks::Refusal>) -> Talk {
-    let Some(file) = file() else {
+    let (Some(file), Some(copy)) = (file(), copy()) else {
         return Talk::Said(hooks::Refusal::Access.text());
     };
-    match patch::change(&file, user(), keep, edit) {
+    match patch::change(&file, &copy, user(), keep, edit) {
         Ok(()) => Talk::Rest,
         Err(why) => Talk::Said(why.text()),
     }

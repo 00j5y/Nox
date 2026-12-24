@@ -74,7 +74,7 @@ fn identity(path: &Path) -> io::Result<(u64, u64)> {
     fs::symlink_metadata(path).map(|m| (m.dev(), m.ino()))
 }
 /// Makes the folder, or checks that the one found is ours and closed to others.
-fn own(folder: &Path, user: u32) -> io::Result<()> {
+pub(crate) fn own(folder: &Path, user: u32) -> io::Result<()> {
     match DirBuilder::new().mode(0o700).create(folder) {
         Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
         _ => {}
