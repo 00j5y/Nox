@@ -889,6 +889,13 @@ impl Delegate {
             }
             ("player", 0) | ("tour", 3) => self.open_show(),
             ("lock-player", 0) => self.session(true),
+            ("bubbles", 0) => {
+                // Three at once: a session in the notch, a stopwatch and music beside it.
+                let (mut deck, t) = (data.deck.borrow_mut(), controller::now());
+                deck.apply(Action::Start(25), t.saturating_sub(508_000));
+                deck.apply(Action::Select(Page::Watch), t);
+                deck.apply(Action::Main, t.saturating_sub(48_000));
+            }
             ("tour", 2) => other(),
             ("tour", 4) => {
                 if let Some(show) = data.show.borrow().clone() {

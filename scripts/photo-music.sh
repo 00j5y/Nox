@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI photos and a short film of the music views, with invented content.
+# CI photos and short films of the music views and the side bubbles, with invented content.
 # Usage: photo-music.sh <stage helper> <output directory>
 set -euo pipefail
 stage="$1"
@@ -42,6 +42,30 @@ close
 show lyrics player -Verses YES
 close
 show lock-player lock-player -LockPlayer YES
+close
+# Side bubbles: at rest, then a real click on each one, the music first.
+"$stage" leave
+show bubbles bubbles
+for spot in "music 128" "watch -126"; do
+  read -r name x <<< "$spot"
+  "$stage" click "$x" 12
+  sleep 1
+  screencapture -x "$out/bubble-$name.png"
+  "$stage" leave
+  sleep 2
+  screencapture -x "$out/bubble-$name-closed.png"
+done
+close
+screencapture -v -V 9 "$out/bubbles.mov" &
+film=$!
+sleep 1.5
+target/debug/nox --show=bubbles &
+pid=$!
+sleep 2.5
+"$stage" click 128 12
+sleep 1.5
+"$stage" leave
+wait "$film" || true
 close
 screencapture -v -V 21 "$out/tour.mov" &
 film=$!

@@ -807,7 +807,7 @@ impl Delegate {
                 self.ivars().ears.here.set(true);
                 self.ears_card(true, 3800);
             }
-            "music" | "player" | "lock-player" | "tour" => self.rehearse(name),
+            "music" | "player" | "lock-player" | "tour" | "bubbles" => self.rehearse(name),
             pane => self.preferences_at(pane.parse().unwrap_or(0)),
         }
     }
