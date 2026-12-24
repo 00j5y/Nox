@@ -24,7 +24,9 @@ case "click":
         usleep(60_000)
     }
 case "point":
-    for i in 0...10 { glide(mid + Double(args[2])! + 10 - Double(i), Double(args[3])!) }
+    let x: Double = mid + Double(args[2])!
+    let y: Double = Double(args[3])!
+    for i in 0...10 { glide(x + 10 - Double(i), y) }
 case "motion":
     print("reduce motion", NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
           "transparency", NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)

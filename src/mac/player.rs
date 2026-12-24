@@ -276,10 +276,6 @@ impl Show {
         sheet.setBorderColor(Some(&color("FFFFFF24").CGColor()));
         sheet.setBorderWidth(1.);
         let cover = Cover::new(&stage.art(), stage.radius(), true);
-        // Something to look at while the picture loads, or without one.
-        cover
-            .stand
-            .setBackgroundColor(Some(&color("FFFFFF14").CGColor()));
         cover.stand.setCornerRadius(stage.radius());
         column.addSublayer(&cover.stand);
         let chrome = layer(&host, all);
@@ -372,6 +368,9 @@ impl Show {
         } else {
             m.turn.get()
         };
+        // Something to look at while the picture loads, or without one.
+        let blank = image.is_none().then(|| color("FFFFFF14").CGColor());
+        self.cover.stand.setBackgroundColor(blank.as_deref());
         self.cover.show(image, turn);
         if image.is_some() {
             self.drawn.replace(Some(id));
@@ -862,10 +861,10 @@ impl Delegate {
             data.media.rehearse(path);
             data.deck.borrow_mut().track = Some(track);
         };
-        let other = || song("Paper Planets", "docs/assets/banner.png");
+        let other = || song("Paper Planets", "docs/assets/samples/tide.jpg");
         let step = data.smoke_stage.get();
         if step == 0 {
-            song("Violet Hours", "docs/assets/wallpaper.jpg");
+            song("Violet Hours", "docs/assets/samples/dusk.jpg");
             data.media
                 .words
                 .replace(Words::Found(nox::gallery::lyrics()));
@@ -886,7 +885,7 @@ impl Delegate {
                     show.lyrics.set(true)
                 }
             }
-            ("tour", 6) => song("Violet Hours", "docs/assets/wallpaper.jpg"),
+            ("tour", 6) => song("Violet Hours", "docs/assets/samples/dusk.jpg"),
             ("tour", 7) => self.close_show(),
             _ => {}
         }

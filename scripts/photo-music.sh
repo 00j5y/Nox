@@ -17,7 +17,9 @@ close() {
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
 }
+"$stage" wallpaper "$PWD/docs/assets/samples/desk.jpg"
 "$stage" leave
+sleep 2
 show music music
 "$stage" point 0 152
 sleep 1
