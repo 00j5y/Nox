@@ -1,8 +1,10 @@
 //! Synthetic fixtures for design checks. No system data.
 use crate::{
-    activity::{Action, Deck, Page, Track},
+    activity::{Action, Deck, Page, Repeat, Track},
+    lyrics::Lyrics,
     pods::Pods,
     scene::{Face, GLOW, Icon, MINT, PEACH, Stat},
+    stage::View,
     wing::{self, Wing},
 };
 /// Invented levels. No real device.
@@ -55,14 +57,46 @@ pub fn wings() -> Vec<(&'static str, Wing)> {
     add("Bientôt", &|d| {
         d.meeting = Some(("Design review".into(), 748_000))
     });
-    add("Volume", &|d| notice(d, "Volume", "Speakers", 0.68));
-    add("Muet", &|d| notice(d, "Muted", "Speakers", 0.));
     add("En charge", &|d| notice(d, "Power", "72% · Charging", 0.72));
     add("Chargé", &|d| notice(d, "Power", "100% · Plugged in", 1.));
     add("Sur batterie", &|d| {
         notice(d, "Power", "18% · Battery", 0.18)
     });
     list
+}
+/// Words written for Nox. No real song.
+pub fn lyrics() -> Lyrics {
+    Lyrics::lrc(
+        "[00:58]We left the city lights behind\n[01:04]With every window open wide\n\
+         [01:11]And violet hours on the line\n[01:18]The radio was keeping time\n\
+         [01:25]Hold on, the night is on our side\n[01:33]Hold on, the road is ours tonight\n\
+         [01:41]No map, no hurry, only sky\n[01:49]A thousand signals passing by\n\
+         [01:57]Hold on, the night is on our side",
+    )
+    .unwrap_or_default()
+}
+/// The track of every example, with an invented artist.
+pub fn track() -> Track {
+    Track {
+        name: "Violet Hours".into(),
+        artist: "Elio".into(),
+        app: "Music".into(),
+        playing: true,
+        duration: 228_000,
+        position: 86_000,
+        shuffle: true,
+        ..Track::default()
+    }
+}
+/// The full screen player, without and with lyrics.
+pub fn view(lyrics: bool) -> View {
+    View {
+        volume: Some(0.62),
+        lyrics,
+        date: "Wed 23 December".into(),
+        clock: "09:41".into(),
+        ..View::new(&track(), 0)
+    }
 }
 pub fn scenes() -> Vec<(&'static str, Face)> {
     let with = |mut f: Face, a: &str, b: &str| {
@@ -98,6 +132,19 @@ pub fn scenes() -> Vec<(&'static str, Face)> {
         ),
         Stat::battery(72, false),
     ];
+    let mut music = with(
+        Face::new(
+            Page::Music,
+            "Violet Hours",
+            "Elio",
+            86. / 228.,
+            ["Previous", "Pause", "Next"],
+            MINT,
+        ),
+        "1:26",
+        "-2:22",
+    );
+    music.modes = Some((true, Repeat::Off));
     let mut task = Face::new(
         Page::Home,
         "File transfer",
@@ -110,21 +157,7 @@ pub fn scenes() -> Vec<(&'static str, Face)> {
     task.icon = Icon::Transfer;
     vec![
         ("Accueil", home),
-        (
-            "Musique",
-            with(
-                Face::new(
-                    Page::Music,
-                    "Violet Hours",
-                    "Elio",
-                    86. / 228.,
-                    ["Previous", "Pause", "Next"],
-                    MINT,
-                ),
-                "01:26",
-                "03:48",
-            ),
-        ),
+        ("Musique", music),
         (
             "Concentration",
             with(
@@ -207,5 +240,7 @@ pub fn scenes() -> Vec<(&'static str, Face)> {
                 MINT,
             ),
         ),
+        ("Volume", Face::alert("Volume", "Speakers", 0.74)),
+        ("Muet", Face::alert("Muted", "Speakers", 0.)),
     ]
 }

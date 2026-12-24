@@ -34,6 +34,15 @@ pub enum Icon {
     Buds,
     Max,
     Case,
+    Shuffle,
+    Repeat,
+    /// Repeat a single track.
+    Once,
+    Close,
+    /// Lyrics.
+    Words,
+    /// A speaker without waves: the low end of a volume bar.
+    Quiet,
 }
 /// One drawing step, absolute coordinates. The native and web renderers share it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,6 +88,12 @@ impl Icon {
         Icon::Buds,
         Icon::Max,
         Icon::Case,
+        Icon::Shuffle,
+        Icon::Repeat,
+        Icon::Once,
+        Icon::Close,
+        Icon::Words,
+        Icon::Quiet,
     ];
     /// Solid shapes are filled. The others are stroked with round caps.
     pub fn solid(self) -> bool {
@@ -182,6 +197,20 @@ impl Icon {
             Icon::Max => {
                 "M5.6 12.4 L5.6 9.6 C5.6 5.8 8.4 3.4 12 3.4 C15.6 3.4 18.4 5.8 18.4 9.6 L18.4 12.4 M5.4 12.4 L5.8 12.4 Q8.2 12.4 8.2 14.8 L8.2 18.2 Q8.2 20.6 5.8 20.6 L5.4 20.6 Q3 20.6 3 18.2 L3 14.8 Q3 12.4 5.4 12.4 Z M18.2 12.4 L18.6 12.4 Q21 12.4 21 14.8 L21 18.2 Q21 20.6 18.6 20.6 L18.2 20.6 Q15.8 20.6 15.8 18.2 L15.8 14.8 Q15.8 12.4 18.2 12.4 Z"
             }
+            Icon::Shuffle => {
+                "M3 7 L6.5 7 C10.5 7 12.5 17 16.5 17 L21 17 M18 14 L21 17 L18 20 M3 17 L6.5 17 C7.9 17 9 16 9.9 14.6 M13.1 9.4 C14 8 15.1 7 16.5 7 L21 7 M18 4 L21 7 L18 10"
+            }
+            Icon::Repeat => {
+                "M4 11 L4 10 Q4 6.5 7.5 6.5 L20 6.5 M17 3.5 L20 6.5 L17 9.5 M20 13 L20 14 Q20 17.5 16.5 17.5 L4 17.5 M7 14.5 L4 17.5 L7 20.5"
+            }
+            Icon::Once => {
+                "M4 11 L4 10 Q4 6.5 7.5 6.5 L20 6.5 M17 3.5 L20 6.5 L17 9.5 M20 13 L20 14 Q20 17.5 16.5 17.5 L4 17.5 M7 14.5 L4 17.5 L7 20.5 M11 10.6 L12.5 9.8 L12.5 14.2"
+            }
+            Icon::Close => "M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5",
+            Icon::Words => {
+                "M6.5 4 L17.5 4 Q21 4 21 7.5 L21 13.5 Q21 17 17.5 17 L12.5 17 L8 20.8 L8 17 L6.5 17 Q3 17 3 13.5 L3 7.5 Q3 4 6.5 4 Z M8 8.7 L16 8.7 M8 12.4 L13 12.4"
+            }
+            Icon::Quiet => "M7 9.5 L10.5 9.5 L15 5.5 L15 18.5 L10.5 14.5 L7 14.5 Z",
             Icon::Case => {
                 "M8.2 5.6 L15.8 5.6 Q20.8 5.6 20.8 10.6 L20.8 13.8 Q20.8 18.8 15.8 18.8 L8.2 18.8 Q3.2 18.8 3.2 13.8 L3.2 10.6 Q3.2 5.6 8.2 5.6 Z M3.4 10.6 L20.6 10.6 M12 13.6 L12 13.8"
             }

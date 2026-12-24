@@ -1,19 +1,20 @@
 //! Shared drawing and hit geometry. Coordinates are points from the lower left.
 pub use crate::icon::Icon;
 use crate::{
-    activity::{Action, Page},
+    activity::{Action, Page, Repeat},
     pods::Pods,
 };
 pub const INK: &str = "FFFFFF";
-pub const DIM: &str = "A3A3AF";
+/// Colours with eight digits let the glass through.
+pub const DIM: &str = "FFFFFFA6";
 pub const GLOW: &str = "C6B2FF";
 pub const MINT: &str = "80EACA";
 pub const PEACH: &str = "FFB88C";
 /// Raised surfaces, then the empty part of a gauge.
-const TILE: &str = "18181E";
-const KEY: &str = "212128";
-pub(crate) const TRACK: &str = "2B2B34";
-pub(crate) const FAINT: &str = "7C7C88";
+const TILE: &str = "FFFFFF17";
+const KEY: &str = "FFFFFF21";
+pub(crate) const TRACK: &str = "FFFFFF2E";
+pub(crate) const FAINT: &str = "FFFFFF80";
 /// Text and icons over an accent.
 const NIGHT: &str = "14121C";
 pub const LANE: f64 = 152.;
@@ -27,6 +28,14 @@ pub const HERO: Box2 = Box2 {
     w: 56.,
     h: 56.,
 };
+/// Album cover of the music card, above its timeline.
+pub const COVER: Box2 = Box2 {
+    x: EDGE,
+    y: 67.,
+    w: 48.,
+    h: 48.,
+};
+pub const COVER_RADIUS: f64 = 12.;
 const COLUMN: f64 = 96.;
 
 /// Darker companion of an accent, for gradients.
@@ -101,10 +110,12 @@ pub struct Face {
     pub icon: Icon,
     /// Gauges of the system card. Home shows the first one as a ring.
     pub stats: Vec<Stat>,
-    /// Two short lines: month and day, elapsed and total, caption and hour.
+    /// Two short lines: month and day, elapsed and left, caption and hour.
     pub pair: Option<(String, String)>,
     /// A one-off activity takes the place of the clock on Home.
     pub task: bool,
+    /// Shuffle and repeat, only while a track is loaded.
+    pub modes: Option<(bool, Repeat)>,
 }
 impl Face {
     pub fn new(
@@ -127,12 +138,14 @@ impl Face {
             stats: Vec::new(),
             pair: None,
             task: false,
+            modes: None,
         }
     }
     /// A short alert below the notch, with an icon and a level when it has one.
     pub fn alert(title: &str, detail: &str, ratio: f64) -> Self {
         let (icon, color) = match title {
-            "Volume" | "Output active" => (Icon::Speaker, MINT),
+            "Volume" => (Icon::Speaker, INK),
+            "Output active" => (Icon::Speaker, MINT),
             "Muted" => (Icon::Mute, PEACH),
             "Audio output" | "Bluetooth audio available" | "Bluetooth audio removed" => {
                 (Icon::Headphones, MINT)
@@ -176,8 +189,13 @@ impl Face {
                 _ => false,
             }
     }
-    fn seekable(&self, width: f64) -> bool {
-        self.page == Page::Music && self.pair.is_some() && width >= 300.
+    /// The whole alert is one thick bar, with its icon and number inside.
+    fn volume(&self) -> bool {
+        self.banner && matches!(self.title.as_str(), "Volume" | "Muted")
+    }
+    /// A track is loaded: five controls, a timeline and the way to the player.
+    pub fn live(&self) -> bool {
+        self.page == Page::Music && self.modes.is_some() && !self.banner
     }
     fn presets(&self, width: f64) -> bool {
         self.page == Page::Focus && self.buttons[1] == "Start" && width >= 350.
@@ -191,7 +209,7 @@ pub struct Box2 {
     pub h: f64,
 }
 impl Box2 {
-    fn contains(&self, x: f64, y: f64) -> bool {
+    pub(crate) fn contains(&self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
 }
@@ -321,12 +339,23 @@ fn preset(width: f64, i: usize) -> Box2 {
     }
 }
 fn timeline(width: f64) -> Box2 {
-    let x = COLUMN + 42.;
+    let x = EDGE + 42.;
     Box2 {
         x,
-        y: 65.5,
-        w: width - EDGE - 42. - x,
-        h: 4.,
+        y: 52.,
+        w: width - 2. * x,
+        h: 6.,
+    }
+}
+/// Hit area and hover light of one playback control.
+fn knob(width: f64, i: usize) -> Box2 {
+    let step = ((width - 2. * EDGE) / 5.).min(58.);
+    let w = step.min(36.);
+    Box2 {
+        x: width / 2. + (i as f64 - 2.) * step - w / 2.,
+        y: 8.,
+        w,
+        h: 36.,
     }
 }
 fn tab_icon(page: Page) -> Icon {
@@ -406,12 +435,23 @@ pub fn hit(width: f64, face: &Face, x: f64, y: f64) -> Option<Action> {
     {
         return Some(Action::Start([15, 25, 50][i]));
     }
-    if y >= 54. {
+    if face.live() {
         let bar = timeline(width);
-        if face.seekable(width) && y < 78. && x >= bar.x - 6. && x < bar.x + bar.w + 6. {
-            let part = ((x - bar.x) / bar.w).clamp(0., 1.);
-            return Some(Action::Seek((part * 100.).round() as u8));
+        if y >= 64. {
+            return Some(Action::Player);
         }
+        if y >= 46. {
+            return face
+                .pair
+                .as_ref()
+                .and_then(|_| slide(&bar, x))
+                .map(Action::Seek);
+        }
+        return (0..5)
+            .find(|i| knob(width, *i).contains(x, y))
+            .map(|i| TRANSPORT[i]);
+    }
+    if y >= 54. {
         return Some(Action::Cycle);
     }
     [Action::Prev, Action::Main, Action::Next]
@@ -419,6 +459,28 @@ pub fn hit(width: f64, face: &Face, x: f64, y: f64) -> Option<Action> {
         .enumerate()
         .find(|(i, _)| button(width, *i).contains(x, y))
         .map(|(_, a)| a)
+}
+
+/// Percentage pointed at on a horizontal bar, with a little slack at both ends.
+pub(crate) fn slide(bar: &Box2, x: f64) -> Option<u8> {
+    let near = x >= bar.x - 8. && x < bar.x + bar.w + 8.;
+    near.then(|| (((x - bar.x) / bar.w).clamp(0., 1.) * 100.).round() as u8)
+}
+/// Control under the pointer, for the hover light.
+pub fn hover(width: f64, face: &Face, x: f64, y: f64) -> Option<Box2> {
+    if width < 240. || face.banner {
+        return None;
+    }
+    let tabs = (0..Page::ALL.len()).map(|i| tab(width, i));
+    let row: Vec<_> = if face.live() {
+        (0..5).map(|i| knob(width, i)).collect()
+    } else {
+        (0..3).map(|i| button(width, i)).collect()
+    };
+    let presets = (0..3)
+        .map(|i| preset(width, i))
+        .filter(|_| face.presets(width));
+    tabs.chain(row).chain(presets).find(|b| b.contains(x, y))
 }
 
 /// Nodes before this index belong to the header and stay still between cards.
@@ -494,8 +556,10 @@ pub fn draw(width: f64, face: &Face) -> Vec<Node> {
         }
         Page::System => stats(&mut n, width, face),
     }
-    let bare = face.buttons == ["Previous", "Pause", "Next"]
-        || face.buttons == ["Previous", "Play", "Next"];
+    if face.live() {
+        knobs(&mut n, width, face);
+        return n;
+    }
     for (i, title) in face.buttons.iter().enumerate() {
         let b = button(width, i);
         let main = i == 1;
@@ -506,7 +570,6 @@ pub fn draw(width: f64, face: &Face) -> Vec<Node> {
         });
         let ink = if main { NIGHT } else { INK };
         let (glyph, title) = control(title);
-        let title = if bare { "" } else { title };
         let side = if title.is_empty() { 18. } else { 14. };
         let used = advance(title, 12.);
         let gap = if title.is_empty() { 0. } else { 5. };
@@ -538,7 +601,49 @@ pub fn draw(width: f64, face: &Face) -> Vec<Node> {
     }
     n
 }
+/// One thick bar. The icon and the number stay readable over both parts.
+fn loudness(n: &mut Vec<Node>, width: f64, face: &Face) {
+    let b = Box2 {
+        x: EDGE,
+        y: LANE - HUD + 20.,
+        w: width - 2. * EDGE,
+        h: 36.,
+    };
+    let muted = face.icon == Icon::Mute;
+    let ratio = if muted { 0. } else { face.ratio };
+    // The end of the bar is round: it never gets narrower than its height.
+    let fill = b.h + (b.w - b.h) * ratio;
+    let radius = Paint::Pill(b.h / 2.);
+    n.push(shape(b.x, b.y, b.w, b.h, radius, TRACK));
+    let tint = if muted { TRACK } else { INK };
+    n.push(shape(b.x, b.y, fill, b.h, Paint::Level, tint));
+    let ink = if muted { INK } else { NIGHT };
+    n.push(icon(
+        b.x + b.h / 2. + 1.,
+        b.y + b.h / 2.,
+        19.,
+        face.icon,
+        ink,
+    ));
+    let value = if muted {
+        "Muted".to_string()
+    } else {
+        format!("{:.0}", face.ratio * 100.)
+    };
+    let over = fill > b.w - 14.;
+    n.push(text(
+        b.x + b.w - 74.,
+        b.y + 7.,
+        60.,
+        &value,
+        Font(16., Align::Right, Type::Digits),
+        if over { NIGHT } else { INK },
+    ));
+}
 fn alert(n: &mut Vec<Node>, width: f64, face: &Face) {
+    if face.volume() {
+        return loudness(n, width, face);
+    }
     let c = face.color;
     let level = face.level();
     let y = LANE - if level { 50. } else { 58. };
@@ -737,57 +842,83 @@ fn dial(n: &mut Vec<Node>, width: f64, face: &Face) {
 }
 fn player(n: &mut Vec<Node>, width: f64, face: &Face) {
     let c = face.color;
-    n.push(shape(
-        HERO.x,
-        HERO.y,
-        HERO.w,
-        HERO.h,
-        Paint::Blend(13., "0F2622"),
-        "235A4D",
-    ));
-    let (cx, cy) = (HERO.x + HERO.w / 2., HERO.y + HERO.h / 2.);
-    if face.pair.is_some() {
-        for (i, h) in [12., 24., 32., 18., 10.].into_iter().enumerate() {
-            let x = cx - 16. + i as f64 * 7.;
-            let wave = Paint::Wave(face.buttons[1] == "Pause");
-            n.push(shape(x, cy - h / 2., 4., h, wave, c));
-        }
-    } else {
-        n.push(icon(cx, cy, 26., Icon::Note, c));
-    }
-    let w = width - EDGE - COLUMN;
-    let seek = face.seekable(width);
-    let dy = if seek { 0. } else { -8. };
+    let live = face.live();
+    let b = if live { COVER } else { HERO };
+    let blend = Paint::Blend(COVER_RADIUS, "0F2622");
+    n.push(shape(b.x, b.y, b.w, b.h, blend, "235A4D"));
+    let (cx, cy) = (b.x + b.w / 2., b.y + b.h / 2.);
+    n.push(icon(cx, cy, 24., Icon::Note, c));
+    let x = b.x + b.w + 14.;
+    let w = width - EDGE - x - if live { 38. } else { 0. };
+    let y = if live { 91. } else { 87. };
+    n.push(text(x, y, w, &face.title, left(16., Type::Strong), INK));
     n.push(text(
-        COLUMN,
-        95. + dy,
-        w,
-        &face.title,
-        left(17., Type::Strong),
-        INK,
-    ));
-    n.push(text(
-        COLUMN,
-        78. + dy,
+        x,
+        y - 17.,
         w,
         &face.detail,
         left(12.5, Type::Body),
         DIM,
     ));
-    if seek && let Some((at, end)) = &face.pair {
+    if !live {
+        return;
+    }
+    // Small bars at the end of the title. The app gives them a cover colour.
+    let playing = face.buttons[1] == "Pause";
+    for (i, h) in [8., 15., 20., 12., 7.].into_iter().enumerate() {
+        let x = width - EDGE - 25. + i as f64 * 5.5;
+        n.push(shape(x, cy - h / 2., 3., h, Paint::Wave(playing), c));
+    }
+    if let Some((at, left_over)) = &face.pair {
         let b = timeline(width);
-        n.push(text(COLUMN, 59.5, 40., at, left(11., Type::Digits), DIM));
-        n.push(text(
-            width - EDGE - 40.,
-            59.5,
-            40.,
-            end,
-            Font(11., Align::Right, Type::Digits),
-            DIM,
-        ));
-        gauge(n, b.x, b.y, b.w, b.h, face.ratio, c);
+        let y = b.y + b.h / 2. - 8.;
+        let start = left(11., Type::Digits);
+        n.push(text(EDGE, y, 40., at, start, DIM));
+        let end = Font(11., Align::Right, Type::Digits);
+        n.push(text(width - EDGE - 40., y, 40., left_over, end, DIM));
+        gauge(n, b.x, b.y, b.w, b.h, face.ratio, INK);
     }
 }
+/// Shuffle, previous, main, next and repeat, bare on the panel.
+fn knobs(n: &mut Vec<Node>, width: f64, face: &Face) {
+    let Some((shuffle, repeat)) = face.modes else {
+        return;
+    };
+    let row = transport(face.buttons[1] == "Pause", shuffle, repeat, face.color);
+    for (i, (glyph, side, tint)) in row.into_iter().enumerate() {
+        let b = knob(width, i);
+        n.push(icon(b.x + b.w / 2., b.y + b.h / 2., side, glyph, tint));
+    }
+}
+/// Icon, size and colour of the five playback controls.
+pub(crate) fn transport(
+    playing: bool,
+    shuffle: bool,
+    repeat: Repeat,
+    accent: &'static str,
+) -> [(Icon, f64, &'static str); 5] {
+    let mode = |on| if on { accent } else { DIM };
+    let main = if playing { Icon::Pause } else { Icon::Play };
+    let again = if repeat == Repeat::One {
+        Icon::Once
+    } else {
+        Icon::Repeat
+    };
+    [
+        (Icon::Shuffle, 17., mode(shuffle)),
+        (Icon::Back, 23., INK),
+        (main, 28., INK),
+        (Icon::Forward, 23., INK),
+        (again, 17., mode(repeat != Repeat::Off)),
+    ]
+}
+pub(crate) const TRANSPORT: [Action; 5] = [
+    Action::Shuffle,
+    Action::Prev,
+    Action::Main,
+    Action::Next,
+    Action::Repeat,
+];
 fn event(n: &mut Vec<Node>, width: f64, face: &Face) {
     let c = face.color;
     n.push(shape(
@@ -921,28 +1052,48 @@ mod tests {
             ["Previous", "Pause", "Next"],
             MINT,
         );
-        f.pair = Some(("00:01".into(), "03:00".into()));
+        f.pair = Some(("0:01".into(), "-2:59".into()));
+        f.modes = Some((true, Repeat::One));
         f
     }
     #[test]
     fn hitboxes_follow_drawing() {
         for width in [260., 320., 368., 410.] {
             let f = playing();
+            let nodes = draw(width, &f);
+            for (i, act) in TRANSPORT.into_iter().enumerate() {
+                let b = knob(width, i);
+                let (x, y) = (b.x + b.w / 2., b.y + b.h / 2.);
+                assert_eq!(hit(width, &f, x, y), Some(act));
+                assert_eq!(hover(width, &f, x, y), Some(b));
+                let drawn = |n: &Node| {
+                    let c = &n.frame;
+                    let near = (c.x + c.w / 2. - x).abs() < 0.01;
+                    near && matches!(n.paint, Paint::Icon(_)) && c.y < 46.
+                };
+                assert_eq!(nodes.iter().filter(|n| drawn(n)).count(), 1);
+            }
+            let quiet = Face {
+                modes: None,
+                ..f.clone()
+            };
             for (i, act) in [Action::Prev, Action::Main, Action::Next]
                 .into_iter()
                 .enumerate()
             {
                 let b = button(width, i);
-                assert_eq!(hit(width, &f, b.x + b.w / 2., b.y + 3.), Some(act));
+                let (x, y) = (b.x + b.w / 2., b.y + 3.);
+                assert_eq!(hit(width, &quiet, x, y), Some(act));
+                assert_eq!(hover(width, &quiet, x, y), Some(b));
             }
             let b = timeline(width);
             let middle = hit(width, &f, b.x + b.w / 2., b.y + 2.);
             let drawn = draw(width, &f).iter().any(|n| n.frame == b);
-            assert_eq!(middle == Some(Action::Seek(50)), drawn);
-            assert_eq!(drawn, width >= 300.);
-            assert_eq!(hit(width, &f, width / 2., 100.), Some(Action::Cycle));
+            assert_eq!(middle, Some(Action::Seek(50)));
+            assert!(drawn);
+            assert_eq!(hit(width, &f, width / 2., 100.), Some(Action::Player));
             let other = blank(Page::Home);
-            let y = b.y + 2.;
+            let y = 60.;
             assert_eq!(hit(width, &other, width / 2., y), Some(Action::Cycle));
             assert_eq!(hit(width, &f, width / 2., LANE + 1.), None);
             assert_eq!(hit(width, &f, 1., 85.), None);
@@ -1025,7 +1176,7 @@ mod tests {
     #[test]
     fn alerts_show_a_level_only_for_quantities() {
         assert!(Face::alert("Volume", "Speakers", 0.4).level());
-        assert!(!Face::alert("Muted", "Speakers", 0.).level());
+        assert!(Face::alert("Muted", "Speakers", 0.).volume());
         assert!(!Face::alert("Time’s up", "", 1.).level());
         assert!(!Face::alert("Drop on File Shelf", "", 1.).level());
         assert_eq!(Face::alert("Music", "", 0.).icon, Icon::Note);

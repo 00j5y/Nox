@@ -3,7 +3,7 @@
 *{box-sizing:border-box}body{margin:0 auto;background:#0b0b10;color:#f5f4fb;font-family:-apple-system,BlinkMacSystemFont,"Liberation Sans",sans-serif;max-width:1120px;padding:34px 32px 28px;-webkit-font-smoothing:antialiased}
 header,footer,span{display:flex;align-items:center;justify-content:space-between}header{margin:0 0 23px}h1{font-size:38px;letter-spacing:-1.6px;line-height:1;margin:0;font-weight:600;display:flex;align-items:center;gap:12px}h1 svg{width:37px}header aside{font-size:12px;line-height:1.55;text-align:right;color:#b9b5c8}aside b{color:#d2c8f8;letter-spacing:.1em;font-size:10px;text-transform:uppercase}
 main,.wings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 24px}button{border:0;cursor:pointer;display:flex;flex-direction:column-reverse;gap:11px;width:100%;padding:0;background:transparent;color:inherit;text-align:left;font:inherit;touch-action:manipulation}button:focus-visible{outline:2px solid #c6b2ff;outline-offset:5px;border-radius:20px}span{font-size:15px;justify-content:start;padding-left:4px;gap:11px}small{font-variant-numeric:tabular-nums;color:#a49abb;font-size:11px}
-h2~h2{margin-top:36px}.wings{grid-template-columns:repeat(3,minmax(0,1fr))}
+h2~h2{margin-top:36px}.full{border-radius:19px;overflow:hidden;margin-bottom:22px}.full svg{display:block;width:100%}.wings{grid-template-columns:repeat(3,minmax(0,1fr))}
 .wall{position:relative;overflow:hidden;border-radius:19px;width:100%;background:radial-gradient(ellipse at 30% 135%,var(--a) 0%,transparent 68%),radial-gradient(ellipse at 93% 20%,var(--b),transparent 74%),linear-gradient(130deg,var(--c),#181629)}
 .w0{--a:#f7b19c;--b:#c8afff;--c:#7968da}.w1{--a:#158a91;--b:#a5edd2;--c:#345c97}.w2{--a:#8175fb;--b:#ffbfd6;--c:#a864ae}.w3{--a:#dd5f6b;--b:#ffc491;--c:#763885}
 .wall:before,.wall:after{content:"";position:absolute;inset:40% -55% -160% -15%;border-radius:50%;background:linear-gradient(170deg,#fff3,transparent 20%,#05062770);transform:rotate(-18deg);box-shadow:0 -4px 24px #fff2,inset 0 2px 6px #fff4}
@@ -23,6 +23,7 @@ h2{font-size:21px;letter-spacing:-.4px;margin:0 0 16px}
 <header><h1><img alt="" width="36" height="36" src="<!--orb-->">Nox</h1><aside><b>Aperçu du design</b><br>Démo hors ligne</aside></header>
 <section aria-label="Simulateur"><div id="stage" class="wall"></div><nav aria-label="Choisir une carte"></nav><p id="note" aria-live="polite"></p></section>
 <h2>Les cartes</h2><main><!--cards--></main>
+<h2 id="lecteur">Le lecteur plein écran</h2><!--full-->
 <h2 id="ailes">L’encoche au repos</h2><div class="wings"><!--wings--></div>
 <footer><div><b>Less memory. More magic.</b><br>Scènes Rust illustrées avec des données fictives. Animation indicative, sans mesure macOS.</div></footer>
 <script>for(const el of document.querySelectorAll("main button,.wings button"))el.onclick=()=>{el.classList.remove("play");void el.offsetWidth;el.classList.add("play")};</script>

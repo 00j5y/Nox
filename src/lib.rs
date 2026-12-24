@@ -3,8 +3,10 @@
 pub mod activity;
 pub mod files;
 pub mod icon;
+pub mod lyrics;
 pub mod pods;
 pub mod scene;
+pub mod stage;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size {
     pub w: f64,

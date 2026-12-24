@@ -1,12 +1,13 @@
 //! Static layer tree. Core Animation owns interpolation, including the intro.
 //! No display link, frame callback or window-sized captured textures.
 use super::*;
+use cover::{Cover, Turn};
 use nox::icon::{Icon, Step};
 use nox::scene::{self, Align, Face, Node, Paint, Type};
 use nox::wing::{self, Mark, Wing};
-struct Tile {
+pub(super) struct Tile {
     node: Node,
-    layer: Retained<CALayer>,
+    pub(super) layer: Retained<CALayer>,
 }
 
 impl Tile {
@@ -116,14 +117,29 @@ fn level(layer: &CALayer, b: &scene::Box2) {
 use objc2_core_graphics::{CGMutablePath as Path, CGPath};
 use std::ptr::null;
 
+/// The desktop behind an open notch, cut to the same outline.
+struct Pane {
+    host: Retained<NSView>,
+    glass: Retained<NSView>,
+    mask: Retained<CAShapeLayer>,
+}
+
 pub(super) struct Surface {
     layout: Layout,
     body: Retained<CALayer>,
+    /// Black at the camera, then clearer towards the bottom.
+    veil: Retained<CAGradientLayer>,
+    pane: Option<Pane>,
+    /// Light under the pointer.
+    glow: Retained<CALayer>,
+    lit: RefCell<Option<scene::Box2>>,
+    face: RefCell<Option<Face>>,
+    tint: Cell<Option<[f64; 3]>>,
     mask: Retained<CAShapeLayer>,
     lockup: Retained<CALayer>,
     orb: Retained<CALayer>,
     card: Retained<CALayer>,
-    art: Retained<CALayer>,
+    art: Cover,
     tiles: RefCell<Vec<Tile>>,
     scale: f64,
     refresh: f32,
@@ -137,10 +153,10 @@ pub(super) struct Surface {
     page: Cell<Option<usize>>,
 }
 
-fn frame(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+pub(super) fn frame(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
-fn rect_of(b: &scene::Box2) -> NSRect {
+pub(super) fn rect_of(b: &scene::Box2) -> NSRect {
     frame(b.x, b.y, b.w, b.h)
 }
 
@@ -209,7 +225,7 @@ fn mark() -> Retained<CALayer> {
 }
 
 /// System faces only. Digits are rounded and all share the same width.
-fn typeface(size: f64, kind: Type) -> Retained<NSFont> {
+pub(super) fn typeface(size: f64, kind: Type) -> Retained<NSFont> {
     // SAFETY: weights and designs are constants of the system frameworks.
     unsafe {
         match kind {
@@ -227,7 +243,7 @@ fn typeface(size: f64, kind: Type) -> Retained<NSFont> {
     }
 }
 
-fn label(
+pub(super) fn label(
     value: &NSString,
     scale: f64,
     size: f64,
@@ -341,7 +357,7 @@ fn ring(b: &scene::Box2, ratio: f64, stroke: f64, tint: &str) -> Retained<CAShap
 }
 
 /// The system draws gradients on the GPU, without a bitmap per layer.
-fn gradient(from: &NSColor, to: &NSColor, radial: bool) -> Retained<CAGradientLayer> {
+pub(super) fn gradient(from: &NSColor, to: &NSColor, radial: bool) -> Retained<CAGradientLayer> {
     let layer = CAGradientLayer::layer();
     let (from, to) = (from.CGColor(), to.CGColor());
     let colors: [&AnyObject; 2] = [(*from).as_ref(), (*to).as_ref()];
@@ -359,7 +375,7 @@ fn gradient(from: &NSColor, to: &NSColor, radial: bool) -> Retained<CAGradientLa
     layer
 }
 
-fn spring(key: &NSString) -> Retained<CASpringAnimation> {
+pub(super) fn spring(key: &NSString) -> Retained<CASpringAnimation> {
     let a = CASpringAnimation::animationWithKeyPath(Some(key));
     a.setMass(1.);
     a.setStiffness(340.);
@@ -372,7 +388,7 @@ fn spring(key: &NSString) -> Retained<CASpringAnimation> {
     a
 }
 
-fn number_animation(layer: &CALayer, key: &NSString, from: f64, to: f64, duration: f64) {
+pub(super) fn number_animation(layer: &CALayer, key: &NSString, from: f64, to: f64, duration: f64) {
     let a = CABasicAnimation::animationWithKeyPath(Some(key));
     // SAFETY: used only for scalar properties and their key paths.
     unsafe {
@@ -400,10 +416,18 @@ impl Surface {
         mask.setFrame(frame(0., 0., open.w, open.h));
         mask.setContentsScale(scale);
         outline(&mask, open, layout.closed);
-        body.setBackgroundColor(Some(&NSColor::blackColor().CGColor()));
         // SAFETY: mask belongs only to body, never added as a sublayer.
         unsafe { body.setMask(Some(&mask)) };
         host.addSublayer(&body);
+        let veil = CAGradientLayer::layer();
+        veil.setStartPoint(NSPoint::new(0.5, 1.));
+        veil.setEndPoint(NSPoint::new(0.5, 0.));
+        body.addSublayer(&veil);
+        let pane = view
+            .window()
+            .and(unsafe { view.superview() })
+            .filter(|_| glass::allowed())
+            .map(|parent| Pane::new(view, &parent, layout, scale));
         let lockup = CALayer::layer();
         let compact = open.w < 232.;
         let w = if compact { 96. } else { 200. };
@@ -438,12 +462,13 @@ impl Surface {
         let card = CALayer::layer();
         card.setFrame(frame(0., 0., open.w, scene::LANE));
         body.addSublayer(&card);
-        let art = CALayer::layer();
-        art.setFrame(rect_of(&scene::HERO));
-        art.setCornerRadius(13.);
-        art.setMasksToBounds(true);
-        art.setZPosition(1.);
-        card.addSublayer(&art);
+        let art = Cover::new(&scene::COVER, scene::COVER_RADIUS, false);
+        card.addSublayer(&art.stand);
+        let glow = CALayer::layer();
+        glow.setZPosition(2.);
+        glow.setOpacity(0.);
+        glow.setBackgroundColor(Some(&color("FFFFFF26").CGColor()));
+        card.addSublayer(&glow);
         let beside = CALayer::layer();
         beside.setOpacity(0.);
         body.addSublayer(&beside);
@@ -471,10 +496,17 @@ impl Surface {
             page: Cell::new(None),
             layout,
             body,
+            veil,
+            pane,
+            glow,
+            lit: RefCell::new(None),
+            face: RefCell::new(None),
+            tint: Cell::new(None),
             mask,
             lockup,
             orb,
         };
+        s.shade();
         s.place(layout.closed);
         CATransaction::commit();
         s
@@ -491,7 +523,54 @@ impl Surface {
     }
     /// Alerts use a shorter panel. Returns whether the outline must follow.
     pub(super) fn shorten(&self, short: bool) -> bool {
-        self.short.replace(short) != short
+        let changed = self.short.replace(short) != short;
+        if changed {
+            CATransaction::begin();
+            CATransaction::setDisableActions(true);
+            self.shade();
+            CATransaction::commit();
+        }
+        changed
+    }
+    /// The gradient ends at the lower edge of what is open.
+    fn shade(&self) {
+        let (open, full) = (self.layout.open, self.full());
+        let camera = (self.layout.closed.h / full.h).min(1.);
+        self.veil
+            .setFrame(frame(0., open.h - full.h, open.w, full.h));
+        let clear = self.pane.is_some();
+        let steps = [1., 0.95, 0.82, 0.62, 0.44, 0.34];
+        let alpha = |i: usize| if clear { steps[i] } else { 1. };
+        let mut colors = vec![NSColor::blackColor().CGColor()];
+        let mut stops = vec![NSNumber::numberWithDouble(0.)];
+        for i in 0..steps.len() {
+            let at = camera + (1. - camera) * i as f64 / (steps.len() - 1) as f64;
+            stops.push(NSNumber::numberWithDouble(at));
+            let black = NSColor::blackColor().colorWithAlphaComponent(alpha(i));
+            colors.push(black.CGColor());
+        }
+        let colors: Vec<&AnyObject> = colors.iter().map(|c| (**c).as_ref()).collect();
+        // SAFETY: the array holds CGColor objects, as documented for this property.
+        unsafe { self.veil.setColors(Some(&NSArray::from_slice(&colors))) };
+        self.veil
+            .setLocations(Some(&NSArray::from_retained_slice(&stops)));
+        if let Some(pane) = &self.pane {
+            // The lip at the top of the outline stays outside.
+            pane.glass
+                .setFrame(frame(7., open.h - full.h, open.w - 14., full.h));
+        }
+    }
+    /// Light behind the control under the pointer.
+    pub(super) fn hover(&self, point: Option<(f64, f64)>, reduced: bool) {
+        let spot = point.and_then(|(x, y)| {
+            let face = self.face.borrow();
+            scene::hover(self.layout.open.w, face.as_ref()?, x, y)
+        });
+        let old = self.lit.replace(spot.clone());
+        if old == spot {
+            return;
+        }
+        light(&self.glow, old.as_ref(), spot.as_ref(), reduced);
     }
     pub(super) fn is_short(&self) -> bool {
         self.short.get()
@@ -551,18 +630,19 @@ impl Surface {
         for (i, node) in wing.draw(self.layout.closed).into_iter().enumerate() {
             if let Some(tile) = tiles.get_mut(i) {
                 if !tile.update(&node, reduced) {
-                    let layer = self.build(&node, i, reduced);
+                    let layer = build(&node, i, reduced, self.scale);
                     // SAFETY: every mark stays a direct child of beside.
                     unsafe { self.beside.replaceSublayer_with(&tile.layer, &layer) };
                     tile.layer = layer;
                 }
                 tile.node = node;
             } else {
-                let layer = self.build(&node, i, reduced);
+                let layer = build(&node, i, reduced, self.scale);
                 self.beside.addSublayer(&layer);
                 tiles.push(Tile { node, layer })
             }
         }
+        dye(&tiles, media.accent());
         if reduced || quiet {
             return changed;
         }
@@ -614,6 +694,9 @@ impl Surface {
     }
     /// Frees hidden content once every movement is over.
     pub(super) fn rested(&self) {
+        if let Some(pane) = &self.pane {
+            pane.host.setHidden(true)
+        }
         if !self.awake.get() {
             // SAFETY: an empty layer needs no content.
             unsafe { self.sleeve.setContents(None) };
@@ -623,28 +706,54 @@ impl Surface {
         }
     }
     pub(super) fn cover(&self, face: &Face, m: &media::Transport, reduced: bool) {
-        if face.page != Page::Music || self.layout.open.w < 300. {
+        if face.page != Page::Music || self.layout.open.w < 240. {
             return;
         }
-        let image = m.cover.borrow();
-        let image = image.as_deref().map(|img| img.as_ref() as &AnyObject);
-        if unsafe { self.art.contents() }
-            .as_deref()
-            .map(std::ptr::from_ref)
-            == image.map(std::ptr::from_ref)
-        {
-            return;
-        }
-        // SAFETY: only a retained CGImage is used as layer content.
-        unsafe { self.art.setContents(image) }
-        if !reduced && image.is_some() {
-            number_animation(&self.art, ns_string!("opacity"), 0., 1., 0.22)
+        self.tint.set(m.accent());
+        // A card that opens takes the picture as it is.
+        let still = reduced || self.page.get().is_none();
+        let turn = if still { Turn::Still } else { m.turn.get() };
+        self.art.show(m.cover.borrow().as_deref(), turn)
+    }
+    /// The small cover beside the camera grows into the one of the card.
+    fn grow(&self) {
+        let from = {
+            let wing = self.wing.borrow();
+            let Some(wing) = wing.as_ref().filter(|w| w.mark == Mark::Cover) else {
+                return;
+            };
+            let b = wing::cover(self.layout.closed);
+            let open = self.layout.open;
+            let w = self.layout.closed.w + 2. * wing.side();
+            scene::Box2 {
+                x: (open.w - w) / 2. + b.x,
+                y: open.h - self.layout.closed.h + b.y,
+                ..b
+            }
+        };
+        let to = &scene::COVER;
+        let pairs = [
+            (
+                ns_string!("transform.translation.x"),
+                from.x + from.w / 2. - to.x - to.w / 2.,
+                0.,
+            ),
+            (
+                ns_string!("transform.translation.y"),
+                from.y + from.h / 2. - to.y - to.h / 2.,
+                0.,
+            ),
+            (ns_string!("transform.scale"), from.w / to.w, 1.),
+        ];
+        for (key, from, to) in pairs {
+            spring_animation(&self.art.stand, key, from, to)
         }
     }
     pub(super) fn paint(&self, face: Option<&Face>, reduced: bool) {
         if face.is_none_or(|f| f.banner || f.page != Page::Music) {
-            unsafe { self.art.setContents(None) }
+            self.art.clear()
         }
+        self.face.replace(face.cloned());
         let Some(face) = face else {
             self.card.setHidden(true);
             self.page.set(None);
@@ -664,11 +773,7 @@ impl Surface {
         };
         self.card.setOpacity(1.);
         let mut tiles = self.tiles.borrow_mut();
-        let mut nodes = scene::draw(self.layout.open.w, face);
-        // Keep no hidden repeating animations beneath a cover.
-        if face.page == Page::Music && unsafe { self.art.contents() }.is_some() {
-            nodes.retain(|n| !matches!(n.paint, Paint::Wave(_)));
-        }
+        let nodes = scene::draw(self.layout.open.w, face);
         // Alerts, then one place per page. A new card enters from its own side.
         let place = if face.banner {
             0
@@ -704,7 +809,7 @@ impl Surface {
                     continue;
                 }
             }
-            let layer = self.build(&node, i, reduced);
+            let layer = build(&node, i, reduced, self.scale);
             if i < tiles.len() {
                 // SAFETY: every tile remains a direct child of card until removed.
                 // Keep backgrounds behind reused foreground layers across pages.
@@ -715,8 +820,17 @@ impl Surface {
                 tiles.push(Tile { node, layer })
             }
         }
+        dye(&tiles, self.tint.get());
+        if refresh {
+            // The control under the pointer is another one now.
+            self.lit.take();
+            self.glow.setOpacity(0.);
+        }
         if reduced {
             return;
+        }
+        if old.is_none() && face.live() {
+            self.grow()
         }
         if old.is_none() || reversing {
             number_animation(&self.card, ns_string!("opacity"), prior, 1., 0.19)
@@ -750,101 +864,201 @@ impl Surface {
             }
         }
         if key.isEqualToString(ns_string!("transform.translation.x")) {
-            number_animation(&self.art, key, shift, 0., 0.32)
+            number_animation(&self.art.stand, key, shift, 0., 0.32)
         }
     }
-    fn build(&self, node: &Node, i: usize, reduced: bool) -> Retained<CALayer> {
-        let b = &node.frame;
-        let f = rect_of(b);
-        let flat = |radius: f64| {
-            let l = CALayer::layer();
+}
+
+/// One layer for one drawn element.
+fn build(node: &Node, i: usize, reduced: bool, scale: f64) -> Retained<CALayer> {
+    let b = &node.frame;
+    let f = rect_of(b);
+    let flat = |radius: f64| {
+        let l = CALayer::layer();
+        l.setFrame(f);
+        l.setCornerRadius(radius);
+        l.setBackgroundColor(Some(&color(node.color).CGColor()));
+        l
+    };
+    match &node.paint {
+        Paint::Text(t, size, align, kind) => {
+            let l = label(&NSString::from_str(t), scale, *size, *kind, f);
+            l.setForegroundColor(Some(&color(node.color).CGColor()));
+            // SAFETY: constants supplied by QuartzCore.
+            unsafe {
+                l.setTruncationMode(kCATruncationEnd);
+                match align {
+                    Align::Left => {}
+                    Align::Center => l.setAlignmentMode(kCAAlignmentCenter),
+                    Align::Right => l.setAlignmentMode(kCAAlignmentRight),
+                }
+            }
+            l.into_super()
+        }
+        Paint::Icon(icon) => {
+            if let Some(l) = icon
+                .symbol()
+                .and_then(|name| symbol(name, b.w * scale, node.color))
+            {
+                l.setFrame(f);
+                return l;
+            }
+            let l = CAShapeLayer::layer();
             l.setFrame(f);
-            l.setCornerRadius(radius);
-            l.setBackgroundColor(Some(&color(node.color).CGColor()));
+            trace(&l, *icon, b.w, node.color);
+            l.into_super()
+        }
+        Paint::Ring(ratio, stroke) => {
+            let l = ring(b, *ratio, *stroke, node.color);
+            l.setFrame(f);
+            l.into_super()
+        }
+        Paint::Aura => {
+            let tint = color(node.color);
+            let l = gradient(&tint, &tint.colorWithAlphaComponent(0.), true);
+            l.setFrame(f);
+            l.into_super()
+        }
+        Paint::Blend(r, to) => {
+            let l = gradient(&color(node.color), &color(to), false);
+            l.setFrame(f);
+            l.setCornerRadius(*r);
+            l.into_super()
+        }
+        Paint::Pill(r) => flat(*r),
+        Paint::Level => {
+            let l = flat(0.);
+            level(&l, b);
+            // Grow from the left edge. Setting the frame again keeps it there.
+            l.setAnchorPoint(NSPoint::new(0., 0.5));
+            l.setFrame(f);
             l
-        };
-        match &node.paint {
-            Paint::Text(t, size, align, kind) => {
-                let l = label(&NSString::from_str(t), self.scale, *size, *kind, f);
-                l.setForegroundColor(Some(&color(node.color).CGColor()));
-                // SAFETY: constants supplied by QuartzCore.
+        }
+        Paint::Wave(playing) => {
+            let l = flat(b.w / 2.);
+            if *playing && !reduced && !settings::on("SavePower") {
+                let a =
+                    CABasicAnimation::animationWithKeyPath(Some(ns_string!("transform.scale.y")));
+                // SAFETY: scalar values for a scalar key path.
                 unsafe {
-                    l.setTruncationMode(kCATruncationEnd);
-                    match align {
-                        Align::Left => {}
-                        Align::Center => l.setAlignmentMode(kCAAlignmentCenter),
-                        Align::Right => l.setAlignmentMode(kCAAlignmentRight),
-                    }
+                    a.setFromValue(Some(&NSNumber::numberWithFloat(0.35)));
+                    a.setToValue(Some(&NSNumber::numberWithFloat(1.)))
                 }
-                l.into_super()
+                a.setDuration(0.26 + 0.047 * ((i * 7) % 5) as f64);
+                a.setAutoreverses(true);
+                a.setRepeatCount(f32::MAX);
+                // Bars need no high refresh rate. The display can slow down.
+                a.setPreferredFrameRateRange(CAFrameRateRange {
+                    minimum: 12.,
+                    maximum: 30.,
+                    preferred: 24.,
+                });
+                l.addAnimation_forKey(&a, Some(ns_string!("wave")));
             }
-            Paint::Icon(icon) => {
-                if let Some(l) = icon
-                    .symbol()
-                    .and_then(|name| symbol(name, b.w * self.scale, node.color))
-                {
-                    l.setFrame(f);
-                    return l;
-                }
-                let l = CAShapeLayer::layer();
-                l.setFrame(f);
-                trace(&l, *icon, b.w, node.color);
-                l.into_super()
+            l
+        }
+    }
+}
+/// Brings a layer to a new drawing. Same kinds in the same order keep their layers.
+pub(super) fn sync(
+    host: &CALayer,
+    tiles: &mut Vec<Tile>,
+    nodes: Vec<Node>,
+    scale: f64,
+    reduced: bool,
+) {
+    for tile in tiles.drain(nodes.len().min(tiles.len())..) {
+        tile.layer.removeFromSuperlayer()
+    }
+    for (i, node) in nodes.into_iter().enumerate() {
+        match tiles.get_mut(i) {
+            Some(tile) if tile.update(&node, reduced) => tile.node = node,
+            Some(tile) => {
+                let layer = build(&node, i, reduced, scale);
+                // SAFETY: every tile stays a direct child of its host.
+                unsafe { host.replaceSublayer_with(&tile.layer, &layer) };
+                *tile = Tile { node, layer }
             }
-            Paint::Ring(ratio, stroke) => {
-                let l = ring(b, *ratio, *stroke, node.color);
-                l.setFrame(f);
-                l.into_super()
-            }
-            Paint::Aura => {
-                let tint = color(node.color);
-                let l = gradient(&tint, &tint.colorWithAlphaComponent(0.), true);
-                l.setFrame(f);
-                l.into_super()
-            }
-            Paint::Blend(r, to) => {
-                let l = gradient(&color(node.color), &color(to), false);
-                l.setFrame(f);
-                l.setCornerRadius(*r);
-                l.into_super()
-            }
-            Paint::Pill(r) => flat(*r),
-            Paint::Level => {
-                let l = flat(0.);
-                level(&l, b);
-                // Grow from the left edge. Setting the frame again keeps it there.
-                l.setAnchorPoint(NSPoint::new(0., 0.5));
-                l.setFrame(f);
-                l
-            }
-            Paint::Wave(playing) => {
-                let l = flat(b.w / 2.);
-                if *playing && !reduced && !settings::on("SavePower") {
-                    let a = CABasicAnimation::animationWithKeyPath(Some(ns_string!(
-                        "transform.scale.y"
-                    )));
-                    // SAFETY: scalar values for a scalar key path.
-                    unsafe {
-                        a.setFromValue(Some(&NSNumber::numberWithFloat(0.35)));
-                        a.setToValue(Some(&NSNumber::numberWithFloat(1.)))
-                    }
-                    a.setDuration(0.26 + 0.047 * ((i * 7) % 5) as f64);
-                    a.setAutoreverses(true);
-                    a.setRepeatCount(f32::MAX);
-                    // Bars need no high refresh rate. The display can slow down.
-                    a.setPreferredFrameRateRange(CAFrameRateRange {
-                        minimum: 12.,
-                        maximum: 30.,
-                        preferred: 24.,
-                    });
-                    l.addAnimation_forKey(&a, Some(ns_string!("wave")));
-                }
-                l
+            None => {
+                let layer = build(&node, i, reduced, scale);
+                host.addSublayer(&layer);
+                tiles.push(Tile { node, layer })
             }
         }
     }
+}
+/// Sound bars take a colour of the cover.
+pub(super) fn dye(tiles: &[Tile], tint: Option<[f64; 3]>) {
+    let Some(c) = tint else { return };
+    let tint = rgb(c, 1.).CGColor();
+    for tile in tiles {
+        if matches!(tile.node.paint, Paint::Wave(_)) {
+            tile.layer.setBackgroundColor(Some(&tint))
+        }
+    }
+}
+/// Moves or fades the light behind a control.
+pub(super) fn light(
+    glow: &CALayer,
+    old: Option<&scene::Box2>,
+    new: Option<&scene::Box2>,
+    reduced: bool,
+) {
+    CATransaction::begin();
+    CATransaction::setDisableActions(true);
+    if let Some(b) = new {
+        glow.setFrame(rect_of(b));
+        glow.setCornerRadius((b.h.min(b.w) / 2.).min(20.));
+    }
+    let (from, to) = (glow.opacity(), if new.is_some() { 1. } else { 0. });
+    glow.setOpacity(to);
+    if !reduced {
+        number_animation(glow, ns_string!("opacity"), from.into(), to.into(), 0.16);
+        if old.is_none() && new.is_some() {
+            number_animation(glow, ns_string!("transform.scale"), 0.8, 1., 0.18)
+        }
+    }
+    CATransaction::commit();
+}
+pub(super) fn spring_animation(layer: &CALayer, key: &NSString, from: f64, to: f64) {
+    let a = spring(key);
+    // SAFETY: used only for scalar properties and their key paths.
+    unsafe {
+        a.setFromValue(Some(&NSNumber::numberWithDouble(from)));
+        a.setToValue(Some(&NSNumber::numberWithDouble(to)));
+    }
+    layer.addAnimation_forKey(&a, Some(key));
+}
+
+impl Pane {
+    fn new(view: &NSView, parent: &NSView, layout: Layout, scale: f64) -> Self {
+        let (mtm, open) = (view.mtm(), layout.open);
+        let all = frame(0., 0., open.w, open.h);
+        let host = NSView::initWithFrame(NSView::alloc(mtm), all);
+        host.setWantsLayer(true);
+        let mask = CAShapeLayer::layer();
+        mask.setFrame(all);
+        mask.setContentsScale(scale);
+        outline(&mask, open, layout.closed);
+        if let Some(layer) = host.layer() {
+            // SAFETY: mask belongs only to this layer, never added as a sublayer.
+            unsafe { layer.setMask(Some(&mask)) }
+        }
+        let glass = glass::pane(mtm, all, 22.);
+        host.addSubview(&glass);
+        host.setHidden(true);
+        parent.addSubview_positioned_relativeTo(&host, NSWindowOrderingMode::Below, Some(view));
+        Self { host, glass, mask }
+    }
+}
+
+impl Surface {
     pub(super) fn place(&self, size: Size) {
         let open = self.layout.open;
+        if let Some(pane) = &self.pane {
+            pane.host
+                .setFrameOrigin(NSPoint::new((size.w - open.w) * 0.5, size.h - open.h))
+        }
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         self.body.setFrame(frame(
@@ -865,10 +1079,20 @@ impl Surface {
             .map_or(self.lockup.opacity(), |l| l.opacity());
         let target = if open { self.full() } else { self.rest() };
         outline(&self.mask, self.layout.open, target);
+        if let Some(pane) = &self.pane {
+            outline(&pane.mask, self.layout.open, target);
+            if open {
+                pane.host.setHidden(false)
+            }
+        }
         let end = if intro { 1. } else { 0. };
         self.lockup.setOpacity(end as f32);
         if reduced {
             self.mask.removeAllAnimations();
+            if let Some(pane) = &self.pane {
+                pane.mask.removeAllAnimations();
+                pane.host.setHidden(!open)
+            }
             self.lockup.removeAllAnimations();
             self.orb.removeAllAnimations();
             return 0.;
@@ -895,6 +1119,9 @@ impl Surface {
                 a.setToValue(Some(as_object(&to)));
             }
             self.mask.addAnimation_forKey(&a, Some(ns_string!("path")));
+            if let Some(pane) = &self.pane {
+                pane.mask.addAnimation_forKey(&a, Some(ns_string!("path")))
+            }
         }
         number_animation(
             &self.lockup,
@@ -916,8 +1143,13 @@ fn as_object(path: &CGPath) -> &AnyObject {
 
 pub(super) fn color(hex: &str) -> Retained<NSColor> {
     let c = u32::from_str_radix(hex, 16).unwrap_or(0xffffff);
+    // Six digits are opaque. Two more give the alpha.
+    let c = if hex.len() > 6 { c } else { c << 8 | 255 };
     let channel = |shift: u32| f64::from((c >> shift) & 255) / 255.;
-    NSColor::colorWithSRGBRed_green_blue_alpha(channel(16), channel(8), channel(0), 1.)
+    rgb([channel(24), channel(16), channel(8)], channel(0))
+}
+pub(super) fn rgb([r, g, b]: [f64; 3], alpha: f64) -> Retained<NSColor> {
+    NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, alpha)
 }
 
 /// Dedicated build only. Draw Nox layers offscreen, never the user's desktop.
