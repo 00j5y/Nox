@@ -228,7 +228,7 @@ The [macOS workflow](.github/workflows/mac.yml) runs by hand or on a `build-*` t
 
 ## Status
 
-Nox 0.1 is a development preview.
+Nox 0.2 is a development preview.
 
 | Seen working on macOS 15 | Still to check on a physical Mac |
 |---|---|
