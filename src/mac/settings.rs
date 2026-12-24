@@ -2,6 +2,7 @@
 use super::claude::{self, Talk};
 use super::ui::{self, Ink, rect};
 use super::*;
+use nox::hooks::Link;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 // Display numbers are only used while attached, never persisted across launches.
 pub(super) fn screen_id(screen: &NSScreen) -> Option<u32> {
@@ -503,7 +504,7 @@ impl Delegate {
             top = rows.y - 16.;
         }
         let note = match index {
-            LIVE => talk.note(),
+            LIVE => &talk.note(),
             5 => "Nox adds to the macOS indicators, it does not replace them.",
             6 => "Up to 128 references, cleared when Nox quits.",
             7 => "History stays in memory only. Pinned entries expire too.",
@@ -542,20 +543,35 @@ impl Delegate {
     fn assistant(&self, v: &NSView, talk: Talk, top: f64) -> f64 {
         let mut rows = Rows::new(v, top, 2, 48.);
         let right = LEFT + WIDTH - 12.;
-        if talk == Talk::Ask {
-            let title = "Change ~/.claude/settings.json?";
-            let y = rows.add(title, "Adds one Nox hook to 5 events", 200.);
-            let left = self.press(v, title, "Add hooks", 14, (right, y));
-            self.press(v, title, "Cancel", 15, (left - 6., y));
+        let (cancel, listen, disconnect) = (("Cancel", 15), ("Listen", 18), ("Disconnect", 16));
+        let state = claude::state();
+        let write = if talk == Talk::Again {
+            "Try again"
         } else {
-            let (state, connected) = claude::state();
-            let (name, tag) = if connected {
-                ("Disconnect", 16)
-            } else {
-                ("Connect…", 13)
-            };
-            let y = rows.add("Claude Code", state, 130.);
-            self.press(v, "Claude Code", name, tag, (right, y));
+            "Add hooks"
+        };
+        // The last button of the row, then the one before it.
+        let (title, detail, last, before) = match (talk, state) {
+            (Talk::Ask | Talk::Again, _) => (
+                "Change ~/.claude/settings.json?",
+                "Adds one Nox hook to 5 events",
+                (write, 14),
+                Some(cancel),
+            ),
+            (Talk::Paste(_) | Talk::Copied | Talk::Absent, _) => (
+                "Add the lines yourself",
+                "Copies only the hooks of Nox",
+                listen,
+                Some(("Copy lines", 17)),
+            ),
+            (_, Link::Out) => ("Claude Code", state.text(), ("Connect…", 13), None),
+            (_, Link::Ready) => ("Claude Code", state.text(), listen, Some(disconnect)),
+            _ => ("Claude Code", state.text(), disconnect, None),
+        };
+        let y = rows.add(title, detail, if before.is_some() { 200. } else { 130. });
+        let left = self.press(v, title, last.0, last.1, (right, y));
+        if let Some((name, tag)) = before {
+            self.press(v, title, name, tag, (left - 6., y));
         }
         self.switches(&mut rows, CLAUDE);
         rows.y - 16.
@@ -710,11 +726,13 @@ impl Delegate {
                     self.preferences_at(13);
                 }
             }
-            13..=16 => {
+            13..=18 => {
                 self.ivars().talk.set(match tag {
                     13 => Talk::Ask,
                     14 => self.claude_connect(),
                     16 => self.claude_disconnect(),
+                    17 => self.claude_lines(),
+                    18 => self.claude_listen(),
                     _ => Talk::Rest,
                 });
                 self.preferences_at(LIVE)

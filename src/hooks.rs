@@ -25,7 +25,7 @@ impl Refusal {
             Refusal::Format => "This file is not strict JSON. Nox left it as it was.",
             Refusal::Shape => "The hooks of this file have another form. Nox left it as it was.",
             Refusal::Size => "This file is too large. Nox left it as it was.",
-            Refusal::Access => "Nox has no right to change this file. Nothing was written.",
+            Refusal::Access => "Nox cannot change this file. Nothing was written.",
             Refusal::Copy => "Nox could not keep a copy of this file. Nothing was written.",
             Refusal::Changed => "This file changed just now. Nothing was written, try again.",
         }
@@ -121,6 +121,52 @@ pub fn left(source: &str) -> Edit<bool> {
     }
     let root = json::parse(source).ok_or(Refusal::Format)?;
     Ok(!find(&root)?.is_empty())
+}
+
+/// The hooks of this copy of Nox alone, as a whole settings file, to be added
+/// by hand where Nox does not write.
+pub fn lines(app: &str) -> Edit<String> {
+    connect("{}\n", app)
+}
+
+/// Where Nox stands: what the user chose, and what the file says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Link {
+    /// Nothing to undo.
+    Out,
+    /// Nox listens and the file calls it.
+    On,
+    /// Nox listens, but the file does not call this copy.
+    Missing,
+    /// Nox listens to a file it cannot read. The lines may be there.
+    Unsure,
+    /// The file calls this copy, which does not listen.
+    Ready,
+    /// The same with only some hooks, or those of another place.
+    Left,
+}
+impl Link {
+    /// From the choice, the text of the file and where Nox is, if it can stay.
+    pub fn of(on: bool, text: Edit<&str>, app: Option<&str>) -> Self {
+        let ready = text.and_then(|t| app.map_or(Ok(false), |app| connected(t, app)));
+        match (on, ready) {
+            (true, Ok(true)) => Link::On,
+            (true, Ok(false)) => Link::Missing,
+            (true, Err(_)) => Link::Unsure,
+            (false, Ok(true)) => Link::Ready,
+            (false, _) if text.and_then(left) == Ok(true) => Link::Left,
+            (false, _) => Link::Out,
+        }
+    }
+    pub fn text(self) -> &'static str {
+        match self {
+            Link::Out => "Shows its icon while it works",
+            Link::On => "Connected",
+            Link::Missing => "Its hooks are missing. Disconnect, then connect.",
+            Link::Unsure => "On, but Nox cannot check its hooks",
+            Link::Ready | Link::Left => "Off. Its hooks are in the file.",
+        }
+    }
 }
 
 fn blank(source: &str) -> bool {
@@ -542,6 +588,45 @@ mod tests {
             }
         }
         assert!(done > 100, "{done}");
+    }
+    #[test]
+    fn the_lines_to_paste_are_complete_and_hold_nothing_else() {
+        for app in [APP, "/a b/l'\u{e9}t\u{e9} \"x\"\\y/Nox", "/new\nline/Nox"] {
+            let lines = lines(app).unwrap();
+            assert_eq!(connected(&lines, app), Ok(true));
+            // One key, five events, one hook each: taken away, nothing is left.
+            let root = json::parse(&lines).unwrap();
+            let keys = |node: &Node| -> Vec<String> {
+                node.map().unwrap().iter().map(|e| e.key.clone()).collect()
+            };
+            assert_eq!(keys(&root), ["hooks"]);
+            assert_eq!(keys(root.get("hooks").unwrap()), EVENTS);
+            assert_eq!(find(&root).unwrap().len(), EVENTS.len());
+            assert_eq!(disconnect(&lines).as_deref(), Ok("{}\n"));
+        }
+    }
+    #[test]
+    fn lines_added_by_hand_only_wait_for_the_user() {
+        let here = Some(APP);
+        let state = |text: Edit<&str>, app| (Link::of(false, text, app), Link::of(true, text, app));
+        let lines = lines(APP).unwrap();
+        // Pasted among other things, by any editor.
+        let mixed = connect(r#"{"model":"opus","hooks":{"Stop":[]}}"#, APP).unwrap();
+        for text in [&lines, &mixed, &lines.replace(['\n', ' '], " ")] {
+            assert_eq!(state(Ok(text), here), (Link::Ready, Link::On));
+        }
+        // Not there yet, or only for another copy: listening would be useless.
+        for text in ["", "{}\n", r#"{"hooks":{"Stop":[]}}"#] {
+            assert_eq!(state(Ok(text), here), (Link::Out, Link::Missing));
+        }
+        assert_eq!(state(Ok(&lines), Some("/Nox")), (Link::Left, Link::Missing));
+        assert_eq!(state(Ok(&lines), None), (Link::Left, Link::Missing));
+        // Nox cannot read it, the user can: their word is enough.
+        let mine = format!("// mine\n{lines}");
+        assert_eq!(state(Ok(&mine), here), (Link::Out, Link::Unsure));
+        for why in [Refusal::Format, Refusal::Size, Refusal::Access] {
+            assert_eq!(state(Err(why), here), (Link::Out, Link::Unsure));
+        }
     }
     #[test]
     fn only_the_exact_command_is_ours() {

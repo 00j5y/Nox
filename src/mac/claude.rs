@@ -1,7 +1,8 @@
 //! Claude Code beside the camera: the hook, its private channel and the icon
 //! of the installed app. Off until the user turns it on.
 use super::*;
-use nox::{activity::NoticeKind, hooks, patch, relay};
+use nox::hooks::{self, Link, Refusal};
+use nox::{activity::NoticeKind, patch, relay};
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::*;
 use std::os::{fd::AsRawFd, unix::ffi::OsStrExt, unix::net::UnixStream};
@@ -109,20 +110,52 @@ pub(super) enum Talk {
     Rest,
     /// Shows what will change and waits for a second click.
     Ask,
+    /// The file changed meanwhile: the same click may work now.
+    Again,
+    /// Nox does not write there: the user can add the lines.
+    Paste(Refusal),
+    Copied,
+    /// The user listens too early.
+    Absent,
+    /// No longer listens, but the lines stay.
+    Stuck(Refusal),
     Said(&'static str),
 }
 impl Talk {
-    pub(super) fn note(self) -> &'static str {
-        match self {
+    pub(super) fn note(self) -> String {
+        let text = match self {
             Talk::Rest => "Claude Code tells Nox when a task starts and ends. All on this Mac.",
             Talk::Ask => {
-                "Nox first copies this file to \
-                 ~/Library/Application Support/Nox/claude-settings-backup.json. \
-                 Update Claude Code to 2.1.335 or later before: an older one shows a warning, \
-                 or ignores the whole file."
+                "First update Claude Code to 2.1.335 or later: an older one shows a warning, or \
+                 ignores the whole file. Nox then copies this file to ~/Library/\
+                 Application Support/Nox/claude-settings-backup.json and adds its hooks."
+            }
+            Talk::Again => Refusal::Changed.text(),
+            Talk::Paste(why) => {
+                return format!(
+                    "{} You can still copy the lines, add them to the file yourself, \
+                     then choose Listen.",
+                    why.text()
+                );
+            }
+            Talk::Copied => {
+                "Copied. Add these lines to ~/.claude/settings.json and save it. If it already \
+                 has \"hooks\", add the five events inside. Then choose Listen."
+            }
+            Talk::Absent => {
+                "The lines are not in ~/.claude/settings.json yet, or not all of them. \
+                 Add them, save the file, then choose Listen."
+            }
+            Talk::Stuck(why) => {
+                return format!(
+                    "{} Nox no longer listens. If its lines are in \
+                     ~/.claude/settings.json, remove them by hand.",
+                    why.text()
+                );
             }
             Talk::Said(text) => text,
-        }
+        };
+        text.into()
     }
 }
 /// A place in the folder of the user.
@@ -139,30 +172,22 @@ fn file() -> Option<PathBuf> {
 fn copy() -> Option<PathBuf> {
     home("Library/Application Support/Nox/claude-settings-backup.json")
 }
+const MOVE: &str = "Move Nox to the Applications folder, open it again, then connect.";
 /// Where this copy of Nox is, unless macOS runs it from a place it will forget.
 fn app() -> Option<String> {
     let path = std::env::current_exe().ok()?.into_os_string();
     let path = path.into_string().ok()?;
     (path.starts_with('/') && !path.contains("/AppTranslocation/")).then_some(path)
 }
-/// What to say, and whether there is something to disconnect.
+/// Where things stand if Nox listens, or if it does not.
 /// Reads the file only while the settings are open. Shows none of it.
-pub(super) fn state() -> (&'static str, bool) {
-    let text = file().and_then(|file| patch::read(&file, user()).ok());
-    let text = text.as_deref().unwrap_or_default();
-    let ready = || app().is_some_and(|app| hooks::connected(text, &app) == Ok(true));
-    if settings::on("ClaudeCode") {
-        let said = if ready() {
-            "Connected"
-        } else {
-            "Its hooks are missing. Disconnect, then connect."
-        };
-        (said, true)
-    } else if hooks::left(text) == Ok(true) {
-        ("Off. Its hooks are still in the file.", true)
-    } else {
-        ("Shows its icon while it works", false)
-    }
+fn link(on: bool) -> Link {
+    let text = file().ok_or(Refusal::Access);
+    let text = text.and_then(|file| patch::read(&file, user()));
+    Link::of(on, text.as_deref().map_err(|why| *why), app().as_deref())
+}
+pub(super) fn state() -> Link {
+    link(settings::on("ClaudeCode"))
 }
 /// Access lists and extended attributes stay with the file.
 pub(super) fn keep(old: &std::fs::File, new: &std::fs::File) -> std::io::Result<()> {
@@ -176,14 +201,10 @@ pub(super) fn keep(old: &std::fs::File, new: &std::fs::File) -> std::io::Result<
         Err(std::io::Error::last_os_error())
     }
 }
-fn change(edit: impl FnOnce(&str) -> Result<String, hooks::Refusal>) -> Talk {
-    let (Some(file), Some(copy)) = (file(), copy()) else {
-        return Talk::Said(hooks::Refusal::Access.text());
-    };
-    match patch::change(&file, &copy, user(), keep, edit) {
-        Ok(()) => Talk::Rest,
-        Err(why) => Talk::Said(why.text()),
-    }
+fn change(edit: impl FnOnce(&str) -> Result<String, Refusal>) -> Result<(), Refusal> {
+    let file = file().ok_or(Refusal::Access)?;
+    let copy = copy().ok_or(Refusal::Copy)?;
+    patch::change(&file, &copy, user(), keep, edit)
 }
 
 /// Gives every event of the socket in `folder` to the display.
@@ -223,18 +244,48 @@ impl Delegate {
     }
     pub(super) fn claude_connect(&self) -> Talk {
         let Some(app) = app() else {
-            return Talk::Said("Move Nox to the Applications folder, open it again, then connect.");
+            return Talk::Said(MOVE);
         };
-        let said = change(|text| hooks::connect(text, &app));
-        if said == Talk::Rest {
-            self.claude_switch(true)
+        match change(|text| hooks::connect(text, &app)) {
+            Ok(()) => {
+                self.claude_switch(true);
+                Talk::Rest
+            }
+            Err(Refusal::Changed) => Talk::Again,
+            Err(why) => Talk::Paste(why),
         }
-        said
+    }
+    /// Only our own lines, never a word of the file. They stay on this Mac.
+    pub(super) fn claude_lines(&self) -> Talk {
+        let Some(lines) = app().and_then(|app| hooks::lines(&app).ok()) else {
+            return Talk::Said(MOVE);
+        };
+        let board = NSPasteboard::generalPasteboard();
+        board.prepareForNewContentsWithOptions(NSPasteboardContentsOptions::CurrentHostOnly);
+        // SAFETY: a constant of the system framework.
+        let text = unsafe { NSPasteboardTypeString };
+        if board.setString_forType(&NSString::from_str(&lines), text) {
+            Talk::Copied
+        } else {
+            Talk::Said("Could not copy. The clipboard may be empty.")
+        }
+    }
+    /// The lines were added by hand: writes nothing in the file.
+    pub(super) fn claude_listen(&self) -> Talk {
+        if link(true) == Link::Missing {
+            return Talk::Absent;
+        }
+        self.claude_switch(true);
+        Talk::Rest
     }
     /// Stops at once, even when the file cannot be changed.
     pub(super) fn claude_disconnect(&self) -> Talk {
         self.claude_switch(false);
-        change(hooks::disconnect)
+        match change(hooks::disconnect) {
+            Ok(()) => Talk::Rest,
+            Err(Refusal::Changed) => Talk::Said(Refusal::Changed.text()),
+            Err(why) => Talk::Stuck(why),
+        }
     }
     fn claude_switch(&self, on: bool) {
         NSUserDefaults::standardUserDefaults().setBool_forKey(on, ns_string!("ClaudeCode"));
