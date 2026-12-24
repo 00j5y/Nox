@@ -7,8 +7,8 @@
   <key>CFBundleIdentifier</key><string>local.nox.prototype</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleShortVersionString</key><string>0.2.0</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleShortVersionString</key><string>0.3.0</string>
+  <key>CFBundleVersion</key><string>3</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Nox reads your events to show your schedule and meeting countdowns. They stay on this Mac.</string>
   <key>NSAppleEventsUsageDescription</key><string>Nox reads the current song and controls playback only for the player you connect.</string>
