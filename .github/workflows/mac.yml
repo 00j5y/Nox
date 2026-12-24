@@ -93,10 +93,12 @@ jobs:
           stage="$RUNNER_TEMP/stage"
           swiftc -O scripts/stage.swift -o "$stage"
           "$stage" wallpaper "$PWD/docs/assets/wallpaper.jpg"
-          # Runner images ship with Reduce Motion on, which rightly skips the intro.
+          # Runner images reduce motion and transparency, which rightly skips the intro and the glass.
           "$stage" motion | tee report/motion.log
           defaults write com.apple.universalaccess reduceMotion -bool false || true
           defaults write com.apple.Accessibility ReduceMotionEnabled -bool false || true
+          defaults write com.apple.universalaccess reduceTransparency -bool false || true
+          defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool false || true
           killall cfprefsd || true
           sleep 1
           "$stage" motion | tee -a report/motion.log

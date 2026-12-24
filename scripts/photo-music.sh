@@ -37,7 +37,7 @@ close
 "$stage" leave
 show music-solid music -NoGlass YES
 close
-show player player
+show player player -Verses NO
 close
 show lyrics player -Verses YES
 close
