@@ -1,4 +1,5 @@
 //! All inputs are snapshots. Timestamps are injected milliseconds, never ticks.
+use crate::agent::{self, Agents, Event};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
     #[default]
@@ -80,6 +81,8 @@ pub enum NoticeKind {
     Local,
     /// Earphones that arrive or leave.
     Pods,
+    /// A coding assistant that ends its turn.
+    Agent,
     Timer,
 }
 #[derive(Clone, Debug)]
@@ -125,6 +128,7 @@ pub enum Lock {
 pub struct Deck {
     pub lock: Lock,
     pub jobs: crate::jobs::Jobs,
+    pub agents: Agents,
     pub page: Page,
     pub focus: Clock,
     pub watch: Clock,
@@ -139,6 +143,7 @@ impl Default for Deck {
         Self {
             lock: Lock::Off,
             jobs: Default::default(),
+            agents: Agents::default(),
             page: Page::Home,
             focus: Clock::default(),
             watch: Clock::default(),
@@ -229,8 +234,27 @@ impl Deck {
             until: now.saturating_add(ms),
         });
     }
+    /// Applies what a coding assistant tells. A known turn that ends is
+    /// announced, without a word of its answer or of its error.
+    pub fn agent(&mut self, event: Event, now: u64) {
+        let (title, detail) = match event.step {
+            agent::Step::Failed => ("Claude Code stopped", "An error ended the turn"),
+            _ => ("Claude Code is done", ""),
+        };
+        if self.agents.update(event, now) && self.lock == Lock::Off {
+            self.notify(
+                NoticeKind::Agent,
+                now,
+                title.into(),
+                detail.into(),
+                0.,
+                4000,
+            )
+        }
+    }
     /// Follows the session. A second message of the same kind changes nothing.
     pub fn session(&mut self, now: u64, locked: bool) {
+        self.agents.veil(locked);
         let shut = matches!(self.lock, Lock::Closing(_) | Lock::Closed);
         if locked && !shut {
             self.lock = Lock::Closing(now.saturating_add(260))
@@ -291,6 +315,8 @@ impl Deck {
             Some(Page::Focus)
         } else if self.watch.running() {
             Some(Page::Watch)
+        } else if self.agents.visible(now).is_some() {
+            Some(Page::Home)
         } else if music {
             Some(Page::Music)
         } else {
@@ -319,6 +345,7 @@ impl Deck {
                 .then(|| now.saturating_add(self.remaining(now))),
             meeting,
             self.jobs.deadline(now),
+            self.agents.deadline(now),
             self.track
                 .as_ref()
                 .filter(|tr| tr.playing && tr.duration > 0)
@@ -525,5 +552,94 @@ mod tests {
         d.apply(Next, 1);
         assert_eq!(d.length, 10_800_000);
         assert_eq!(duration(d.length), "3:00:00");
+    }
+    fn agent(d: &mut Deck, step: agent::Step, now: u64) {
+        d.agent(Event::new("a", step).unwrap(), now)
+    }
+    fn prompt() -> agent::Step {
+        agent::Step::Start(Some("Private prompt".into()))
+    }
+    #[test]
+    fn an_assistant_comes_after_clocks_and_before_music() {
+        let mut d = Deck::default();
+        agent(&mut d, prompt(), 0);
+        d.track = Some(Track {
+            playing: true,
+            ..Default::default()
+        });
+        assert_eq!(d.compact(1), Some(Page::Home));
+        d.prefer_music = true;
+        assert_eq!(d.compact(1), Some(Page::Music));
+        d.prefer_music = false;
+        d.apply(Start(5), 1);
+        assert_eq!(d.compact(2), Some(Page::Focus));
+    }
+    #[test]
+    fn only_a_known_end_is_announced_and_never_over_the_timer() {
+        let mut d = Deck::default();
+        agent(&mut d, agent::Step::Done, 0);
+        assert!(d.banner.is_none());
+        for (step, title) in [
+            (agent::Step::Done, "Claude Code is done"),
+            (agent::Step::Failed, "Claude Code stopped"),
+        ] {
+            agent(&mut d, prompt(), 0);
+            agent(&mut d, step, 10);
+            let banner = d.banner.take().unwrap();
+            assert_eq!((banner.title.as_str(), banner.until), (title, 4010));
+        }
+        agent(&mut d, prompt(), 0);
+        agent(&mut d, agent::Step::Gone, 10);
+        assert!(d.banner.is_none());
+        d.notify(
+            NoticeKind::Timer,
+            10,
+            "Time’s up".into(),
+            String::new(),
+            1.,
+            4200,
+        );
+        agent(&mut d, prompt(), 20);
+        agent(&mut d, agent::Step::Done, 30);
+        assert_eq!(d.banner.unwrap().title, "Time’s up");
+    }
+    #[test]
+    fn a_locked_session_shows_and_announces_nothing_of_an_assistant() {
+        use crate::wing::{Mark, Tail, current};
+        // Before, during and after the lock, up to the end of each movement.
+        for (end, told) in [
+            (5, true),
+            (150, false),
+            (5_000, false),
+            (9_500, false),
+            (12_000, true),
+        ] {
+            let mut d = Deck::default();
+            d.agents.show_words(true);
+            agent(&mut d, prompt(), 0);
+            let mut shown = false;
+            for now in (0..14_000).step_by(50) {
+                if now == 100 {
+                    d.session(now, true)
+                }
+                if now == 9_000 {
+                    d.session(now, false)
+                }
+                if now == end / 50 * 50 {
+                    agent(&mut d, agent::Step::Done, now)
+                }
+                d.advance(now);
+                shown |= d.banner.is_some();
+                if d.lock != Lock::Off {
+                    assert!(d.banner.is_none());
+                    let wing = current(&d, now, true).unwrap();
+                    assert!(matches!(wing.mark, Mark::Lock(_)) && wing.tail == Tail::None);
+                }
+                if now >= 100 {
+                    assert!(!format!("{d:?}").contains("Private"), "{now}");
+                }
+            }
+            assert_eq!(shown, told, "{end}");
+        }
     }
 }

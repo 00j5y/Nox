@@ -60,7 +60,7 @@ impl Event {
         };
         Self::new(root.get("session_id")?.text()?, step)
     }
-    fn new(session: &str, step: Step) -> Option<Self> {
+    pub fn new(session: &str, step: Step) -> Option<Self> {
         let legal = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
         ((1..=64).contains(&session.len()) && session.bytes().all(legal)).then(|| Self {
             session: session.into(),
@@ -254,8 +254,10 @@ impl Agents {
         });
         false
     }
+    /// The turn to show. None at all while the session is locked.
     pub fn visible(&self, now: u64) -> Option<&Task> {
-        self.tasks.iter().rev().find(|t| t.expires > now)
+        let mut tasks = self.tasks.iter().rev().filter(|_| !self.veiled);
+        tasks.find(|t| t.expires > now)
     }
     /// When the display changes on its own.
     pub fn deadline(&self, now: u64) -> Option<u64> {
@@ -620,6 +622,7 @@ mod tests {
         assert!(agents.tasks.iter().all(|t| t.words.is_none()));
         agents.update(start("c", "five"), 5);
         assert!(!agents.update(event("b", Step::Done), 6));
+        assert!(agents.visible(6).is_none() && agents.deadline(6).is_none());
         agents.veil(false);
         assert_eq!(agents.visible(7).unwrap().words(), "Working");
         assert_eq!(agents.tasks.len(), 2);

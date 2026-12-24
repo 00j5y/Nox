@@ -43,6 +43,8 @@ pub enum Icon {
     Words,
     /// A speaker without waves: the low end of a volume bar.
     Quiet,
+    /// A command line: any coding assistant.
+    Prompt,
 }
 /// One drawing step, absolute coordinates. The native and web renderers share it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -94,6 +96,7 @@ impl Icon {
         Icon::Close,
         Icon::Words,
         Icon::Quiet,
+        Icon::Prompt,
     ];
     /// Solid shapes are filled. The others are stroked with round caps.
     pub fn solid(self) -> bool {
@@ -211,6 +214,7 @@ impl Icon {
                 "M6.5 4 L17.5 4 Q21 4 21 7.5 L21 13.5 Q21 17 17.5 17 L12.5 17 L8 20.8 L8 17 L6.5 17 Q3 17 3 13.5 L3 7.5 Q3 4 6.5 4 Z M8 8.7 L16 8.7 M8 12.4 L13 12.4"
             }
             Icon::Quiet => "M7 9.5 L10.5 9.5 L15 5.5 L15 18.5 L10.5 14.5 L7 14.5 Z",
+            Icon::Prompt => "M5.5 6.5 L11 12 L5.5 17.5 M12.8 17.5 L18.5 17.5",
             Icon::Case => {
                 "M8.2 5.6 L15.8 5.6 Q20.8 5.6 20.8 10.6 L20.8 13.8 Q20.8 18.8 15.8 18.8 L8.2 18.8 Q3.2 18.8 3.2 13.8 L3.2 10.6 Q3.2 5.6 8.2 5.6 Z M3.4 10.6 L20.6 10.6 M12 13.6 L12 13.8"
             }
