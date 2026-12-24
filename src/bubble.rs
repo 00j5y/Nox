@@ -860,11 +860,24 @@ mod tests {
     fn short_news_pushes_the_bubbles_without_hiding_them() {
         let mut d = deck(14);
         let before = row(&d);
-        d.notice(NOW, "Volume".into(), "Speakers".into(), 0.4, 1000);
+        d.notice(NOW, "Power".into(), "72% · Charging".into(), 0.72, 1000);
         let after = row(&d);
-        assert_eq!(after.wing.as_ref().unwrap().word, "40%");
+        assert_eq!(after.wing.as_ref().unwrap().word, "Charging");
         assert_eq!(after.bubbles, before.bubbles);
         assert!(after.spot.unwrap().flank > before.spot.unwrap().flank);
+    }
+    #[test]
+    fn a_volume_change_opens_its_own_card_and_leaves_the_row_alone() {
+        let mut d = deck(14);
+        let before = row(&d);
+        for title in ["Volume", "Muted"] {
+            d.notice(NOW, title.into(), "Speakers".into(), 0.4, 1000);
+            // Nothing short to show: the notch opens, and no bubble stands
+            // beside an open notch.
+            assert_eq!(d.banner.as_ref().and_then(wing::glance), None, "{title}");
+            // Once the card is gone, everything is back in the same place.
+            assert_eq!(row(&d), before, "{title}");
+        }
     }
     #[test]
     fn clicks_between_the_notch_and_a_bubble_touch_nothing() {

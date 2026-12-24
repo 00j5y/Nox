@@ -22,6 +22,7 @@ function reset(clock,seconds=0) { clock.seconds=seconds; clock.start=null }
 function duration(s) {
     return [Math.floor(s/60),Math.floor(s%60)].map(n=>String(n).padStart(2,'0')).join(':');
 }
+function short(s) { return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0') }
 function render() {
     clearTimeout(tick);
     if(document.hidden)return;
@@ -42,7 +43,8 @@ function render() {
     }else{
         if(value>=clock.length){reset(clock);clock.track=(clock.track+1)%3;if(running)toggle(clock);return render()}
         labels[1].textContent=tracks[clock.track];
-        labels[3].textContent=duration(value);
+        labels[3].textContent=short(value);
+        labels[4].textContent='-'+short(clock.length-Math.floor(value));
         stage.querySelectorAll('.pulse').forEach(el=>el.style.animationPlayState=running?'running':'paused');
         ratio=value/clock.length;
     }
@@ -90,8 +92,9 @@ function jump(n){
     const keys=[...body.querySelectorAll('rect[height="32"]')].slice(-3);
     fill=index===3?body.querySelector('.level'):body.querySelectorAll('.ring')[1];
     const after=[];
-    for(let el=keys[1].nextElementSibling;el&&el!==keys[2];el=el.nextElementSibling)after.push(el);
-    main={icon:after.find(el=>el.matches('.icon')),label:after.find(el=>el.matches('text'))};
+    const knobs=[...body.querySelectorAll('.icon')].slice(-5);
+    for(let el=keys[1]?.nextElementSibling;el&&el!==keys[2];el=el.nextElementSibling)after.push(el);
+    main=index===3 ? {icon:knobs[2]} : {icon:after.find(el=>el.matches('.icon')),label:after.find(el=>el.matches('text'))};
     function zone(x,y,w,h,title,action){
         const el=document.createElementNS(NS,'rect');
         for(const [k,v] of Object.entries({x,y,width:w,height:h,fill:'transparent',tabindex:0,role:'button','aria-label':title}))el.setAttribute(k,v);
@@ -100,12 +103,14 @@ function jump(n){
         body.append(el);
         return el;
     }
-    zone(16,69,336,62,'Carte suivante',()=>jump(index+1));
+    if(index!==3)zone(16,69,336,62,'Carte suivante',()=>jump(index+1));
+    else zone(16,69,336,52,'Lecteur plein écran',()=>document.querySelector('#lecteur').scrollIntoView({behavior:'smooth'}));
     glyphs.forEach((el,i)=>{const m=el.transform.baseVal.consolidate().matrix;zone(m.e+12*m.a-12.5,41,25,26,names[i],()=>jump(i))});
-    const actions=[null,['Remettre à zéro','Pause','Plus une minute'],['Remettre à zéro','Pause','Focus'],['Précédent','Pause','Suivant']][index]||['Aujourd’hui','Action','Focus'];
+    const actions=[null,['Remettre à zéro','Pause','Plus une minute'],['Remettre à zéro','Pause','Focus']][index]||['Aujourd’hui','Action','Focus'];
     keys.forEach((el,i)=>zone(el.x.baseVal.value,el.y.baseVal.value-3,el.width.baseVal.value,38,actions[i],()=>press(i)).dataset.control=i);
-    if(index===3)zone(132,111,178,22,'Avancer dans le morceau',e=>{
-        const progress=e?.clientX ? (new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse()).x-138)/164 : .5;
+    if(index===3)knobs.slice(1,4).forEach((el,i)=>{const m=el.transform.baseVal.consolidate().matrix;zone(m.e+12*m.a-18,145,36,36,['Précédent','Pause','Suivant'][i],()=>press(i)).dataset.control=i});
+    if(index===3)zone(58,122,252,22,'Avancer dans le morceau',e=>{
+        const progress=e?.clientX ? (new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse()).x-66)/236 : .5;
         music.seconds=Math.min(227,Math.max(0,Math.round(progress*228)));
         if(music.start!=null)music.start=now();
         render();

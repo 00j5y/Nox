@@ -5,6 +5,7 @@ use nox::{
     gallery::Detached,
     icon::Step,
     scene::{self, Align, DASH, DASHES, Face, Icon, Node, Paint, Type},
+    stage::Stage,
     wing::Wing,
 };
 use std::fmt::Write;
@@ -29,7 +30,7 @@ fn svg(index: usize, face: Option<&Face>) -> String {
     };
     let (l, r, y) = (EAR, w - EAR, bottom - 22.);
     let mut s = format!(
-        r##"<svg viewBox="-58 0 {} {}" xmlns="http://www.w3.org/2000/svg"><clipPath id="c{index}"><path id="o{index}" d="M0 0Q{l} 0 {l} {EAR}V{y}Q{l} {bottom} {} {bottom}H{}Q{r} {bottom} {r} {y}V{EAR}Q{r} 0 {w} 0Z"/></clipPath><g class="island"><use href="#o{index}" fill="black"/><g class="body" clip-path="url(#c{index})">"##,
+        r##"<svg viewBox="-58 0 {} {}" xmlns="http://www.w3.org/2000/svg"><clipPath id="c{index}"><path id="o{index}" d="M0 0Q{l} 0 {l} {EAR}V{y}Q{l} {bottom} {} {bottom}H{}Q{r} {bottom} {r} {y}V{EAR}Q{r} 0 {w} 0Z"/></clipPath><g class="island"><linearGradient id="v{index}" x2="0" y2="1"><stop offset=".34"/><stop offset="1" stop-opacity=".2"/></linearGradient><use href="#o{index}" fill="url(#v{index})"/><g class="body" clip-path="url(#c{index})">"##,
         w + 116.,
         h + 28.,
         l + 22.,
@@ -138,6 +139,47 @@ fn detached(index: usize, scene: &Detached) -> String {
     s.push_str("</g></g></svg>");
     s
 }
+/// The full screen player over colours taken from an invented cover.
+fn player(lyrics: bool) -> String {
+    let screen = Size { w: 1512., h: 982. };
+    let stage = Stage::new(screen, 37.);
+    let view = nox::gallery::view(lyrics);
+    let cover = [
+        [214u8, 120, 196, 255],
+        [96, 92, 214, 255],
+        [246, 190, 160, 255],
+    ]
+    .concat();
+    let hex = |c: [f64; 3]| {
+        let [r, g, b] = c.map(|v| (v * 255.) as u8);
+        format!("#{r:02x}{g:02x}{b:02x}")
+    };
+    let [a, b, c] = nox::stage::palette(&cover).unwrap().map(hex);
+    let id = usize::from(lyrics);
+    let mut s = format!(
+        r##"<svg viewBox="0 0 1512 982" xmlns="http://www.w3.org/2000/svg"><linearGradient id="sa{id}" x2="0" y2="1"><stop stop-color="{a}"/><stop offset="1" stop-color="{c}"/></linearGradient><radialGradient id="sb{id}" cx=".9" cy=".2" r=".8"><stop stop-color="{b}"/><stop offset="1" stop-color="{b}" stop-opacity="0"/></radialGradient><rect width="1512" height="982" fill="url(#sa{id})"/><rect width="1512" height="982" fill="url(#sb{id})"/>"##
+    );
+    paint(&mut s, stage.chrome(&view), screen.h, &format!("s{id}"));
+    let (art, panel) = (stage.art(), stage.panel());
+    let height = stage.height();
+    write!(s, r##"<g transform="translate({} {})"><linearGradient id="sc{id}" x2="1" y2="1"><stop stop-color="#d678c4"/><stop offset=".6" stop-color="#605cd6"/><stop offset="1" stop-color="#f6bea0"/></linearGradient><rect x="{}" width="{}" height="{}" rx="{}" fill="url(#sc{id})"/><rect y="{}" width="{}" height="{}" rx="30" fill="#ffffff1f" stroke="#ffffff30"/>"##,
+        stage.left(lyrics), screen.h - stage.base - height, art.x, art.w, art.h, stage.radius(),
+        height - panel.h, panel.w, panel.h).unwrap();
+    paint(&mut s, stage.column(&view), height, &format!("t{id}"));
+    s.push_str("</g>");
+    if lyrics {
+        let (b, pt) = (stage.words(), stage.verse());
+        let words = nox::gallery::lyrics();
+        let now = words.current(86_000, 228_000).unwrap_or(0);
+        for (i, line) in words.lines.iter().enumerate() {
+            let y = screen.h - b.y - b.h * 0.62 + (i as f64 - now as f64) * pt * 1.9;
+            let dim = if i == now { 1. } else { 0.4 };
+            write!(s, r##"<text x="{}" y="{y}" fill="#fff" opacity="{dim}" font-size="{pt}" font-weight="700">{}</text>"##, b.x, line.text).unwrap();
+        }
+    }
+    s.push_str("</svg>");
+    s
+}
 fn paint(s: &mut String, nodes: Vec<Node>, h: f64, index: &str) {
     for (i, node) in nodes.into_iter().enumerate() {
         let b = node.frame;
@@ -239,10 +281,15 @@ fn main() {
         let (name, drawing) = (scene.name, detached(i, scene));
         write!(bubbles,r#"<button aria-label="Rejouer {name}"><span>{name}</span><div class="wall w{}">{drawing}</div></button>"#,i%4).unwrap();
     }
+    let mut full = String::new();
+    for lyrics in [false, true] {
+        write!(full, r#"<div class="full">{}</div>"#, player(lyrics)).unwrap();
+    }
     println!(
         "{}",
         include_str!("preview.html")
             .replace("<!--bubbles-->", &bubbles)
+            .replace("<!--full-->", &full)
             .replace("<!--wings-->", &wings)
             .replace("<!--cards-->", &cards)
             .replace("<!--orb-->", include_str!("orb.txt").trim())

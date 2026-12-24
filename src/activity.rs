@@ -38,6 +38,22 @@ pub enum Action {
     Seek(u8),
     Select(Page),
     Start(u64),
+    Shuffle,
+    Repeat,
+    /// Opens the full screen player.
+    Player,
+    Lyrics,
+    Volume(u8),
+    /// Agrees to look up lyrics online.
+    Allow,
+    Close,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Repeat {
+    #[default]
+    Off,
+    All,
+    One,
 }
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -83,6 +99,8 @@ pub struct Track {
     pub duration: u64,
     pub position: u64,
     pub sampled: u64,
+    pub shuffle: bool,
+    pub repeat: Repeat,
 }
 impl Track {
     pub fn at(&self, now: u64) -> u64 {
@@ -344,9 +362,10 @@ impl Deck {
             (Watch, Prev) => self.watch = Clock::default(),
             (Watch, Main) => self.watch.toggle(now),
             (Watch, Next) => self.page = Focus,
+            (_, Shuffle | Repeat | Player | Lyrics | Volume(_) | Allow | Close | Seek(_)) => {}
             (_, Prev) => self.page = Home,
             (_, Next) => self.page = Focus,
-            _ => {}
+            (_, Main) => {}
         }
     }
 }

@@ -13,12 +13,15 @@ mod bubble;
 mod calendar;
 mod clipboard;
 mod controller;
+mod cover;
 #[cfg(feature = "distribution")]
 mod distribution;
 mod ears;
+mod glass;
 mod jobs;
 mod media;
 mod monitor;
+mod player;
 use nox::media::Player;
 mod settings;
 mod shelf;
@@ -334,13 +337,13 @@ impl Island {
         unsafe { self.performSelector_withObject_afterDelay(sel!(noxTrim:), None, duration + 0.02) }
     }
     /// Bubbles stand beside a resting notch only. Returns whether they may show.
-    fn bubbles(&self, row: &Row, media: &media::Transport, reduced: bool) -> bool {
+    fn bubbles(&self, row: Option<&Row>, media: &media::Transport, reduced: bool) -> bool {
         let d = self.ivars();
         let Some(surface) = &d.surface else {
             return false;
         };
         let rest = !d.state.get().expanded() && !d.locked.get();
-        let row = rest.then_some(row);
+        let row = row.filter(|_| rest);
         if let Some(wait) = d.beads.show(&d.panel, surface, row, media, reduced) {
             // SAFETY: noxLand: is registered on Island and takes one nullable object.
             unsafe {
@@ -352,7 +355,7 @@ impl Island {
                 self.performSelector_withObject_afterDelay(sel!(noxLand:), None, wait + 0.02)
             }
         }
-        rest
+        row.is_some()
     }
     /// Behind the lock screen the notch only shows a padlock and takes no input.
     fn lock(&self, locked: bool) {
@@ -392,6 +395,10 @@ struct AppData {
     receipt_rejected: Cell<bool>,
     controls: Cell<Option<(Page, [&'static str; 3])>>,
     media: media::Transport,
+    /// The full screen player, only while it is open.
+    show: RefCell<Option<std::rc::Rc<player::Show>>>,
+    /// The card of the lock screen.
+    card: RefCell<Option<std::rc::Rc<player::Card>>>,
     ears: ears::Ears,
     sources: RefCell<signals::Sources>,
     settings: OnceCell<Retained<NSWindow>>,
@@ -453,6 +460,9 @@ define_class!(
     }
     impl Delegate{
         #[cfg(feature="gallery")]
+        #[unsafe(method(noxTour:))]
+        fn tour(&self,_sender:Option<&AnyObject>){self.rehearse("tour")}
+        #[cfg(feature="gallery")]
         #[unsafe(method(noxSmoke:))]
         fn smoke(&self,_sender:Option<&AnyObject>){
             self.exercise_panel()
@@ -474,6 +484,8 @@ define_class!(
             if islands.iter().all(|i|!i.ivars().raised.get()||i.ivars().locked.get()){return}
             if islands.iter().any(|i|i.ivars().state.get()!=State::Closed){self.lower(1.5)}else{self.rebuild(false)}
         }
+        #[unsafe(method(noxCurtain:))]
+        fn curtain(&self,_sender:Option<&AnyObject>){self.drop_show()}
         #[unsafe(method(noxPlayerExit:))]
         fn player_exit(&self,_note:&NSNotification){self.check_player()}
         #[unsafe(method(noxClockChanged:))]
@@ -549,6 +561,7 @@ impl Delegate {
             return;
         }
         data.deck.borrow_mut().session(controller::now(), locked);
+        self.drop_show();
         let islands = data.islands.borrow().clone();
         for island in &islands {
             island.lock(locked)
@@ -569,6 +582,8 @@ impl Delegate {
     }
     fn rebuild(&self, intro: bool) {
         let mtm = self.mtm();
+        self.drop_show();
+        self.drop_card();
         let old = self.ivars().islands.take();
         for island in old {
             island.retire()
@@ -625,7 +640,7 @@ impl Delegate {
                     if shut {
                         island.lock(true)
                     } else {
-                        island.bubbles(&row, media, true);
+                        island.bubbles(Some(&row), media, true);
                     }
                 }
                 next.push(island);
@@ -792,6 +807,7 @@ impl Delegate {
                 self.ivars().ears.here.set(true);
                 self.ears_card(true, 3800);
             }
+            "music" | "player" | "lock-player" | "tour" => self.rehearse(name),
             pane => self.preferences_at(pane.parse().unwrap_or(0)),
         }
     }
@@ -834,6 +850,17 @@ impl Delegate {
                 assert_eq!(d.beads.standing(), 1);
             }
             4 => {
+                // The full screen player hides the bubble until it is gone.
+                data.deck.borrow_mut().track = Some(nox::gallery::track());
+                self.open_show();
+                assert!(data.show.borrow().is_some());
+                assert_eq!(d.beads.standing(), 0);
+                self.drop_show();
+                data.deck.borrow_mut().track = None;
+                self.pump();
+                assert_eq!(d.beads.standing(), 1);
+            }
+            5 => {
                 island.send(Event::DragEnter);
                 self.pump();
                 assert_eq!(d.state.get(), State::Dragging);

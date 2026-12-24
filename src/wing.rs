@@ -24,7 +24,6 @@ pub enum Mark {
 pub enum Tail {
     None,
     Text(String),
-    Level(f64),
     /// Battery outline with its fill and its percentage.
     Cell(u8),
     Wave,
@@ -39,7 +38,6 @@ pub struct Wing {
 const EDGE: f64 = 17.;
 const INNER: f64 = 5.;
 const CELL: f64 = 26.;
-const BAR: f64 = 46.;
 
 impl Wing {
     fn new(mark: Mark, word: &str, tail: Tail, color: &'static str) -> Self {
@@ -72,15 +70,12 @@ impl Wing {
         };
         let gap = if mark > 0. { 5. } else { 0. };
         let word = match self.tail {
-            // A moving volume never resizes the notch.
-            Tail::Level(_) => gap + width("100%").max(width("Muted")),
             _ if self.word.is_empty() => 0.,
             _ => gap + width(&self.word),
         };
         let tail = match &self.tail {
             Tail::None => 0.,
             Tail::Text(t) => width(t),
-            Tail::Level(_) => BAR,
             Tail::Cell(p) => width(&format!("{p}%")) + 5. + CELL,
             Tail::Wave => 20.,
         };
@@ -139,7 +134,6 @@ impl Wing {
                 let font = Font(12., Align::Right, Type::Digits);
                 n.push(text(end - room, y - 8., room, t, font, c));
             }
-            Tail::Level(ratio) => scene::gauge(&mut n, end - BAR, y - 2.5, BAR, 5., *ratio, c),
             Tail::Cell(percent) => {
                 let ratio = f64::from((*percent).min(100)) / 100.;
                 let x = end - CELL;
@@ -185,13 +179,6 @@ pub fn glance(b: &Banner) -> Option<Wing> {
     }
     let percent = (b.ratio * 100.).round() as u8;
     Some(match b.title.as_str() {
-        "Volume" => Wing::new(
-            Mark::Icon(Icon::Speaker),
-            &format!("{percent}%"),
-            Tail::Level(b.ratio),
-            INK,
-        ),
-        "Muted" => Wing::new(Mark::Icon(Icon::Mute), "Muted", Tail::Level(0.), PEACH),
         "Power" => {
             let state = b.detail.rsplit(" · ").next().unwrap_or_default();
             let (word, color) = match state {
@@ -315,7 +302,7 @@ mod tests {
             d.notice(0, title.into(), detail.into(), ratio, 1000);
             current(&d, 0, false)
         };
-        assert_eq!(show("Volume", "Speakers", 0.4).unwrap().word, "40%");
+        assert_eq!(show("Volume", "Speakers", 0.4), None);
         assert_eq!(
             show("Power", "72% · Charging", 0.72).unwrap().word,
             "Charging"

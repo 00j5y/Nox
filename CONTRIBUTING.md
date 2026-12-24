@@ -93,7 +93,7 @@ The Mac workflow on GitHub is started by a maintainer. It does not run on pull r
 ## House rules
 
 - **Light.** The targets are 15 MB at most and under 0.1% CPU at idle. No polling while nothing happens: listen for system events.
-- **Private.** No account, no telemetry, no network calls. Never read the clipboard in the background.
+- **Private.** No account, no telemetry, no network call without a switch the user turned on. Never read the clipboard in the background.
 - **Few dependencies.** Each new one needs a good reason.
 - **Comfortable for everyone.** Respect Reduce Motion and give controls a VoiceOver label.
 - **Careful with private macOS interfaces.** Use one only when there is no public way, with a fallback, and document it.

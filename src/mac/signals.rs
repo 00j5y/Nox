@@ -63,6 +63,45 @@ fn output() -> Option<Audio> {
         })
     }
 }
+/// Volume of the current output, from 0 to 1. None when it has no control.
+pub(super) fn level() -> Option<f64> {
+    let audio = output()?;
+    let volume = f64::from(audio.volume?) / 100.;
+    Some(if audio.muted { 0. } else { volume })
+}
+/// Only called for the volume bar of the player.
+pub(super) fn set_level(percent: u8) {
+    let set = |id: u32, mut a: Address, value: *const c_void| {
+        // SAFETY: both properties below hold one 32-bit value, alive for the
+        // call. Outputs without the property return an error and stay as is.
+        unsafe {
+            AudioObjectSetPropertyData(
+                id,
+                NonNull::from(&mut a),
+                0,
+                ptr::null(),
+                4,
+                NonNull::new_unchecked(value.cast_mut()),
+            ) == 0
+        }
+    };
+    // SAFETY: the default output is one AudioObjectID.
+    let Some(id) = unsafe { get::<u32>(SYSTEM, route()) }.filter(|v| *v != 0) else {
+        return;
+    };
+    let volume = f32::from(percent.min(100)) / 100.;
+    let channel = |ch| address(kAudioDevicePropertyVolumeScalar, OUTPUT, ch);
+    let value = ptr::from_ref(&volume).cast();
+    if !set(id, channel(0), value) {
+        set(id, channel(1), value);
+        set(id, channel(2), value);
+    }
+    if percent > 0 {
+        let off = 0u32;
+        let mute = address(kAudioDevicePropertyMute, OUTPUT, 0);
+        set(id, mute, ptr::from_ref(&off).cast());
+    }
+}
 fn field<'a>(dict: &'a CFDictionary, key: &CStr) -> Option<&'a CFType> {
     let k = CFString::from_str(key.to_str().ok()?);
     // SAFETY: borrowed CF values are valid while this IOPS dictionary is alive.

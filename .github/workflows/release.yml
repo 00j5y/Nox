@@ -1,0 +1,39 @@
+name: Nox release
+# A version tag, such as v0.1.0, publishes the last build kept on the "builds" branch.
+# It refuses a build that failed its tests or that comes from different app code.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+          git show origin/builds:RESULT.txt | tee "$RUNNER_TEMP/result"
+          grep -qx "result=success" "$RUNNER_TEMP/result"
+          built="$(sed -n 's/^commit=//p' "$RUNNER_TEMP/result")"
+          changes="$(git diff -I'^license = ' "$built" HEAD -- src packaging Cargo.toml Cargo.lock)"
+          if [[ -n "$changes" ]]; then
+              echo "The app changed since build $built. Push a build-* tag first." >&2
+              exit 1
+          fi
+          notes="$PWD/docs/releases/$GITHUB_REF_NAME.md"
+          tail -n +3 "$notes" > "$RUNNER_TEMP/notes.md"
+          mkdir "$RUNNER_TEMP/files"
+          for file in Nox.dmg Nox.zip; do git show "origin/builds:$file" > "$RUNNER_TEMP/files/$file"; done
+          title="$(head -1 "$notes" | sed 's/^# //')"
+          cd "$RUNNER_TEMP/files"
+          sha256sum Nox.dmg Nox.zip | tee SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" Nox.dmg Nox.zip SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --title "$title" --notes-file "$RUNNER_TEMP/notes.md"

@@ -97,7 +97,7 @@ const PANES: [Pane; 14] = [
         "Privacy",
         "hand.raised.fill",
         ui::BLUE,
-        "No telemetry, no account, no cloud service.",
+        "No telemetry, no account. Online lyrics only if you turn them on.",
     ),
     pane(
         "Shortcuts",
@@ -184,6 +184,12 @@ const OPTIONS: &[Choice] = &[
         "Taller virtual notch",
         "30 points, for screens without a camera",
     ),
+    choice(
+        1,
+        "NoGlass",
+        "Clear glass",
+        "The desktop shows through an open notch",
+    ),
     choice(2, "Fast", "Faster spring", "Shorter, firmer movements"),
     choice(2, "Still", "Reduce motion", "Cards appear without movement"),
     choice(
@@ -191,6 +197,12 @@ const OPTIONS: &[Choice] = &[
         "NoArtwork",
         "Album artwork",
         "Read from Apple Music, kept in memory only",
+    ),
+    choice(
+        3,
+        "Online",
+        "Lyrics and Spotify covers",
+        "Sends title, artist and length to lrclib.net",
     ),
     choice(
         4,
@@ -215,6 +227,12 @@ const OPTIONS: &[Choice] = &[
         "NoLock",
         "Padlock",
         "Closes with your Mac, opens when you unlock it",
+    ),
+    choice(
+        5,
+        "LockPlayer",
+        "Player on the lock screen",
+        "Shows the current track while your Mac is locked",
     ),
     choice(
         5,
@@ -693,7 +711,11 @@ impl Delegate {
             self.jobs();
         }
         if *key == "NoArtwork" {
-            self.ivars().media.cover.take();
+            self.ivars().media.forget();
+            self.transport(None);
+        }
+        if *key == "Online" {
+            self.ivars().media.words.take();
             self.transport(None);
         }
         if let Some(menu) = self.ivars().status.get().and_then(|s| s.menu(self.mtm())) {

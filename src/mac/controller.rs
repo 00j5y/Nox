@@ -69,6 +69,13 @@ define_class!(
             with_owner(|d|d.peek());
             true
         }
+        #[unsafe(method(mouseMoved:))]
+        fn moved(&self,event:&NSEvent){
+            let p=event.locationInWindow();
+            self.point(Some((p.x,p.y)))
+        }
+        #[unsafe(method(mouseExited:))]
+        fn left(&self,_event:&NSEvent){self.point(None)}
         #[unsafe(method(scrollWheel:))]
         fn scroll(&self,event:&NSEvent){
             if event.momentumPhase()!=NSEventPhase::None||!event.hasPreciseScrollingDeltas(){return}
@@ -110,9 +117,43 @@ define_class!(
 );
 
 impl Canvas {
+    /// Light behind the control under the pointer, only on an open card.
+    fn point(&self, p: Option<(f64, f64)>) {
+        let Some(window) = self.window() else { return };
+        with_owner(|d| {
+            let list = d.ivars().islands.borrow().clone();
+            let number = window.windowNumber();
+            let Some(i) = list
+                .iter()
+                .find(|i| i.ivars().panel.windowNumber() == number)
+            else {
+                return;
+            };
+            let data = i.ivars();
+            let Some(surface) = &data.surface else { return };
+            let open = matches!(data.state.get(), State::Expanded | State::Leaving);
+            let p = p.filter(|_| open && !surface.is_short());
+            surface.hover(p, motion_reduced())
+        })
+    }
     pub(super) fn make(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
         // SAFETY: Standard designated initializer, no added instance variables.
         let view: Retained<Self> = unsafe { msg_send![Self::alloc(mtm),initWithFrame:frame] };
+        let options = NSTrackingAreaOptions::MouseEnteredAndExited
+            | NSTrackingAreaOptions::MouseMoved
+            | NSTrackingAreaOptions::ActiveAlways
+            | NSTrackingAreaOptions::InVisibleRect;
+        // SAFETY: the view owns the area and implements its selectors.
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                NSRect::default(),
+                options,
+                Some(&view),
+                None,
+            )
+        };
+        view.addTrackingArea(&area);
         view.setAccessibilityElement(true);
         view.setAccessibilityRole(Some(unsafe { NSAccessibilityButtonRole }));
         view.setAccessibilityLabel(Some(ns_string!("Nox · Show activity")));
@@ -121,14 +162,14 @@ impl Canvas {
     }
 }
 
-fn date(fmt: &NSString, offset: f64) -> String {
+pub(super) fn date(fmt: &NSString, offset: f64) -> String {
     let formatter = NSDateFormatter::new();
     formatter.setDateFormat(Some(fmt));
     formatter
         .stringFromDate(&NSDate::dateWithTimeIntervalSinceNow(offset))
         .to_string()
 }
-fn hour(offset: f64) -> String {
+pub(super) fn hour(offset: f64) -> String {
     date(ns_string!("HH:mm"), offset)
 }
 
@@ -206,17 +247,7 @@ fn face(deck: &Deck, t: u64, notice: bool, app: &AppData) -> Face {
         }
         Music => {
             if let Some(track) = &deck.track {
-                let at = track.at(t);
-                let mut f = new(
-                    &track.name,
-                    &track.artist,
-                    fraction(at, track.duration),
-                    MINT,
-                );
-                if track.duration > 0 {
-                    f.pair = Some((duration(at), duration(track.duration)));
-                }
-                f
+                player::live(track, t)
             } else {
                 let status = app.media.status.get();
                 let detail = if status.is_empty() {
@@ -277,11 +308,17 @@ impl Delegate {
             if deck.track.is_some()
                 && matches!(
                     a,
-                    Action::Prev | Action::Main | Action::Next | Action::Seek(_)
+                    Action::Prev
+                        | Action::Main
+                        | Action::Next
+                        | Action::Seek(_)
+                        | Action::Shuffle
+                        | Action::Repeat
+                        | Action::Player
                 )
             {
                 drop(deck);
-                self.transport(Some(a));
+                self.play(a);
                 return;
             }
             if a == Action::Main {
@@ -371,6 +408,8 @@ impl Delegate {
         let mut lives = Vec::new();
         let reduced = motion_reduced();
         let mut regular = None;
+        // The full screen player shows nothing but music, on every screen.
+        let watching = data.show.borrow().is_some();
         for island in data.islands.borrow().iter() {
             let d = island.ivars();
             let Some(surface) = &d.surface else { continue };
@@ -387,7 +426,7 @@ impl Delegate {
             if surface.wings(row.wing.clone(), open, &data.media, reduced, false) && !open {
                 island.settle(reduced)
             }
-            if island.bubbles(&row, &data.media, reduced) {
+            if island.bubbles((!watching).then_some(&row), &data.media, reduced) {
                 lives.extend(row.lives())
             }
             match state {
@@ -424,7 +463,9 @@ impl Delegate {
             .into_iter()
             .chain(next_bubble(&deck, t, lives.into_iter(), display.saving))
             .min();
-        if let Some(d) = deadline {
+        drop(deck);
+        let screens = self.screens(t, wall).map(|ms| t + ms);
+        if let Some(d) = deadline.into_iter().chain(screens).min() {
             self.schedule(d.saturating_sub(now()).max(10) as f64 / 1000.)
         }
     }

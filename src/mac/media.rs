@@ -1,18 +1,26 @@
 //! Session-scoped approval per player. Fixed AppleScript commands only.
 //! Distributed messages are untrusted hints, never commands or metadata.
 use super::*;
+use cover::Turn;
 use nox::{
     activity::Track,
-    media::{Player, artwork},
+    lyrics::{self, Lyrics, Words},
+    media::{Player, address, artwork},
+    stage,
 };
 use objc2_core_foundation::*;
-use objc2_core_graphics::CGImage;
+use objc2_core_graphics::*;
 use objc2_image_io::*;
 use std::{
     io::Read,
     process::{Command, Stdio},
 };
-#[derive(Default)]
+/// Title and artist: enough to tell one track from the next.
+type Key = (String, String);
+fn key(track: &Track) -> Key {
+    (track.name.clone(), track.artist.clone())
+}
+type Picture = RefCell<Option<CFRetained<CGImage>>>;
 pub(super) struct Transport {
     player: Cell<Option<Player>>,
     epoch: Cell<u64>,
@@ -20,7 +28,64 @@ pub(super) struct Transport {
     dirty: Cell<bool>,
     queued: RefCell<std::collections::VecDeque<Action>>,
     pub(super) status: Cell<&'static str>,
-    pub(super) cover: RefCell<Option<CFRetained<CGImage>>>,
+    pub(super) cover: Picture,
+    /// Only loaded while the full screen player is open.
+    pub(super) large: Picture,
+    pub(super) palette: Cell<Option<[[f64; 3]; 3]>>,
+    pub(super) turn: Cell<Turn>,
+    /// Track of the current cover. The picture is read once per track.
+    drawn: RefCell<Option<Key>>,
+    wide: Cell<bool>,
+    pub(super) words: RefCell<Words>,
+    spoken: RefCell<Option<Key>>,
+}
+impl Default for Transport {
+    fn default() -> Self {
+        Self {
+            player: Cell::new(None),
+            epoch: Cell::new(0),
+            busy: Cell::new(false),
+            dirty: Cell::new(false),
+            queued: RefCell::default(),
+            status: Cell::new(""),
+            cover: RefCell::default(),
+            large: RefCell::default(),
+            palette: Cell::new(None),
+            turn: Cell::new(Turn::Next),
+            drawn: RefCell::default(),
+            wide: Cell::new(false),
+            words: RefCell::default(),
+            spoken: RefCell::default(),
+        }
+    }
+}
+impl Transport {
+    pub(super) fn accent(&self) -> Option<[f64; 3]> {
+        self.palette.get().map(|p| stage::accent(p[0]))
+    }
+    pub(super) fn forget(&self) {
+        self.cover.take();
+        self.large.take();
+        self.palette.set(None);
+        self.drawn.take();
+    }
+    /// A cover drawn for Nox, for photos.
+    #[cfg(feature = "gallery")]
+    pub(super) fn rehearse(&self, path: &str) {
+        self.wide.set(true);
+        self.forget();
+        if let Ok(bytes) = std::fs::read(path) {
+            self.dress(&bytes)
+        }
+    }
+    fn dress(&self, bytes: &[u8]) {
+        let small = thumbnail(bytes, 96);
+        self.palette.set(small.as_deref().and_then(sample));
+        if self.wide.get() {
+            self.large.replace(thumbnail(bytes, 640));
+        }
+        self.cover.replace(small);
+    }
 }
 fn hint(p: Player) -> &'static NSString {
     match p {
@@ -33,7 +98,8 @@ pub(super) fn running(p: Player) -> bool {
         .count()
         > 0
 }
-fn script(p: Player, body: &str, art: bool) -> Option<String> {
+/// Runs a fixed script. Data comes back in source form when `raw` is set.
+fn script(p: Player, body: &str, raw: bool, limit: u64) -> Option<String> {
     let id = p.id();
     let source = format!(
         r#"if application id "{id}" is not running then return ""
@@ -44,17 +110,20 @@ end tell
 end timeout"#
     );
     let mut cmd = Command::new("/usr/bin/osascript");
-    if art {
+    if raw {
         cmd.args(["-s", "s"]);
     }
+    cmd.args(["-e", &source]);
+    String::from_utf8(output(cmd, limit)?).ok()
+}
+/// Output of a system tool, refused past a limit.
+fn output(mut cmd: Command, limit: u64) -> Option<Vec<u8>> {
     let mut child = cmd
-        .args(["-e", &source])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let limit = if art { 1_048_640 } else { 4096 };
     let mut raw = Vec::new();
     let result = child.stdout.take()?.take(limit + 1).read_to_end(&mut raw);
     if result.is_err() || raw.len() as u64 > limit {
@@ -62,13 +131,54 @@ end timeout"#
         let _ = child.wait();
         return None;
     }
-    if !child.wait().ok()?.success() {
-        return None;
-    }
-    String::from_utf8(raw).ok()
+    child.wait().ok()?.success().then_some(raw)
 }
-fn query(p: Player, action: Option<Action>, cover: bool) -> Option<(Track, Option<Vec<u8>>)> {
-    let command = match action {
+/// One HTTPS request by the system curl, without cookies, account or redirect.
+/// Returns the status and the body. Only called after the user agreed.
+fn fetch(url: &str, limit: usize) -> Option<(u16, Vec<u8>)> {
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.args(["-q", "--silent", "--globoff", "--proto", "=https"])
+        .args(["--connect-timeout", "5", "--max-time", "12"])
+        .args(["--max-filesize", &limit.to_string()])
+        .args(["--write-out", "%{http_code}", "--url", url]);
+    let mut raw = output(cmd, limit as u64 + 3)?;
+    let code = raw.split_off(raw.len().checked_sub(3)?);
+    Some((std::str::from_utf8(&code).ok()?.parse().ok()?, raw))
+}
+/// Lyrics stored in Apple Music, then the online ones once allowed.
+fn words(p: Player, track: &Track, online: bool) -> Words {
+    let own = || {
+        let body = "set sep to ASCII character 31\n\
+            return (name of current track) & sep & (lyrics of current track)";
+        let raw = script(p, body, false, 65_536)?;
+        let (name, text) = raw.split_once('\u{1f}')?;
+        // The player may already be on another track.
+        let same = track.name.starts_with(name.trim()) || name.starts_with(&track.name);
+        same.then(|| Lyrics::lrc(text).or_else(|| Lyrics::plain(text)))?
+    };
+    let own = (p == Player::Music).then(own).flatten();
+    if own.as_ref().is_some_and(|l| l.synced) || !online {
+        return own.map_or(Words::Ask, Words::Found);
+    }
+    let found = match lyrics::address(track).map(|url| fetch(&url, lyrics::REPLY)) {
+        Some(Some((200, body))) => lyrics::reply(&String::from_utf8_lossy(&body)),
+        Some(Some((404, _))) | None => Words::Missing,
+        Some(_) => Words::Offline,
+    };
+    match (found, own) {
+        (Words::Found(l), _) | (_, Some(l)) => Words::Found(l),
+        (other, None) => other,
+    }
+}
+struct Wish {
+    action: Option<Action>,
+    cover: bool,
+    online: bool,
+    /// Track whose cover is already here.
+    have: Option<Key>,
+}
+fn query(p: Player, wish: Wish) -> Option<(Track, Option<Vec<u8>>)> {
+    let command = match wish.action {
         Some(Action::Prev) => "previous track".into(),
         Some(Action::Main) => "playpause".into(),
         Some(Action::Next) => "next track".into(),
@@ -77,7 +187,36 @@ fn query(p: Player, action: Option<Action>, cover: bool) -> Option<(Track, Optio
             percent.min(100),
             if p == Player::Spotify { 100000 } else { 100 }
         ),
+        Some(Action::Shuffle) => match p {
+            Player::Music => "try\nset shuffle enabled to not shuffle enabled\nend try".into(),
+            Player::Spotify => "try\nset shuffling to not shuffling\nend try".into(),
+        },
+        Some(Action::Repeat) => match p {
+            Player::Music => r#"try
+if song repeat is off then
+set song repeat to all
+else if song repeat is all then
+set song repeat to one
+else
+set song repeat to off
+end if
+end try"#
+                .into(),
+            Player::Spotify => "try\nset repeating to not repeating\nend try".into(),
+        },
         _ => String::new(),
+    };
+    // A live stream has neither mode.
+    let modes = match p {
+        Player::Music => {
+            r#"if shuffle enabled then set mixCode to "1"
+if song repeat is all then set againCode to "1"
+if song repeat is one then set againCode to "2""#
+        }
+        Player::Spotify => {
+            r#"if shuffling then set mixCode to "1"
+if repeating then set againCode to "1""#
+        }
     };
     let mul = if p == Player::Spotify { 1 } else { 1000 };
     let body = format!(
@@ -85,26 +224,63 @@ fn query(p: Player, action: Option<Action>, cover: bool) -> Option<(Track, Optio
 set sep to ASCII character 31
 set stateCode to "0"
 if player state is playing then set stateCode to "1"
+set mixCode to "0"
+set againCode to "0"
+try
+{modes}
+end try
 set trackRef to current track
 set ms to round ((duration of trackRef) * {mul})
 set pos to round (player position * 1000)
-return (ms as text) & sep & (pos as text) & sep & stateCode & sep & (name of trackRef) & sep & (artist of trackRef)"#
+return (ms as text) & sep & (pos as text) & sep & stateCode & sep & mixCode & sep & againCode & sep & (name of trackRef) & sep & (artist of trackRef)"#
     );
-    let raw = script(p, &body, false)?;
+    let raw = script(p, &body, false, 4096)?;
     let track = p.parse(&raw, controller::now())?;
-    let bytes = if cover && p == Player::Music && running(p) {
-        script(p, "return raw data of artwork 1 of current track", true).and_then(|v| artwork(&v))
+    let known = wish.have.is_some_and(|k| k == key(&track));
+    let bytes = if !wish.cover || known || !running(p) {
+        None
+    } else if p == Player::Music {
+        let body = "return raw data of artwork 1 of current track";
+        script(p, body, true, 4_194_400).and_then(|v| artwork(&v))
+    } else if wish.online {
+        // Spotify only gives an address. It needs the same agreement as lyrics.
+        script(p, "return artwork url of current track", false, 512)
+            .and_then(|v| fetch(address(&v)?, 2_097_152))
+            .and_then(|(code, body)| (code == 200).then_some(body))
     } else {
         None
     };
     Some((track, bytes))
 }
-fn thumbnail(bytes: Vec<u8>) -> Option<CFRetained<CGImage>> {
-    // SAFETY: ImageIO consumes a CFString -> CFType options dictionary. Limit
-    // the decoded thumbnail to 96 pixels. Keep a single result per process.
+/// Average colours of a small copy.
+fn sample(image: &CGImage) -> Option<[[f64; 3]; 3]> {
+    const SIDE: usize = 24;
+    let mut pixels = [0u8; SIDE * SIDE * 4];
+    let space = CGColorSpace::new_device_rgb()?;
+    // SAFETY: the buffer outlives the context, with SIDE rows of SIDE * 4 bytes.
+    let ctx = unsafe {
+        CGBitmapContextCreate(
+            pixels.as_mut_ptr().cast(),
+            SIDE,
+            SIDE,
+            8,
+            SIDE * 4,
+            Some(&space),
+            CGImageAlphaInfo::PremultipliedLast.0,
+        )
+    }?;
+    let side = SIDE as f64;
+    let all = NSRect::new(NSPoint::new(0., 0.), NSSize::new(side, side));
+    CGContext::draw_image(Some(&ctx), all, Some(image));
+    drop(ctx);
+    stage::palette(&pixels)
+}
+fn thumbnail(bytes: &[u8], side: i32) -> Option<CFRetained<CGImage>> {
+    // SAFETY: ImageIO consumes a CFString -> CFType options dictionary. The
+    // decoded copy never exceeds the given side. Keep one track per process.
     unsafe {
-        let source = CGImageSource::with_data(&CFData::from_bytes(&bytes), None)?;
-        let max = CFNumber::new_i32(96);
+        let source = CGImageSource::with_data(&CFData::from_bytes(bytes), None)?;
+        let max = CFNumber::new_i32(side);
         let opts = CFDictionary::<CFString, CFType>::from_slices(
             &[
                 kCGImageSourceCreateThumbnailFromImageAlways,
@@ -144,7 +320,9 @@ impl Delegate {
         m.dirty.set(false);
         m.queued.borrow_mut().clear();
         self.ivars().deck.borrow_mut().track = None;
-        m.cover.take();
+        m.forget();
+        m.words.take();
+        m.spoken.take();
         m.status.set("Choose a player in the Nox menu");
         if let Some(p) = p {
             self.ivars().deck.borrow_mut().page = Page::Music;
@@ -201,21 +379,39 @@ impl Delegate {
         }
         m.status.set("Connecting…");
         let epoch = m.epoch.get();
-        let cover = !settings::on("NoArtwork");
+        let wish = Wish {
+            action,
+            cover: !settings::on("NoArtwork"),
+            online: settings::on("Online"),
+            // The full screen player asks once more, for a sharper copy.
+            have: if m.wide.get() && m.large.borrow().is_none() {
+                None
+            } else {
+                m.drawn.borrow().clone()
+            },
+        };
         let work = move || {
-            let reply = autoreleasepool(|_| query(p, action, cover));
+            let reply = autoreleasepool(|_| query(p, wish));
             dispatch2::DispatchQueue::main().exec_async(move || {
                 controller::with_owner(|d| {
                     let m = &d.ivars().media;
                     m.busy.set(false);
                     if epoch == m.epoch.get() {
                         if let Some((track, bytes)) = reply {
-                            m.cover.replace(
-                                bytes
-                                    .filter(|_| !settings::on("NoArtwork"))
-                                    .and_then(thumbnail),
-                            );
+                            if m.drawn.borrow().as_ref() != Some(&key(&track)) {
+                                m.turn.set(if action == Some(Action::Prev) {
+                                    Turn::Back
+                                } else {
+                                    Turn::Next
+                                });
+                                m.forget();
+                            }
+                            if let Some(bytes) = bytes.filter(|_| !settings::on("NoArtwork")) {
+                                m.dress(&bytes);
+                                m.drawn.replace(Some(key(&track)));
+                            }
                             d.ivars().deck.borrow_mut().track = Some(track);
+                            d.verses();
                             d.pump();
                         } else {
                             d.player(None);
@@ -228,6 +424,56 @@ impl Delegate {
                         d.transport(next)
                     } else if m.dirty.replace(false) {
                         d.transport(None)
+                    }
+                })
+            });
+        };
+        dispatch2::DispatchQueue::global_queue(dispatch2::GlobalQueueIdentifier::QualityOfService(
+            dispatch2::DispatchQoS::Utility,
+        ))
+        .exec_async(work);
+    }
+    /// The full screen player shows a sharper copy of the cover.
+    pub(super) fn sharpen(&self, wide: bool) {
+        let m = &self.ivars().media;
+        m.wide.set(wide);
+        if wide {
+            self.transport(None)
+        } else {
+            m.large.take();
+        }
+    }
+    /// Looks for the lyrics of the current track, only while they are on screen.
+    pub(super) fn verses(&self) {
+        let data = self.ivars();
+        let m = &data.media;
+        let (Some(p), Some(track)) = (m.player.get(), data.deck.borrow().track.clone()) else {
+            return;
+        };
+        if !self.reading() {
+            return;
+        }
+        let online = settings::on("Online");
+        let id = key(&track);
+        let again = match *m.words.borrow() {
+            Words::Ask => online,
+            Words::Offline => true,
+            _ => false,
+        };
+        if m.spoken.borrow().as_ref() == Some(&id) && !again {
+            return;
+        }
+        m.spoken.replace(Some(id.clone()));
+        m.words.replace(Words::Searching);
+        let work = move || {
+            let found = autoreleasepool(|_| words(p, &track, online));
+            dispatch2::DispatchQueue::main().exec_async(move || {
+                controller::with_owner(|d| {
+                    let m = &d.ivars().media;
+                    // An answer for an older track is dropped.
+                    if m.spoken.borrow().as_ref() == Some(&id) {
+                        m.words.replace(found);
+                        d.pump()
                     }
                 })
             });
