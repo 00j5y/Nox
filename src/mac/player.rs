@@ -841,6 +841,14 @@ impl Delegate {
     /// Frees the window and the large cover.
     pub(super) fn drop_show(&self) {
         if let Some(show) = self.ivars().show.take() {
+            // SAFETY: registered selector. A late one must not close the next player.
+            unsafe {
+                NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(
+                    self,
+                    sel!(noxCurtain:),
+                    None,
+                )
+            };
             show.window.orderOut(None);
             self.sharpen(false);
         }
