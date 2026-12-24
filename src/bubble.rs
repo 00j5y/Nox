@@ -1,6 +1,7 @@
 //! Two small bubbles beside the resting notch, one more activity in each.
 //! Horizontal distances start at the camera and grow outwards on both sides.
-//! Every size is a share of the height of the notch.
+//! The height of the notch gives every distance around it and the height of a
+//! bubble, which gives every size inside the bubble.
 use crate::{
     Layout,
     activity::{Deck, Lock, Page},
@@ -102,9 +103,13 @@ fn split(list: &[Live]) -> [Option<Live>; 2] {
     sides
 }
 
+/// Height of a bubble, as a share of the notch. Both have the same lower edge:
+/// the rest stays empty between the bubble and the top of the screen.
+const TALL: f64 = 0.9;
 /// Width of a bubble with an album cover. The other ones are discs.
 const WIDE: f64 = 1.23;
-/// Free space on the centre line, between the visible sides.
+/// Free space on the centre line of a bubble, between the visible sides, as a
+/// share of the notch.
 const GAP: f64 = 0.328;
 const COVER: f64 = 0.6;
 /// Corners of the cover, as a share of its side.
@@ -117,7 +122,7 @@ const CALENDAR: f64 = 0.455;
 /// Smallest distance to the side of the screen, in points.
 const MARGIN: f64 = 2.;
 
-/// One sign on a black shape as tall as the notch.
+/// One sign on a black shape, a little smaller than the notch.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bubble {
     pub live: Live,
@@ -138,11 +143,11 @@ impl Bubble {
         };
         Self { live, mark, color }
     }
-    /// The sign decides, not the side.
-    pub fn width(&self, height: f64) -> f64 {
+    /// The sign decides, not the side. `size` is the height of the bubble.
+    pub fn width(&self, size: f64) -> f64 {
         match self.mark {
-            Mark::Cover => height * WIDE,
-            _ => height,
+            Mark::Cover => size * WIDE,
+            _ => size,
         }
     }
     /// Boxes from the lower left corner of a square as tall as the bubble, with
@@ -196,7 +201,7 @@ pub fn cover(size: f64) -> (Box2, f64) {
 pub struct Spot {
     /// From the camera to the side of the notch, concave corners included.
     pub flank: f64,
-    /// Height of the notch and of a bubble. Both share a centre line.
+    /// Height of the notch.
     pub height: f64,
 }
 impl Spot {
@@ -212,8 +217,16 @@ impl Spot {
             spot.flank * 2. <= layout.open.w && spot.near() + widest + MARGIN <= layout.reach;
         (fits && spot.height > 0.).then_some(spot)
     }
+    /// Height of a bubble.
+    pub fn size(&self) -> f64 {
+        self.height * TALL
+    }
     pub fn radius(&self) -> f64 {
-        self.height / 2.
+        self.size() / 2.
+    }
+    /// From the top of the screen to the centre line of a bubble.
+    pub fn depth(&self) -> f64 {
+        self.height - self.radius()
     }
     /// Concave corners at the top make the visible body a little narrower.
     pub fn lip(&self) -> f64 {
@@ -230,15 +243,16 @@ impl Spot {
         self.flank - self.lip() + self.gap()
     }
     /// What a point touches: `x` from the camera, `y` down from the top.
-    /// `shown` holds the width of each visible bubble. The gap touches nothing.
+    /// `shown` holds the width of each visible bubble. The space around it, above
+    /// included, touches nothing.
     pub fn hit(&self, shown: [Option<f64>; 2], x: f64, y: f64) -> Option<Zone> {
         let r = self.radius();
         let bubble = Side::BOTH.into_iter().find(|&side| {
             shown[side as usize].is_some_and(|width| {
                 let first = self.near() + r;
                 let away = side.sign() * x;
-                let middle = away.clamp(first, first + (width - self.height).max(0.));
-                (away - middle).hypot(y - r) <= r
+                let middle = away.clamp(first, first + (width - self.size()).max(0.));
+                (away - middle).hypot(y - self.depth()) <= r
             })
         });
         if let Some(side) = bubble {
@@ -284,7 +298,10 @@ impl Row {
         let wing = news.or_else(|| wing::activity(deck, now, false));
         let side = wing.as_ref().map_or(0., Wing::side);
         let bubbles = sides.map(|s| s.map(|live| Bubble::new(live, deck, now)));
-        let widths = bubbles.iter().flatten().map(|b| b.width(layout.closed.h));
+        let widths = bubbles
+            .iter()
+            .flatten()
+            .map(|b| b.width(layout.closed.h * TALL));
         let Some(spot) = Spot::new(layout, side, widths.fold(0., f64::max)) else {
             return alone();
         };
@@ -408,12 +425,13 @@ pub fn strip(spot: &Spot, poses: &[Pose]) -> (f64, f64) {
     ends
 }
 /// Frame of a panel that shows a bubble between two distances from the camera,
-/// in whole points of the screen, y up.
-pub fn window(layout: &Layout, side: Side, (near, far): (f64, f64)) -> Box2 {
+/// in whole points of the screen, y up. It leaves the space above the bubble.
+pub fn window(layout: &Layout, spot: &Spot, side: Side, (near, far): (f64, f64)) -> Box2 {
     let place = |away: f64| layout.center + side.sign() * away;
     let (a, b) = (place(near), place(far));
     let (left, right) = (a.min(b).floor(), a.max(b).ceil());
-    let (bottom, top) = ((layout.top - layout.closed.h).floor(), layout.top.ceil());
+    let low = layout.top - spot.height;
+    let (bottom, top) = (low.floor(), (low + spot.size()).ceil());
     Box2 {
         x: left,
         y: bottom,
@@ -436,7 +454,7 @@ pub fn outline(spot: &Spot, pose: Pose) -> [Step; 16] {
     let r = spot.radius();
     let wall = -spot.lip();
     let near = travel(spot, pose);
-    let long = (pose.width - spot.height).max(0.);
+    let long = (pose.width - spot.size()).max(0.);
     let reach = near - wall;
     let full = spot.gap();
     let snap = full * 0.6;
@@ -478,7 +496,7 @@ pub fn outline(spot: &Spot, pose: Pose) -> [Step; 16] {
 
     // The other half stays on the notch and sinks into it, deep enough to clear
     // its round corner.
-    let root = wall - r * 0.3;
+    let root = wall - r * 0.36;
     let end = mix(middle + seam, root, back);
     let foot = (neck + r * 0.22) * (1. - back);
     let hook = mix(root, end, 0.35);
@@ -708,7 +726,7 @@ mod tests {
             }
         }
     }
-    /// Shares of the height of the notch, measured on the reference.
+    /// The notch gives the gap and the bubble, the bubble gives all the rest.
     #[test]
     fn a_bubble_keeps_its_proportions_on_every_notch() {
         let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
@@ -718,27 +736,30 @@ mod tests {
                 let row = Row::new(&deck(bits), NOW, &l, true, true);
                 for b in row.bubbles.into_iter().flatten() {
                     let wide = b.live == Live::Music;
-                    assert!(near(b.width(h), if wide { 1.23 * h } else { h }));
+                    let (s, tall) = (row.spot.unwrap(), 0.9 * h);
+                    let n = b.draw(s.size());
+                    assert!(near(b.width(tall), if wide { 1.23 * tall } else { tall }));
                     // From the visible side, not from the concave corner.
-                    let (s, n) = (row.spot.unwrap(), b.draw(h));
                     assert!(near(s.near() - (s.flank - s.lip()), 0.328 * h));
-                    assert!(near(s.radius() * 2., h));
+                    assert!(near(s.size(), tall) && near(s.radius() * 2., tall));
+                    // The same lower edge as the notch.
+                    assert!(near(s.depth() + s.radius(), h));
                     let f = &n[0].frame;
                     match b.mark {
                         Mark::Cover => {
-                            assert!(near(f.w, 0.6 * h) && f.w == f.h);
+                            assert!(near(f.w, 0.6 * tall) && f.w == f.h);
                             let Paint::Blend(round, _) = n[0].paint else {
                                 panic!()
                             };
                             assert!(near(round, 0.23 * f.w));
-                            let (place, corner) = cover(h);
+                            let (place, corner) = cover(s.size());
                             assert!(*f == place && round == corner);
                         }
                         Mark::Ring(_, ratio) => {
                             assert_eq!(n.len(), 2);
-                            assert!(near(f.w, 0.355 * h) && f.w == f.h);
+                            assert!(near(f.w, 0.355 * tall) && f.w == f.h);
                             assert_eq!(f, &n[1].frame);
-                            let stroke = (0.04 * h).max(1.);
+                            let stroke = (0.04 * s.size()).max(1.);
                             assert_eq!(n[0].paint, Paint::Dial(1., stroke));
                             assert_eq!(n[1].paint, Paint::Dial(ratio, stroke));
                             assert_eq!(n[1].color, b.color);
@@ -747,10 +768,10 @@ mod tests {
                     }
                 }
             }
-            let meeting = Bubble::new(Live::Meeting, &deck(1), NOW).draw(h);
+            let meeting = Bubble::new(Live::Meeting, &deck(1), NOW).draw(0.9 * h);
             assert_eq!(meeting.len(), 1);
             // The calendar covers 85 % of its box.
-            let seen = meeting[0].frame.w * 0.85 / h;
+            let seen = meeting[0].frame.w * 0.85 / (0.9 * h);
             assert!((0.36..=0.4).contains(&seen));
         }
         assert_eq!((DASHES, DASH), (8, 0.8));
@@ -778,7 +799,7 @@ mod tests {
     #[test]
     fn bubbles_clear_the_notch_and_the_screen() {
         for l in layouts() {
-            let widest = l.closed.h * WIDE;
+            let widest = l.closed.h * TALL * WIDE;
             // 86 is the widest wing.
             for side in [0., 30., 60., 86.] {
                 let s = Spot::new(&l, side, widest).unwrap();
@@ -788,16 +809,16 @@ mod tests {
                 // The round end stays away from the whole side of the notch,
                 // concave corner included.
                 for i in 0..=400 {
-                    let y = s.height * f64::from(i) / 400.;
+                    let y = s.height - s.size() * f64::from(i) / 400.;
                     let ear = s.lip() * (1. - (y / s.lip()).min(1.).sqrt()).powi(2);
                     let notch = s.flank - s.lip() + ear;
-                    let bubble = s.near() + r - (r * r - (r - y) * (r - y)).max(0.).sqrt();
+                    let bubble = s.near() + r - (r * r - (s.depth() - y).powi(2)).max(0.).sqrt();
                     assert!(bubble - notch >= s.gap() - 1e-9, "{y}");
                 }
             }
         }
         // The notch stays centred: the nearest side of the screen decides.
-        for (w, wings) in [(288., false), (289., true), (420., true), (900., true)] {
+        for (w, wings) in [(283., false), (284., true), (420., true), (900., true)] {
             let screen = Screen {
                 size: Size { w, h: 800. },
                 inset: 0.,
@@ -805,9 +826,13 @@ mod tests {
                 ..wide()
             };
             let l = screen.layout(true).unwrap();
-            assert_eq!(Spot::new(&l, 60., 22. * WIDE).is_some(), wings, "{w}");
-            if let Some(s) = Spot::new(&l, 60., 22. * WIDE) {
-                assert!(s.near() + 22. * WIDE <= w / 2.);
+            assert_eq!(
+                Spot::new(&l, 60., 22. * TALL * WIDE).is_some(),
+                wings,
+                "{w}"
+            );
+            if let Some(s) = Spot::new(&l, 60., 22. * TALL * WIDE) {
+                assert!(s.near() + 22. * TALL * WIDE <= w / 2.);
             }
         }
     }
@@ -816,10 +841,10 @@ mod tests {
     fn a_bubble_at_rest_never_meets_the_panel_of_the_notch() {
         for l in layouts() {
             for side in 0..=86 {
-                let s = Spot::new(&l, f64::from(side), l.closed.h * WIDE).unwrap();
-                for width in [l.closed.h, l.closed.h * WIDE] {
+                let s = Spot::new(&l, f64::from(side), l.closed.h * TALL * WIDE).unwrap();
+                for width in [s.size(), s.size() * WIDE] {
                     let ends = (s.near(), s.near() + width);
-                    let [left, right] = Side::BOTH.map(|side| window(&l, side, ends));
+                    let [left, right] = Side::BOTH.map(|side| window(&l, &s, side, ends));
                     // One point is left to a notch panel on whole points.
                     assert!(left.x + left.w < l.center - s.flank - 1.);
                     assert!(right.x > l.center + s.flank + 1.);
@@ -882,39 +907,44 @@ mod tests {
     #[test]
     fn clicks_between_the_notch_and_a_bubble_touch_nothing() {
         for l in layouts() {
-            let h = l.closed.h;
-            for width in [h, h * WIDE] {
+            let (h, size) = (l.closed.h, l.closed.h * TALL);
+            for width in [size, size * WIDE] {
                 let s = Spot::new(&l, 60., width).unwrap();
-                let (both, r) = ([Some(width); 2], s.radius());
+                let (both, r, line) = ([Some(width); 2], s.radius(), s.depth());
                 assert_eq!(s.hit(both, 0., 5.), Some(Zone::Notch));
                 for side in Side::BOTH {
                     let x = |away: f64| side.sign() * away;
                     let bubble = Some(Zone::Bubble(side));
                     let body = s.flank - s.lip();
-                    assert_eq!(s.hit(both, x(body - 0.1), r), Some(Zone::Notch));
+                    assert_eq!(s.hit(both, x(body - 0.1), line), Some(Zone::Notch));
                     for step in 1..20 {
                         let gap = x(body + s.gap() * f64::from(step) / 20.);
-                        assert_eq!(s.hit(both, gap, r), None);
+                        assert_eq!(s.hit(both, gap, line), None);
                     }
                     // Both round ends and all that lies between them.
                     for away in [0.1, r, width / 2., width - r, width - 0.1] {
-                        assert_eq!(s.hit(both, x(s.near() + away), r), bubble);
+                        assert_eq!(s.hit(both, x(s.near() + away), line), bubble);
                     }
-                    for y in [0.1, h - 0.1] {
+                    for y in [h - size + 0.1, h - 0.1] {
                         assert_eq!(s.hit(both, x(s.near() + width / 2.), y), bubble);
                     }
-                    assert_eq!(s.hit(both, x(s.near() + width + 0.1), r), None);
+                    assert_eq!(s.hit(both, x(s.near() + width + 0.1), line), None);
                     // Corners of the square window around the bubble.
-                    for y in [0.5, h - 0.5] {
+                    for y in [h - size + 0.5, h - 0.5] {
                         for away in [0.5, width - 0.5] {
                             assert_eq!(s.hit(both, x(s.near() + away), y), None);
                         }
+                    }
+                    // The space above the bubble, up to the top of the screen.
+                    for step in 0..20 {
+                        let y = (h - size) * f64::from(step) / 20.;
+                        assert_eq!(s.hit(both, x(s.near() + width / 2.), y), None);
                     }
                     // The visible part of the concave corner is the notch.
                     assert_eq!(s.hit(both, x(s.flank - 0.1), 0.), Some(Zone::Notch));
                     let mut shown = both;
                     shown[side as usize] = None;
-                    assert_eq!(s.hit(shown, x(s.near() + r), r), None);
+                    assert_eq!(s.hit(shown, x(s.near() + r), line), None);
                 }
             }
         }
@@ -964,8 +994,8 @@ mod tests {
     fn the_neck_stretches_breaks_and_keeps_its_steps() {
         let kinds = |s: &[Step]| s.iter().map(std::mem::discriminant).collect::<Vec<_>>();
         for l in layouts() {
-            let h = l.closed.h;
-            let s = Spot::new(&l, 60., h * WIDE).unwrap();
+            let (h, size) = (l.closed.h, l.closed.h * TALL);
+            let s = Spot::new(&l, 60., size * WIDE).unwrap();
             let (r, wall) = (s.radius(), -s.lip());
             let pose = |width, out| Pose {
                 flank: s.flank,
@@ -973,8 +1003,8 @@ mod tests {
                 out,
             };
             // A disc and a capsule share their steps, to turn into each other.
-            let reference = kinds(&outline(&s, pose(h, 0.)));
-            for width in [h, h * 1.1, h * WIDE] {
+            let reference = kinds(&outline(&s, pose(size, 0.)));
+            for width in [size, size * 1.1, size * WIDE] {
                 let mut last = f64::MAX;
                 let mut broken = false;
                 for i in 0..=500 {
@@ -1031,13 +1061,51 @@ mod tests {
             }
         }
     }
+    /// The bubble hangs beside the notch: same lower edge, a visible space above.
+    #[test]
+    fn a_bubble_never_touches_the_top_of_the_screen() {
+        for l in layouts() {
+            let floor = l.top - l.closed.h;
+            for scale in [1., WIDE] {
+                let s = Spot::new(&l, 60., l.closed.h * scale).unwrap();
+                let width = s.size() * scale;
+                let pose = |out| Pose {
+                    flank: s.flank,
+                    width,
+                    out,
+                };
+                let edges = |out| {
+                    let all = trace(&outline(&s, pose(out)));
+                    let up = all.iter().map(|p| l.top - s.depth() + p[1]);
+                    up.fold((f64::MAX, f64::MIN), |(a, b), y| (a.min(y), b.max(y)))
+                };
+                let (low, high) = edges(1.);
+                assert!((low - floor).abs() < 0.01, "{low}");
+                // Two points at least, on the smallest notch too.
+                assert!(high <= l.top - 2., "{high}");
+                for side in Side::BOTH {
+                    let panel = window(&l, &s, side, (s.near(), s.near() + width));
+                    assert!(panel.y <= low && panel.y + panel.h >= high - 1e-9);
+                    // On whole points: a part of the space has no window at all.
+                    assert!(panel.y + panel.h <= l.top - 2., "{panel:?}");
+                    let above = side.sign() * (s.near() + width / 2.);
+                    assert_eq!(s.hit([Some(width); 2], above, 1.), None);
+                }
+                // It leaves the notch without rising or falling.
+                for i in 0..=100 {
+                    let (bottom, top) = edges(f64::from(i) / 100.);
+                    assert!((bottom - low).abs() < 0.01 && (top - high).abs() < 0.01);
+                }
+            }
+        }
+    }
     /// The notch hides a bubble behind its body, not under its round corners.
     #[test]
     fn a_moving_bubble_is_never_cut_by_its_panel() {
         for l in layouts() {
-            let h = l.closed.h;
+            let h = l.closed.h * TALL;
             let s = Spot::new(&l, 60., h * WIDE).unwrap();
-            let (wall, round) = (-s.lip(), (h * 0.44).min(22.));
+            let (wall, round) = (-s.lip(), (s.height * 0.44).min(22.));
             let hidden = |x: f64, y: f64| {
                 let across = ((wall - x) / round).clamp(0., 1.);
                 x <= wall && s.radius() + y >= round * (1. - across.sqrt()).powi(2) - 0.05
@@ -1046,14 +1114,14 @@ mod tests {
             let mut check = |go: &Motion| {
                 let poses: Vec<_> = go.poses().collect();
                 let ends = strip(&s, &poses);
-                let panels = Side::BOTH.map(|side| (side, window(&l, side, ends)));
+                let panels = Side::BOTH.map(|side| (side, window(&l, &s, side, ends)));
                 for pose in &poses {
                     for [x, y] in trace(&outline(&s, *pose)) {
                         let seen = !hidden(x, y);
                         deep += (seen && x < wall - 2.) as usize;
                         for (side, panel) in &panels {
                             let away = l.center + side.sign() * (pose.flank + x);
-                            let up = l.top - s.radius() + y;
+                            let up = l.top - s.depth() + y;
                             let inside = (panel.x..=panel.x + panel.w).contains(&away)
                                 && (panel.y - 1e-3..=panel.y + panel.h + 1e-3).contains(&up);
                             assert!(inside || !seen, "cut in sight: {side:?} {pose:?} {x} {y}");
@@ -1083,7 +1151,7 @@ mod tests {
     #[test]
     fn a_new_sign_keeps_the_near_side_in_place() {
         for l in layouts() {
-            let h = l.closed.h;
+            let h = l.closed.h * TALL;
             let s = Spot::new(&l, 60., h * WIDE).unwrap();
             let at = |width| Pose {
                 flank: s.flank,

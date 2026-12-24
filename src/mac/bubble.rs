@@ -74,10 +74,10 @@ impl Bead {
         skin.setFillColor(Some(&NSColor::blackColor().CGColor()));
         host.addSublayer(&skin);
         let content = CALayer::layer();
-        content.setFrame(frame(0., 0., spot.height, spot.height));
+        content.setFrame(frame(0., 0., spot.size(), spot.size()));
         host.addSublayer(&content);
         let picture = CALayer::layer();
-        let (place, round) = cover(spot.height);
+        let (place, round) = cover(spot.size());
         picture.setFrame(rect_of(&place));
         picture.setCornerRadius(round);
         picture.setMasksToBounds(true);
@@ -148,16 +148,16 @@ impl Bead {
             let name = format!("Nox · {}", bubble.live.name());
             self.setAccessibilityLabel(Some(&NSString::from_str(&name)));
         }
-        let nodes = bubble.draw(d.spot.height);
+        let nodes = bubble.draw(d.spot.size());
         sync(&d.content, &mut tiles, nodes, d.scale, reduced)
     }
     /// Fits the panel to a range of distances from the camera and returns
     /// where the camera and the centre line are inside it.
     fn fit(&self, panel: &NSPanel, ends: (f64, f64)) -> NSPoint {
         let d = self.ivars();
-        let place = window(&d.layout, d.side, ends);
+        let place = window(&d.layout, &d.spot, d.side, ends);
         panel.setFrame_display(rect_of(&place), true);
-        let middle = d.layout.top - d.spot.radius();
+        let middle = d.layout.top - d.spot.depth();
         NSPoint::new(d.layout.center - place.x, middle - place.y)
     }
     fn path(&self, at: NSPoint, pose: Pose) -> CFRetained<CGMutablePath> {
@@ -250,10 +250,11 @@ impl Beads {
         let mut moved = false;
         for (slot, side) in self.slots.borrow_mut().iter_mut().zip(Side::BOTH) {
             let bubble = row.and_then(|r| r.bubbles[side as usize]);
-            let width = bubble.map(|b| b.width(surface.layout.closed.h));
+            let spot = row.and_then(|r| r.spot);
+            let width = bubble.zip(spot).map(|(b, s)| b.width(s.size()));
             if slot.is_none()
                 && let Some(width) = width
-                && let Some(spot) = row.and_then(|r| r.spot)
+                && let Some(spot) = spot
             {
                 let mtm = notch.mtm();
                 let at = Pose {
@@ -350,13 +351,13 @@ pub(super) fn still(
         return Vec::new();
     };
     let open = surface.layout.open;
-    let at = NSPoint::new(open.w / 2., open.h - spot.radius());
+    let at = NSPoint::new(open.w / 2., open.h - spot.depth());
     let sides = Side::BOTH.into_iter().zip(row.bubbles);
     sides
         .filter_map(|(side, bubble)| {
             let pose = Pose {
                 flank: spot.flank,
-                width: bubble?.width(spot.height),
+                width: bubble?.width(spot.size()),
                 out,
             };
             let bead = Bead::make(mtm, surface, side, spot, pose);

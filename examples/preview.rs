@@ -80,10 +80,10 @@ fn detached(index: usize, scene: &Detached) -> String {
             continue;
         };
         let at = |x: f64| w / 2. + side.sign() * (spot.flank + x);
-        let y = |v: f64| spot.radius() - v;
+        let (size, y) = (spot.size(), |v: f64| spot.depth() - v);
         let pose = Pose {
             flank: spot.flank,
-            width: bubble.width(h),
+            width: bubble.width(size),
             out: scene.out,
         };
         let mut d = String::new();
@@ -109,20 +109,20 @@ fn detached(index: usize, scene: &Detached) -> String {
                 Motion::still(Pose { out: 0., ..pose }).turn(Pose { out: 1., ..pose }, 0., false);
             strip(&spot, &go.poses().collect::<Vec<_>>())
         };
-        let panel = window(&scene.layout, side, ends);
+        let panel = window(&scene.layout, &spot, side, ends);
         let (x, y) = (
             panel.x - scene.layout.center + w / 2.,
             scene.layout.top - panel.y - panel.h,
         );
-        let left = at(travel(&spot, pose) + pose.width / 2.) - h / 2.;
+        let left = at(travel(&spot, pose) + pose.width / 2.) - size / 2.;
         let id = format!("b{index}{}", side as usize);
         write!(
             s,
-            r##"<clipPath id="p{id}"><rect x="{x}" y="{y}" width="{}" height="{}"/></clipPath><g clip-path="url(#p{id})"><path d="{d}" fill="black"/><g transform="translate({left})">"##,
-            panel.w, panel.h,
+            r##"<clipPath id="p{id}"><rect x="{x}" y="{y}" width="{}" height="{}"/></clipPath><g clip-path="url(#p{id})"><path d="{d}" fill="black"/><g transform="translate({left} {})">"##,
+            panel.w, panel.h, h - size,
         )
         .unwrap();
-        paint(&mut s, bubble.draw(h), h, &id);
+        paint(&mut s, bubble.draw(size), size, &id);
         s.push_str("</g></g>");
     }
     write!(
