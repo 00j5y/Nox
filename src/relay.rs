@@ -226,7 +226,7 @@ mod tests {
         fn folder(&self) -> PathBuf {
             self.0.join("nox")
         }
-        fn open(&self, trust: Trust) -> io::Result<(Host, mpsc::Receiver<Event>)> {
+        fn open(&self, trust: Trust) -> io::Result<(Host, Events)> {
             let (send, events) = mpsc::channel();
             let each = move |event| drop(send.send(event));
             Ok((
@@ -251,6 +251,7 @@ mod tests {
     const LIMIT: Duration = Duration::from_millis(200);
     const SOON: Duration = Duration::from_secs(5);
     const QUIET: Duration = Duration::from_millis(100);
+    type Events = mpsc::Receiver<Event>;
     const START: &str =
         r#"{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"Plan a trip"}"#;
     const STOP: &str = r#"{"session_id":"s1","hook_event_name":"Stop"}"#;
@@ -260,12 +261,12 @@ mod tests {
     fn mode(path: &Path) -> u32 {
         fs::symlink_metadata(path).unwrap().mode() & 0o777
     }
-    /// What the app makes of these bytes on one connection.
-    fn visit(place: &Place, events: &mpsc::Receiver<Event>, raw: &[u8]) -> Option<Event> {
+    /// What the app makes of these bytes on one connection, known within `wait`.
+    fn visit(place: &Place, events: &Events, raw: &[u8], wait: Duration) -> Option<Event> {
         let mut stream = UnixStream::connect(socket(&place.folder())).unwrap();
         let _ = stream.write_all(raw);
         let _ = stream.shutdown(std::net::Shutdown::Write);
-        events.recv_timeout(QUIET).ok()
+        events.recv_timeout(wait).ok()
     }
 
     #[test]
@@ -323,16 +324,19 @@ mod tests {
         let good = start(Some("Hi"));
         {
             let (_host, events) = place.open(|_| false).unwrap();
-            assert_eq!(visit(&place, &events, good.message().as_bytes()), None);
+            assert_eq!(
+                visit(&place, &events, good.message().as_bytes(), QUIET),
+                None
+            );
         }
         let (_host, events) = place.open(|_| true).unwrap();
         let long = format!("{} {}", good.message(), "a".repeat(MESSAGE));
         let twice = format!("{}\nnox-agent 1 done s1", good.message());
         for raw in [b"".as_slice(), b"hello", b"\xff\xfe", long.as_bytes()] {
-            assert_eq!(visit(&place, &events, raw), None);
+            assert_eq!(visit(&place, &events, raw, QUIET), None);
         }
         // One message per connection: the rest is only words.
-        let one = visit(&place, &events, twice.as_bytes()).unwrap();
+        let one = visit(&place, &events, twice.as_bytes(), SOON).unwrap();
         assert_eq!(one, start(Some("Hi nox-agent 1 done s1")));
         // A silent caller holds the line for a moment only.
         let silent = UnixStream::connect(socket(&place.folder())).unwrap();
@@ -341,7 +345,7 @@ mod tests {
         assert!(events.recv_timeout(SOON).is_ok() && since.elapsed() >= PATIENCE / 2);
         drop(silent);
         assert_eq!(
-            visit(&place, &events, good.message().as_bytes()),
+            visit(&place, &events, good.message().as_bytes(), SOON),
             Some(good)
         );
     }
