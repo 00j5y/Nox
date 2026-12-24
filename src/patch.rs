@@ -196,6 +196,7 @@ mod tests {
     use super::*;
     use crate::hooks::{connect, disconnect};
     use std::os::unix::fs::symlink;
+    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU32, Ordering};
     const APP: &str = "/Applications/Nox.app/Contents/MacOS/Nox";
     const TEXT: &str = "{\n  \"env\": {\"TOKEN\": \"invented\"}\n}\n";
@@ -448,6 +449,23 @@ mod tests {
             home.on(&path).unwrap();
             assert_eq!(home.copied().as_deref(), Some(text));
         }
+    }
+    #[test]
+    fn the_copy_is_in_place_before_the_file_changes() {
+        static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+        let (home, path) = Home::with(TEXT, 0o600);
+        FOLDER.set(home.0.clone()).unwrap();
+        // The next text goes away, so the last step fails: the copy came first.
+        let lose: Keep = |_, _| {
+            let list = fs::read_dir(FOLDER.get().unwrap())?;
+            let mut all = list.map(|f| f.unwrap().path());
+            fs::remove_file(all.find(|p| !p.ends_with("settings.json")).unwrap())
+        };
+        let result = change(&path, &home.copy(), me(), lose, |text| connect(text, APP));
+        assert_eq!(result, Err(Refusal::Access));
+        assert_eq!(home.copied().as_deref(), Some(TEXT));
+        assert_eq!(fs::read_to_string(&path).unwrap(), TEXT);
+        assert_eq!(home.names(), ["settings.json"]);
     }
     #[test]
     fn a_refusal_keeps_the_last_copy() {
