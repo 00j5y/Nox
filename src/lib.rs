@@ -2,8 +2,11 @@
 #![forbid(unsafe_code)]
 pub mod activity;
 pub mod files;
+pub mod hooks;
 pub mod icon;
 pub mod lyrics;
+#[cfg(unix)]
+pub mod patch;
 pub mod pods;
 pub mod scene;
 pub mod stage;
