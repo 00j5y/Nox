@@ -134,17 +134,18 @@ fn app() -> Option<String> {
     let path = path.into_string().ok()?;
     (path.starts_with('/') && !path.contains("/AppTranslocation/")).then_some(path)
 }
+/// What to say, and whether there is something to disconnect.
 /// Reads the file only while the settings are open. Shows none of it.
-pub(super) fn state() -> &'static str {
+pub(super) fn state() -> (&'static str, bool) {
     let ready = || {
         let text = patch::read(&file()?, user()).ok()?;
         hooks::connected(&text, &app()?).ok()
     };
     match (settings::on("ClaudeCode"), ready()) {
-        (true, Some(true)) => "Connected",
-        (true, _) => "Its hooks are missing. Disconnect, then connect.",
-        (false, Some(true)) => "Off. Its hooks are still in the file.",
-        (false, _) => "Shows its icon while it works",
+        (true, Some(true)) => ("Connected", true),
+        (true, _) => ("Its hooks are missing. Disconnect, then connect.", true),
+        (false, Some(true)) => ("Off. Its hooks are still in the file.", true),
+        (false, _) => ("Shows its icon while it works", false),
     }
 }
 /// Access lists and extended attributes stay with the file.

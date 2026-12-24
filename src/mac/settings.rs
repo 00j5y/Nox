@@ -547,12 +547,13 @@ impl Delegate {
             let left = self.press(v, title, "Add hooks", 14, (right, y));
             self.press(v, title, "Cancel", 15, (left - 6., y));
         } else {
-            let (name, tag) = if on("ClaudeCode") {
+            let (state, connected) = claude::state();
+            let (name, tag) = if connected {
                 ("Disconnect", 16)
             } else {
                 ("Connect…", 13)
             };
-            let y = rows.add("Claude Code", claude::state(), 130.);
+            let y = rows.add("Claude Code", state, 130.);
             self.press(v, "Claude Code", name, tag, (right, y));
         }
         self.switches(&mut rows, CLAUDE);
