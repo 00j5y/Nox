@@ -29,6 +29,8 @@ mod shelf;
 mod signals;
 mod skylight;
 mod surface;
+#[cfg(feature = "gallery")]
+mod trial;
 mod ui;
 use nox::activity::{Action, Deck, Lock, Page};
 use nox::bubble::Row;
@@ -881,6 +883,11 @@ impl Delegate {
                 island.send(Event::Timeout);
                 self.rebuild(false);
                 assert!(d.retired.get());
+            }
+            6 => {
+                // The hooks take their time elsewhere, then call the next step.
+                data.smoke_stage.set(stage + 1);
+                return trial::start(self);
             }
             _ => {
                 assert!(!d.retired.get());

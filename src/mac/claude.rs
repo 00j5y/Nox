@@ -5,14 +5,14 @@ use nox::{activity::NoticeKind, hooks, patch, relay};
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::*;
 use std::os::{fd::AsRawFd, unix::ffi::OsStrExt, unix::net::UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// A hook that lasts holds the assistant back.
 const LIMIT: Duration = Duration::from_millis(150);
 
 /// A folder macOS keeps for this user alone, outside of what it cleans.
-fn folder() -> Option<PathBuf> {
+pub(super) fn folder() -> Option<PathBuf> {
     let mut path = [0u8; libc::PATH_MAX as usize];
     // SAFETY: the buffer is writable for the length given.
     let size = unsafe {
@@ -26,7 +26,7 @@ fn folder() -> Option<PathBuf> {
     let path = path.get(..size.checked_sub(1)?)?;
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(path)).join("local.nox"))
 }
-fn user() -> u32 {
+pub(super) fn user() -> u32 {
     // SAFETY: always succeeds and touches no memory.
     unsafe { libc::geteuid() }
 }
@@ -154,7 +154,7 @@ pub(super) fn state() -> (&'static str, bool) {
     }
 }
 /// Access lists and extended attributes stay with the file.
-fn keep(old: &std::fs::File, new: &std::fs::File) -> std::io::Result<()> {
+pub(super) fn keep(old: &std::fs::File, new: &std::fs::File) -> std::io::Result<()> {
     let what = libc::COPYFILE_ACL | libc::COPYFILE_XATTR;
     // SAFETY: two open files, and no state to share.
     let done =
@@ -175,6 +175,22 @@ fn change(edit: impl FnOnce(&str) -> Result<String, hooks::Refusal>) -> Talk {
     }
 }
 
+/// Gives every event of the socket in `folder` to the display.
+pub(super) fn listen(folder: &Path) -> std::io::Result<relay::Host> {
+    let each = |event| {
+        // One at a time: a crowd waits outside instead of piling up here.
+        dispatch2::DispatchQueue::main().exec_sync(|| {
+            controller::with_owner(|d| {
+                if d.ivars().claude.borrow().is_some() {
+                    d.ivars().deck.borrow_mut().agent(event, controller::now());
+                    d.schedule(0.03)
+                }
+            })
+        })
+    };
+    relay::Host::open(folder, user(), same_user, each)
+}
+
 impl Delegate {
     /// Opens or closes the channel as the settings say.
     pub(super) fn claude(&self) {
@@ -190,19 +206,7 @@ impl Delegate {
             && let Some(folder) = folder()
         {
             ICON.set(icon());
-            let each = |event| {
-                // One at a time: a crowd waits outside instead of piling up here.
-                dispatch2::DispatchQueue::main().exec_sync(|| {
-                    controller::with_owner(|d| {
-                        if d.ivars().claude.borrow().is_some() {
-                            d.ivars().deck.borrow_mut().agent(event, controller::now());
-                            d.schedule(0.03)
-                        }
-                    })
-                })
-            };
-            let host = relay::Host::open(&folder, user(), same_user, each);
-            data.claude.replace(host.ok());
+            data.claude.replace(listen(&folder).ok());
         }
         controller::repaint()
     }
