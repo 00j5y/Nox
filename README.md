@@ -125,11 +125,12 @@ Nothing runs just to look alive. Core Animation handles the motion, cards refres
 
 ## Privacy
 
-- No account, analytics, advertising or cloud service.
+- No account, analytics or advertising. Nox makes no network request until you turn on **Lyrics and Spotify covers**.
+- With that switch on, the title, artist and length of the current track go to [LRCLIB](https://lrclib.net) while lyrics are on screen, and Spotify covers load from Spotify. Nothing else leaves your Mac.
 - The clipboard is never read in the background.
 - The calendar is only read, never edited.
 - File Shelf stores references and never moves or deletes your files.
-- While the Mac is locked, the notch shows a padlock and nothing else.
+- While the Mac is locked, the notch shows a padlock and nothing else. A small music player can join it, only if you ask for it in Settings.
 
 ## Build it yourself
 
