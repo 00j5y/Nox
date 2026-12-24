@@ -23,8 +23,11 @@ case "click":
                 mouseButton: .left)?.post(tap: .cghidEventTap)
         usleep(60_000)
     }
+case "point":
+    for i in 0...10 { glide(mid + Double(args[2])! + 10 - Double(i), Double(args[3])!) }
 case "motion":
-    print("reduce motion", NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    print("reduce motion", NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+          "transparency", NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
 case "lock", "unlock":
     // The same messages macOS sends. The screen itself is not locked.
     let name = args[1] == "lock" ? "com.apple.screenIsLocked" : "com.apple.screenIsUnlocked"
