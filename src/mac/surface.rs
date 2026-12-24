@@ -796,7 +796,7 @@ impl Surface {
     /// Puts the icon of the installed app exactly over the neutral sign.
     fn sign(&self, face: Option<&Face>) {
         let place = face.and_then(Face::badge);
-        let image = place.as_ref().and_then(|_| claude::picture());
+        let image = face.and_then(|f| assistant::picture(f.agent?));
         let picture = image.as_deref().map(|image| image.as_ref() as &AnyObject);
         // SAFETY: only a retained CGImage is used as layer content.
         unsafe { self.badge.setContents(picture) };
@@ -942,7 +942,7 @@ impl Surface {
 pub(super) fn picture(mark: Mark, media: &media::Transport) -> Option<cover::Picture> {
     match mark {
         Mark::Cover => media.cover.borrow().clone(),
-        Mark::App => claude::picture(),
+        Mark::App(who) => assistant::picture(who),
         _ => None,
     }
 }

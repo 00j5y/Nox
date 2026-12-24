@@ -24,11 +24,13 @@ pub fn read(path: &Path, user: u32) -> Result<String, Refusal> {
 }
 /// Reads the file, asks for its new text and puts it in place in one step.
 /// The bytes it had go to `copy` first, in a folder only Nox uses. The same
-/// text writes nothing, a refusal neither, and the last copy stays.
+/// text writes nothing, a refusal neither, and the last copy stays. The folder
+/// of a new file is only made with `make`.
 pub fn change(
     path: &Path,
     copy: &Path,
     user: u32,
+    make: bool,
     keep: Keep,
     edit: impl FnOnce(&str) -> Result<String, Refusal>,
 ) -> Result<(), Refusal> {
@@ -43,7 +45,7 @@ pub fn change(
     }
     match found {
         Some(found) => found.replace(&new, copy, user, keep),
-        None => create(path, &new),
+        None => create(path, &new, make),
     }
 }
 
@@ -142,8 +144,11 @@ impl Found {
         Ok(())
     }
 }
-fn create(path: &Path, new: &str) -> Result<(), Refusal> {
+fn create(path: &Path, new: &str, make: bool) -> Result<(), Refusal> {
     let folder = path.parent().ok_or(Refusal::Access)?;
+    if !make && !folder.exists() {
+        return Err(Refusal::Folder);
+    }
     if let Err(e) = DirBuilder::new().mode(0o700).create(folder)
         && e.kind() != ErrorKind::AlreadyExists
     {
@@ -194,6 +199,7 @@ impl Drop for Draft {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assistant::Assistant::{Claude, Codex};
     use crate::hooks::{connect, disconnect};
     use std::os::unix::fs::symlink;
     use std::sync::OnceLock;
@@ -229,10 +235,19 @@ mod tests {
         }
         fn on(&self, path: &Path) -> Result<(), Refusal> {
             let keep: Keep = |_, _| Ok(());
-            change(path, &self.copy(), me(), keep, |text| connect(text, APP))
+            change(path, &self.copy(), me(), true, keep, |text| {
+                connect(Claude, text, APP)
+            })
         }
         fn off(&self, path: &Path) -> Result<(), Refusal> {
-            change(path, &self.copy(), me(), |_, _| Ok(()), disconnect)
+            change(
+                path,
+                &self.copy(),
+                me(),
+                true,
+                |_, _| Ok(()),
+                |t| disconnect(Claude, t),
+            )
         }
         fn at(&self, name: &str) -> PathBuf {
             self.0.join(name)
@@ -275,7 +290,7 @@ mod tests {
             let (home, path) = Home::with(TEXT, rights);
             home.on(&path).unwrap();
             let text = fs::read_to_string(&path).unwrap();
-            assert_eq!(text, connect(TEXT, APP).unwrap());
+            assert_eq!(text, connect(Claude, TEXT, APP).unwrap());
             assert_eq!(home.copied().as_deref(), Some(TEXT));
             assert_eq!(mode(&path), rights);
             let before = fs::metadata(&path).unwrap().ino();
@@ -312,6 +327,23 @@ mod tests {
         assert_eq!(home.on(&home.at("a/b/settings.json")), Err(Refusal::Access));
     }
     #[test]
+    fn a_folder_that_is_not_for_nox_is_never_made() {
+        let home = Home::new();
+        let path = home.at("codex/hooks.json");
+        let go = |edit: fn(&str) -> Result<String, Refusal>| {
+            change(&path, &home.copy(), me(), false, |_, _| Ok(()), edit)
+        };
+        let on = |text: &str| connect(Codex, text, APP);
+        assert_eq!(go(on), Err(Refusal::Folder));
+        assert_eq!(go(|text| disconnect(Codex, text)), Ok(()));
+        assert!(home.names().is_empty(), "nothing was made");
+        // The assistant ran once: its folder is there, the file can come.
+        fs::create_dir(home.at("codex")).unwrap();
+        assert_eq!(go(on), Ok(()));
+        assert_eq!(fs::read_to_string(&path).unwrap(), on(NEW).unwrap());
+        assert_eq!(mode(&path), 0o600);
+    }
+    #[test]
     fn a_link_stays_a_link() {
         let (home, real) = Home::with(TEXT, 0o600);
         fs::create_dir(home.at("claude")).unwrap();
@@ -321,7 +353,7 @@ mod tests {
         assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
         assert_eq!(
             fs::read_to_string(&real).unwrap(),
-            connect(TEXT, APP).unwrap()
+            connect(Claude, TEXT, APP).unwrap()
         );
         assert_eq!(fs::read_dir(home.at("claude")).unwrap().count(), 1);
         home.off(&path).unwrap();
@@ -344,8 +376,9 @@ mod tests {
                 &path,
                 &home.copy(),
                 me() + 1,
+                true,
                 |_, _| Ok(()),
-                |t| connect(t, APP)
+                |t| connect(Claude, t, APP)
             ),
             Err(Refusal::Access)
         );
@@ -390,10 +423,11 @@ mod tests {
                 &path,
                 &home.copy(),
                 me(),
+                true,
                 |_, _| Ok(()),
                 |text| {
                     meanwhile();
-                    connect(text, APP)
+                    connect(Claude, text, APP)
                 },
             );
             assert_eq!(result, Err(Refusal::Changed));
@@ -405,10 +439,11 @@ mod tests {
             &path,
             &home.copy(),
             me(),
+            true,
             |_, _| Ok(()),
             |text| {
                 write();
-                connect(text, APP)
+                connect(Claude, text, APP)
             },
         );
         assert_eq!(result, Err(Refusal::Changed));
@@ -419,7 +454,9 @@ mod tests {
     fn a_failure_on_the_way_leaves_the_file_alone() {
         let (home, path) = Home::with(TEXT, 0o600);
         let fail: Keep = |_, _| Err(ErrorKind::Other.into());
-        let result = change(&path, &home.copy(), me(), fail, |text| connect(text, APP));
+        let result = change(&path, &home.copy(), me(), true, fail, |text| {
+            connect(Claude, text, APP)
+        });
         assert_eq!(result, Err(Refusal::Access));
         assert_eq!(fs::read_to_string(&path).unwrap(), TEXT);
         assert_eq!(home.names(), ["settings.json"]);
@@ -461,7 +498,9 @@ mod tests {
             let mut all = list.map(|f| f.unwrap().path());
             fs::remove_file(all.find(|p| !p.ends_with("settings.json")).unwrap())
         };
-        let result = change(&path, &home.copy(), me(), lose, |text| connect(text, APP));
+        let result = change(&path, &home.copy(), me(), true, lose, |text| {
+            connect(Claude, text, APP)
+        });
         assert_eq!(result, Err(Refusal::Access));
         assert_eq!(home.copied().as_deref(), Some(TEXT));
         assert_eq!(fs::read_to_string(&path).unwrap(), TEXT);
@@ -531,8 +570,9 @@ mod tests {
             &path,
             &folder.join("more/copy.json"),
             me(),
+            true,
             |_, _| Ok(()),
-            |text| connect(text, APP),
+            |text| connect(Claude, text, APP),
         );
         assert_eq!(result, Err(Refusal::Copy));
         // The settings are the copy itself: it would replace what it protects.

@@ -267,6 +267,7 @@ mod tests {
 }
 pub mod agenda;
 pub mod agent;
+pub mod assistant;
 pub mod bubble;
 pub mod distribution;
 pub mod gallery;

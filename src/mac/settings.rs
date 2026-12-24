@@ -1,5 +1,5 @@
 //! Native, lazy settings. All controls share the delegate's main-thread lifetime.
-use super::claude::{self, Talk};
+use super::assistant::{self, Talk};
 use super::ui::{self, Ink, rect};
 use super::*;
 use nox::hooks::Link;
@@ -142,10 +142,11 @@ const fn choice(
         detail,
     }
 }
-/// The pane that also connects Claude Code.
+/// The pane that also connects the assistants.
 const LIVE: usize = 4;
-/// Row under that button, not a pane of its own.
-const CLAUDE: usize = PANES.len();
+/// Rows under those buttons, not panes of their own: one for each assistant.
+const CLAUDE: usize = PANES.len() + Assistant::Claude as usize;
+const CODEX: usize = PANES.len() + Assistant::Codex as usize;
 const OPTIONS: &[Choice] = &[
     choice(0, "Login", "Open at login", "Nox starts with your Mac"),
     choice(
@@ -235,6 +236,12 @@ const OPTIONS: &[Choice] = &[
         "Its first words, in memory only, never while locked",
     ),
     choice(
+        CODEX,
+        "CodexPrompt",
+        "Show the prompt",
+        "Its first words, in memory only, never while locked",
+    ),
+    choice(
         5,
         "NoLock",
         "Padlock",
@@ -316,7 +323,7 @@ const OPTIONS: &[Choice] = &[
 ];
 /// Pane, row title, button, tool.
 const LINKS: &[(usize, &str, &str, isize)] = &[
-    (0, "Setup guide", "Open", 19),
+    (0, "Setup guide", "Open", GUIDE),
     (0, "Welcome animation", "Replay", 8),
     (2, "See the current motion", "Preview", 8),
     (3, "Apple Music", "Connect", 5),
@@ -354,8 +361,37 @@ pub(super) fn on(key: &str) -> bool {
     NSUserDefaults::standardUserDefaults().boolForKey(&NSString::from_str(key))
 }
 const W: f64 = 720.;
-const H: f64 = 540.;
+/// As tall as the fullest pane, Live Activities, with its three lines of note.
+const H: f64 = 604.;
 const SIDE: f64 = 204.;
+/// Rows of the fullest pane.
+const TIGHT: f64 = 44.;
+/// The tool that opens the setup guide.
+pub(super) const GUIDE: isize = 19;
+/// Buttons to connect an assistant: `STEP` tags for each, far from other tools.
+const STEP: isize = 6;
+const STEPS: std::ops::Range<isize> = 100..100 + STEP * Assistant::ALL.len() as isize;
+/// Asks before it connects.
+pub(super) const ASK: isize = 0;
+pub(super) const LEAVE: isize = 3;
+pub(super) const fn step(who: Assistant, step: isize) -> isize {
+    STEPS.start + who as isize * STEP + step
+}
+/// Stops the build if another tool has the tag of one of these buttons.
+pub(super) const fn apart(tools: &[(isize, &str, &str)]) {
+    let mut i = 0;
+    while i < tools.len() {
+        assert!(tools[i].0 < STEPS.start || tools[i].0 >= STEPS.end);
+        i += 1
+    }
+}
+const _: () = {
+    let mut i = 0;
+    while i < LINKS.len() {
+        apart(&[(LINKS[i].3, "", "")]);
+        i += 1
+    }
+};
 
 /// Rows of one group, from top to bottom.
 struct Rows<'a> {
@@ -465,7 +501,7 @@ impl Delegate {
         }
         top = self.options(&v, index, top);
         if index == LIVE {
-            top = self.assistant(&v, talk, top);
+            top = self.assistants(&v, talk, top);
         }
         if index == 9 {
             top = self.displays(&v, top);
@@ -505,7 +541,7 @@ impl Delegate {
             top = rows.y - 16.;
         }
         let note = match index {
-            LIVE => &talk.note(),
+            LIVE => &talk.map_or_else(assistant::rest, |(who, talk)| talk.note(who)),
             5 => "Nox adds to the macOS indicators, it does not replace them.",
             6 => "Up to 128 references, cleared when Nox quits.",
             7 => "History stays in memory only. Pinned entries expire too.",
@@ -529,7 +565,8 @@ impl Delegate {
         if count == 0 {
             return top;
         }
-        let mut rows = Rows::new(v, top, count, 48.);
+        let height = if group == LIVE { TIGHT } else { 48. };
+        let mut rows = Rows::new(v, top, count, height);
         self.switches(&mut rows, group);
         rows.y - 16.
     }
@@ -537,15 +574,31 @@ impl Delegate {
         for (i, c) in OPTIONS.iter().enumerate().filter(|(_, c)| c.pane == group) {
             let b = rows.switch(c.title, c.detail, on(c.key) != c.inverted());
             b.setTag(i as isize);
+            // Two assistants have the same row.
+            if let Some(who) = Assistant::ALL.get(group.wrapping_sub(PANES.len())) {
+                let name = format!("{}, {}", who.facts().name, c.title);
+                b.setAccessibilityLabel(Some(&NSString::from_str(&name)));
+            }
             self.wire(&b, sel!(noxPref:));
         }
     }
+    fn assistants(&self, v: &NSView, talk: Option<(Assistant, Talk)>, top: f64) -> f64 {
+        let mut rows = Rows::new(v, top, Assistant::ALL.len() * 2, TIGHT);
+        for who in Assistant::ALL {
+            let talk = talk.filter(|(one, _)| *one == who);
+            self.assistant(&mut rows, who, talk.map_or(Talk::Rest, |(_, talk)| talk));
+        }
+        rows.y - 16.
+    }
     /// The file of another app only changes after a second, explicit click.
-    fn assistant(&self, v: &NSView, talk: Talk, top: f64) -> f64 {
-        let mut rows = Rows::new(v, top, 2, 48.);
+    fn assistant(&self, rows: &mut Rows, who: Assistant, talk: Talk) {
+        let (v, facts) = (rows.view, who.facts());
         let right = LEFT + WIDTH - 12.;
-        let (cancel, listen, disconnect) = (("Cancel", 15), ("Listen", 18), ("Disconnect", 16));
-        let state = claude::state();
+        let (cancel, listen, disconnect) = (("Cancel", 2), ("Listen", 5), ("Disconnect", LEAVE));
+        let connect = ("Connect…", ASK);
+        let state = assistant::state(who);
+        let ask = format!("Change ~/{}?", facts.file);
+        let adds = format!("Adds one Nox hook to {} events", facts.events.len());
         let write = if talk == Talk::Again {
             "Try again"
         } else {
@@ -553,29 +606,27 @@ impl Delegate {
         };
         // The last button of the row, then the one before it.
         let (title, detail, last, before) = match (talk, state) {
-            (Talk::Ask | Talk::Again, _) => (
-                "Change ~/.claude/settings.json?",
-                "Adds one Nox hook to 5 events",
-                (write, 14),
-                Some(cancel),
-            ),
+            (Talk::Ask | Talk::Again, _) => (ask.as_str(), adds.as_str(), (write, 1), Some(cancel)),
             (Talk::Paste(_) | Talk::Copied | Talk::Absent, _) => (
                 "Add the lines yourself",
                 "Copies only the hooks of Nox",
                 listen,
-                Some(("Copy lines", 17)),
+                Some(("Copy lines", 4)),
             ),
-            (_, Link::Out) => ("Claude Code", state.text(), ("Connect…", 13), None),
-            (_, Link::Ready) => ("Claude Code", state.text(), listen, Some(disconnect)),
-            _ => ("Claude Code", state.text(), disconnect, None),
+            (_, Link::Out) => (facts.name, state.text(who), connect, None),
+            // Repairs them where they are, which can keep their approval.
+            (_, Link::Missing | Link::Left) if facts.placed => {
+                (facts.name, state.text(who), connect, Some(disconnect))
+            }
+            (_, Link::Ready) => (facts.name, state.text(who), listen, Some(disconnect)),
+            _ => (facts.name, state.text(who), disconnect, None),
         };
         let y = rows.add(title, detail, if before.is_some() { 200. } else { 130. });
-        let left = self.press(v, title, last.0, last.1, (right, y));
+        let left = self.press(v, title, last.0, step(who, last.1), (right, y));
         if let Some((name, tag)) = before {
-            self.press(v, title, name, tag, (left - 6., y));
+            self.press(v, title, name, step(who, tag), (left - 6., y));
         }
-        self.switches(&mut rows, CLAUDE);
-        rows.y - 16.
+        self.switches(rows, PANES.len() + who as usize);
     }
     /// A button that ends at this place. Returns its left edge.
     fn press(&self, v: &NSView, title: &str, name: &str, tag: isize, end: (f64, f64)) -> f64 {
@@ -727,18 +778,21 @@ impl Delegate {
                     self.preferences_at(13);
                 }
             }
-            13..=18 => {
-                self.ivars().talk.set(match tag {
-                    13 => Talk::Ask,
-                    14 => self.claude_connect(),
-                    16 => self.claude_disconnect(),
-                    17 => self.claude_lines(),
-                    18 => self.claude_listen(),
+            tag if STEPS.contains(&tag) => {
+                let tag = tag - STEPS.start;
+                let who = Assistant::ALL[(tag / STEP) as usize];
+                let talk = match tag % STEP {
+                    ASK => Talk::Ask,
+                    1 => self.connect(who),
+                    LEAVE => self.disconnect(who),
+                    4 => self.copy_lines(who),
+                    5 => self.listen(who),
                     _ => Talk::Rest,
-                });
+                };
+                self.ivars().talk.set(Some((who, talk)));
                 self.preferences_at(LIVE)
             }
-            19 => {
+            GUIDE => {
                 self.open_guide(0);
             }
             _ => {}
@@ -815,8 +869,9 @@ impl Delegate {
         if key == "LocalEvents" {
             self.jobs();
         }
-        if key == "ClaudePrompt" {
-            self.ivars().deck.borrow_mut().agents.show_words(set);
+        let mut all = Assistant::ALL.into_iter();
+        if let Some(who) = all.find(|who| who.facts().prompt == key) {
+            self.ivars().deck.borrow_mut().agents.show_words(who, set);
         }
         if key == "NoArtwork" {
             self.ivars().media.forget();
