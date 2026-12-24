@@ -75,7 +75,7 @@ Short news stays level with the menu bar, on each side of the camera, then folds
 
 They take a little room in the menu bar and can cover a menu title. Turn them off in **Settings → Appearance → Side bubbles**.
 
-**Claude Code and Codex.** While one of them works, its icon stays on the left of the camera with **Working** on the right, or the first words of your prompt if you turn on **Show the prompt**. When the task ends or fails, the notch opens for four seconds and says so. With both at work, the most recent task shows. Off by default, see how to connect [Claude Code](#connect-claude-code) or [Codex](#connect-codex).
+**Claude Code and Codex.** While one of them works, its icon stays on the left of the camera with **Working** on the right, or the first words of your prompt if you turn on **Show the prompt**. When the task ends, the notch opens for four seconds and says so. Only Claude Code also reports a task that fails. With both at work, the most recent task shows. Off by default, see how to connect [Claude Code](#connect-claude-code) or [Codex](#connect-codex).
 
 ## Six cards, one notch
 
