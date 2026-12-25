@@ -64,7 +64,8 @@ fn path() -> Result<String> {
     text.map_err(|_| Error::other("a path in UTF-8 is needed"))
 }
 /// A task starts, shows, ends and is announced. Says how long each hook took.
-/// The one that runs before each call also gets an input that nobody closes.
+/// The one that runs before each call also gets, five times, an input that
+/// nobody closes: the shortest and the longest time are shown.
 fn follow(who: Assistant, app: &str) -> Result<String> {
     let line = hooks::command(who, app);
     let runs = |d: &Deck| {
@@ -81,8 +82,13 @@ fn follow(who: Assistant, app: &str) -> Result<String> {
     seen(runs, "start", start)?;
     let mut held = String::new();
     if facts.repeats {
-        let time = hook(who, &line, facts.events[0], false)?;
-        held = format!(", held {time:.0?}")
+        // Only shown: a busy Mac must not fail here.
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            times.push(hook(who, &line, facts.events[0], false)?)
+        }
+        times.sort();
+        held = format!(", held {:.0?} to {:.0?}", times[0], times[4])
     }
     let end = hook(who, &line, "Stop", true)?;
     seen(over, "end", end)?;
