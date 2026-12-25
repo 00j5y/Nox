@@ -28,7 +28,7 @@ const fn pane(
         excerpt,
     }
 }
-const PANES: [Pane; 14] = [
+const PANES: [Pane; 15] = [
     pane(
         "General",
         "gearshape.fill",
@@ -58,6 +58,12 @@ const PANES: [Pane; 14] = [
         "timer",
         ui::ORANGE,
         "Meetings come first in their last five minutes.",
+    ),
+    pane(
+        "Assistants",
+        "terminal.fill",
+        ui::VIOLET,
+        "Each one stays off until you connect it.",
     ),
     pane(
         "System Alerts",
@@ -142,8 +148,17 @@ const fn choice(
         detail,
     }
 }
-/// The pane that also connects the assistants.
-const LIVE: usize = 4;
+/// Places in `PANES`, from the one that connects the assistants.
+const ASSISTANTS: usize = 5;
+const ALERTS: usize = 6;
+const SHELF: usize = 7;
+const CLIPBOARD: usize = 8;
+const CALENDAR: usize = 9;
+pub(super) const DISPLAYS: usize = 10;
+const PERFORMANCE: usize = 11;
+const PRIVACY: usize = 12;
+const SHORTCUTS: usize = 13;
+const ABOUT: usize = 14;
 /// Rows under those buttons, not panes of their own: one for each assistant.
 const CLAUDE: usize = PANES.len() + Assistant::Claude as usize;
 const CODEX: usize = PANES.len() + Assistant::Codex as usize;
@@ -249,80 +264,85 @@ const OPTIONS: &[Choice] = &[
         "Its first words, in memory only, never while locked",
     ),
     choice(
-        5,
+        ALERTS,
         "NoLock",
         "Padlock",
         "Closes with your Mac, opens when you unlock it",
     ),
     choice(
-        5,
+        ALERTS,
         "LockPlayer",
         "Player on the lock screen",
         "Shows the current track while your Mac is locked",
     ),
     choice(
-        5,
+        ALERTS,
         "NoBluetooth",
         "AirPods and headphones",
         "Battery levels when they connect",
     ),
-    choice(5, "NoPower", "Charging", "Power adapter and low battery"),
     choice(
-        5,
+        ALERTS,
+        "NoPower",
+        "Charging",
+        "Power adapter and low battery",
+    ),
+    choice(
+        ALERTS,
         "NoVolume",
         "Volume",
         "Level, mute and output, along with the macOS indicator",
     ),
     choice(
-        6,
+        SHELF,
         "NoDrop",
         "Drop files on the notch",
         "The shelf keeps references until you quit",
     ),
     choice(
-        8,
+        CALENDAR,
         "CalendarAtLaunch",
         "Load events at launch",
         "Only if you already allowed access",
     ),
     choice(
-        9,
+        DISPLAYS,
         "HideVirtual",
         "Virtual notch",
         "On screens without a camera",
     ),
     choice(
-        9,
+        DISPLAYS,
         "MainOnly",
         "Main display only",
         "Hide Nox on every other screen",
     ),
     choice(
-        10,
+        PERFORMANCE,
         "SavePower",
         "Energy saver",
         "Fewer live updates, still sound bars",
     ),
     choice(
-        10,
+        PERFORMANCE,
         "NoStats",
         "System figures",
         "Processor, memory and network",
     ),
     choice(
-        11,
+        PRIVACY,
         "Redact",
         "Hide event names",
         "The notch only says that something is next",
     ),
     choice(
-        12,
+        SHORTCUTS,
         "NoKeys",
         "Page shortcuts",
         "One key for each card of the menu",
     ),
     choice(
-        12,
+        SHORTCUTS,
         "Letters",
         "Letters instead of digits",
         "T  F  S  M  Y  A  in place of  1 to 6",
@@ -338,17 +358,17 @@ const LINKS: &[(usize, &str, &str, isize)] = &[
     (3, "Current player", "Disconnect", 7),
     (4, "Focus for 25 minutes", "Start", 9),
     (4, "Stopwatch", "Show", 10),
-    (6, "File Shelf", "Open", 4),
-    (7, "Clipboard history", "Open", 0),
-    (7, "Forget everything", "Clear & disable", 1),
-    (8, "Schedule", "Open", 2),
-    (8, "Forget events", "Clear & disable", 3),
-    (10, "System card", "Show", 11),
-    (11, "Music player", "Disconnect", 7),
-    (11, "Clipboard history", "Clear & disable", 1),
-    (11, "Calendar", "Clear & disable", 3),
+    (SHELF, "File Shelf", "Open", 4),
+    (CLIPBOARD, "Clipboard history", "Open", 0),
+    (CLIPBOARD, "Forget everything", "Clear & disable", 1),
+    (CALENDAR, "Schedule", "Open", 2),
+    (CALENDAR, "Forget events", "Clear & disable", 3),
+    (PERFORMANCE, "System card", "Show", 11),
+    (PRIVACY, "Music player", "Disconnect", 7),
+    (PRIVACY, "Clipboard history", "Clear & disable", 1),
+    (PRIVACY, "Calendar", "Clear & disable", 3),
     #[cfg(feature = "distribution")]
-    (13, "License", "Import…", 12),
+    (ABOUT, "License", "Import…", 12),
 ];
 pub(super) fn shortcut(i: usize) -> &'static str {
     if on("NoKeys") {
@@ -368,11 +388,15 @@ pub(super) fn on(key: &str) -> bool {
     NSUserDefaults::standardUserDefaults().boolForKey(&NSString::from_str(key))
 }
 const W: f64 = 720.;
-/// As tall as the fullest pane, Live Activities, with its three lines of note.
-const H: f64 = 692.;
+/// With its title bar, it fits under the menu bar of a small screen.
+const H: f64 = 604.;
 const SIDE: f64 = 204.;
-/// Rows of the fullest pane.
+/// Where the rows start, and the four lines a note can take below them.
+const TOP: f64 = H - 110.;
+const NOTE: f64 = 64.;
+/// Rows of the assistants, two for each. The note below them must stay whole.
 const TIGHT: f64 = 44.;
+const _: () = assert!(TOP - TIGHT * 2. * Assistant::ALL.len() as f64 - 16. - NOTE >= 0.);
 /// The tool that opens the setup guide.
 pub(super) const GUIDE: isize = 19;
 /// Buttons to connect an assistant: `STEP` tags for each, far from other tools.
@@ -380,6 +404,8 @@ const STEP: isize = 6;
 const STEPS: std::ops::Range<isize> = 100..100 + STEP * Assistant::ALL.len() as isize;
 /// Asks before it connects.
 pub(super) const ASK: isize = 0;
+#[cfg(feature = "gallery")]
+const CANCEL: isize = 2;
 pub(super) const LEAVE: isize = 3;
 pub(super) const fn step(who: Assistant, step: isize) -> isize {
     STEPS.start + who as isize * STEP + step
@@ -473,7 +499,6 @@ impl Delegate {
             return;
         };
         self.ivars().pane.set(index);
-        let talk = self.ivars().talk.take();
         let mtm = self.mtm();
         let win = self.ivars().settings.get_or_init(|| {
             let w = unsafe {
@@ -493,7 +518,15 @@ impl Delegate {
             w
         });
         win.setTitle(&NSString::from_str(&format!("Nox · {}", pane.name)));
-        let v = ui::glass(mtm, W, H);
+        win.setContentView(Some(&self.page(index)));
+        NSApplication::sharedApplication(mtm).activate();
+        win.makeKeyAndOrderFront(None);
+    }
+    /// All that the window shows for one pane.
+    fn page(&self, index: usize) -> Retained<NSView> {
+        let pane = &PANES[index];
+        let talk = self.ivars().talk.take();
+        let v = ui::glass(self.mtm(), W, H);
         self.sidebar(&v, index);
         ui::header(
             &v,
@@ -502,15 +535,15 @@ impl Delegate {
             pane.excerpt,
             rect(LEFT, H - 86., WIDTH, 42.),
         );
-        let mut top = H - 110.;
-        if index == 13 {
+        let mut top = TOP;
+        if index == ABOUT {
             top = self.about(&v, top);
         }
         top = self.options(&v, index, top);
-        if index == LIVE {
+        if index == ASSISTANTS {
             top = self.assistants(&v, talk, top);
         }
-        if index == 9 {
+        if index == DISPLAYS {
             top = self.displays(&v, top);
         }
         let count = LINKS.iter().filter(|l| l.0 == index).count();
@@ -527,7 +560,7 @@ impl Delegate {
             }
             top = rows.y - 16.;
         }
-        if matches!(index, 3 | 5) {
+        if matches!(index, 3 | ALERTS) {
             let output = signals::audio_label().unwrap_or_else(|| "Unavailable".into());
             let mut rows = Rows::new(&v, top, if index == 3 { 2 } else { 1 }, 40.);
             rows.value("Sound output", &output);
@@ -548,32 +581,29 @@ impl Delegate {
             top = rows.y - 16.;
         }
         let note = match index {
-            LIVE => &talk.map_or_else(assistant::rest, |(who, talk)| talk.note(who)),
-            5 => "Nox adds to the macOS indicators, it does not replace them.",
-            6 => "Up to 128 references, cleared when Nox quits.",
-            7 => "History stays in memory only. Pinned entries expire too.",
-            8 => "Today and tomorrow, read only.",
-            9 => "Choices for one screen last until it is disconnected or Nox quits.",
-            11 => "Titles, files and copies stay in memory on this Mac.",
-            12 => "Open the menu from the moon in the menu bar, then press a key.",
+            ASSISTANTS => &talk.map_or_else(assistant::rest, |(who, talk)| talk.note(who)),
+            ALERTS => "Nox adds to the macOS indicators, it does not replace them.",
+            SHELF => "Up to 128 references, cleared when Nox quits.",
+            CLIPBOARD => "History stays in memory only. Pinned entries expire too.",
+            CALENDAR => "Today and tomorrow, read only.",
+            DISPLAYS => "Choices for one screen last until it is disconnected or Nox quits.",
+            PRIVACY => "Titles, files and copies stay in memory on this Mac.",
+            SHORTCUTS => "Open the menu from the moon in the menu bar, then press a key.",
             _ => "",
         };
         if !note.is_empty() {
-            // Three lines at most, the last thing in the window.
-            let frame = rect(LEFT + 16., top - 44., WIDTH - 32., 48.);
+            // The last thing in the window.
+            let frame = rect(LEFT + 16., top + 4. - NOTE, WIDTH - 32., NOTE);
             ui::prose(&v, note, frame, 11.);
         }
-        win.setContentView(Some(&v));
-        NSApplication::sharedApplication(mtm).activate();
-        win.makeKeyAndOrderFront(None);
+        v
     }
     fn options(&self, v: &NSView, group: usize, top: f64) -> f64 {
         let count = OPTIONS.iter().filter(|c| c.pane == group).count();
         if count == 0 {
             return top;
         }
-        let height = if group == LIVE { TIGHT } else { 48. };
-        let mut rows = Rows::new(v, top, count, height);
+        let mut rows = Rows::new(v, top, count, 48.);
         self.switches(&mut rows, group);
         rows.y - 16.
     }
@@ -764,10 +794,10 @@ impl Delegate {
             2 => calendar::show(self.mtm()),
             3 => {
                 calendar::disable();
-                if self.ivars().pane.get() == 8
+                if self.ivars().pane.get() == CALENDAR
                     && self.ivars().settings.get().is_some_and(|w| w.isVisible())
                 {
-                    self.preferences_at(8)
+                    self.preferences_at(CALENDAR)
                 }
             }
             4 => shelf::show(self.mtm()),
@@ -782,7 +812,7 @@ impl Delegate {
             12 => {
                 if let Some(ok) = distribution::import(self.mtm()) {
                     self.ivars().receipt_rejected.set(!ok);
-                    self.preferences_at(13);
+                    self.preferences_at(ABOUT);
                 }
             }
             tag if STEPS.contains(&tag) => {
@@ -797,7 +827,7 @@ impl Delegate {
                     _ => Talk::Rest,
                 };
                 self.ivars().talk.set(Some((who, talk)));
-                self.preferences_at(LIVE)
+                self.preferences_at(ASSISTANTS)
             }
             GUIDE => {
                 self.open_guide(0);
@@ -840,8 +870,8 @@ impl Delegate {
             }
         }
         self.rebuild(false);
-        if self.ivars().pane.get() == 9 {
-            self.preferences_at(9)
+        if self.ivars().pane.get() == DISPLAYS {
+            self.preferences_at(DISPLAYS)
         }
     }
     /// Writes one setting and tells what depends on it. The caller redraws.
@@ -889,4 +919,82 @@ impl Delegate {
             self.transport(None);
         }
     }
+}
+
+/// The pane of the assistants, for checks and pictures. Reads none of their files.
+#[cfg(feature = "gallery")]
+impl Delegate {
+    /// Every question in the real window, then back: always on the same pane.
+    pub(super) fn exercise_assistants(&self) {
+        assistant::UNREAD.set(true);
+        let shown = |asked| {
+            assert_eq!(self.ivars().pane.get(), ASSISTANTS);
+            let win = self.ivars().settings.get().expect("the settings window");
+            assert_eq!(win.title().to_string(), "Nox · Assistants");
+            win.displayIfNeeded();
+            legible(&win.contentView().expect("the open pane"), asked);
+            win
+        };
+        for who in Assistant::ALL {
+            self.tool_action(step(who, ASK));
+            shown(Some(who));
+            self.tool_action(step(who, CANCEL));
+            shown(None).close();
+        }
+    }
+}
+/// Each assistant has its row, and nothing cuts the note.
+#[cfg(feature = "gallery")]
+fn legible(view: &NSView, asked: Option<Assistant>) {
+    let labels: Vec<_> = view
+        .subviews()
+        .iter()
+        .filter_map(|v| v.downcast::<NSTextField>().ok())
+        .collect();
+    let find = |text: &str| {
+        let mut all = labels.iter();
+        all.find(|l| l.stringValue().to_string() == text)
+            .unwrap_or_else(|| panic!("not in the pane: {text}"))
+    };
+    for who in Assistant::ALL {
+        if asked == Some(who) {
+            find(&format!("Change ~/{}?", who.facts().file));
+        } else {
+            find(who.facts().name);
+        }
+    }
+    let note = find(&asked.map_or_else(assistant::rest, |who| Talk::Ask.note(who)));
+    let frame = note.frame();
+    let room = rect(0., 0., frame.size.width, 1000.);
+    let need = note.cell().expect("a text cell").cellSizeForBounds(room);
+    assert!(frame.origin.y >= 0. && need.height <= frame.size.height);
+}
+/// One picture for each question. Opens no window.
+#[cfg(feature = "gallery")]
+pub(super) fn render_gallery(mtm: MainThreadMarker, dir: &std::path::Path) -> Option<()> {
+    assistant::UNREAD.set(true);
+    let delegate = Delegate::new(mtm);
+    for who in Assistant::ALL {
+        delegate.ivars().talk.set(Some((who, Talk::Ask)));
+        let view = delegate.page(ASSISTANTS);
+        legible(&view, Some(who));
+        // The desktop never shows through: a plain night stands for the glass.
+        let all = view.frame();
+        let root = NSView::initWithFrame(NSView::alloc(mtm), all);
+        root.setAppearance(ui::dark().as_deref());
+        ui::fill(&root, all, 0., &surface::color("0E0D18"), None);
+        root.addSubview(&view);
+        let image = root.bitmapImageRepForCachingDisplayInRect(all)?;
+        root.cacheDisplayInRect_toBitmapImageRep(all, &image);
+        // SAFETY: a PNG without any property.
+        let png = unsafe {
+            image.representationUsingType_properties(
+                NSBitmapImageFileType::PNG,
+                &NSDictionary::new(),
+            )
+        }?;
+        let name = format!("settings-{}.png", who.facts().word);
+        std::fs::write(dir.join(name), png.to_vec()).ok()?;
+    }
+    Some(())
 }

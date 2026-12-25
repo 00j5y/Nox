@@ -225,7 +225,16 @@ fn link(who: Assistant, on: bool) -> Link {
         app().as_deref(),
     )
 }
+#[cfg(feature = "gallery")]
+thread_local! {
+    /// For checks and pictures: every assistant looks off, its file stays closed.
+    pub(super) static UNREAD: Cell<bool> = const { Cell::new(false) };
+}
 pub(super) fn state(who: Assistant) -> Link {
+    #[cfg(feature = "gallery")]
+    if UNREAD.get() {
+        return Link::Out;
+    }
     link(who, settings::on(who.facts().on))
 }
 /// Access lists and extended attributes stay with the file.

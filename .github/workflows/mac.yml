@@ -165,7 +165,7 @@ jobs:
           mkdir -p report/windows
           stage="$RUNNER_TEMP/stage"
           "$stage" leave
-          for name in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 \
+          for name in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 \
               shelf shelf-empty clipboard clipboard-off calendar calendar-off; do
             target/debug/nox --show="$name" & pid=$!
             sleep 2
