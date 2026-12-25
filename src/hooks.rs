@@ -1,8 +1,9 @@
 //! The few lines that an assistant needs in its file to call Nox, added to and
 //! removed from the text of the user. Every other byte stays as it was.
 use crate::assistant::Assistant;
-use crate::json::{self, Entry, Node};
+use crate::json::{self, Entry, Node, Value};
 use std::ops::Range;
+use std::slice;
 
 /// Why a settings file is left alone. Never holds a word of the file.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -11,6 +12,10 @@ pub enum Refusal {
     Format,
     /// Valid, but the hooks are not where or what they should be.
     Shape,
+    /// The entry with the name of Nox is not from Nox, or not all of it.
+    Taken,
+    /// The user turned the entry of Nox off in the file.
+    Off,
     Size,
     /// Missing rights, another owner, or not an ordinary file.
     Access,
@@ -26,6 +31,14 @@ impl Refusal {
         match self {
             Refusal::Format => "This file is not strict JSON. Nox left it as it was.",
             Refusal::Shape => "The hooks of this file have another form. Nox left it as it was.",
+            Refusal::Taken => {
+                "This file has another \"nox\" entry. Nox left it as it was: rename or remove \
+                 that entry, then connect."
+            }
+            Refusal::Off => {
+                "The \"nox\" entry of this file is turned off. Nox left it as it was: remove \
+                 \"enabled\": false, then connect."
+            }
             Refusal::Size => "This file is too large. Nox left it as it was.",
             Refusal::Access => "Nox cannot change this file. Nothing was written.",
             Refusal::Copy => "Nox could not keep a copy of this file. Nothing was written.",
@@ -40,8 +53,8 @@ const MIDDLE: &str = " || ";
 /// More than this in one file never came from Nox.
 const MANY: usize = 100;
 
-/// What the assistant runs. Always a success that says nothing, even once Nox has
-/// moved away or cannot start.
+/// What the assistant runs. Always a success with nothing to say, even once Nox
+/// has moved away or cannot start.
 pub fn command(who: Assistant, app: &str) -> String {
     let [head, end] = who.facts().command;
     let app = shell(app);
@@ -72,6 +85,9 @@ pub fn connect(who: Assistant, source: &str, app: &str) -> Edit<String> {
         if complete(who, source, &command)? {
             return Ok(source.into());
         }
+        if who.facts().named && taken(who, source)? {
+            return Err(Refusal::Taken);
+        }
         // From another place, or only some of them.
         if who.facts().placed {
             mend(who, source, &command)?
@@ -86,6 +102,11 @@ pub fn connect(who: Assistant, source: &str, app: &str) -> Edit<String> {
     } else {
         Err(Refusal::Shape)
     }
+}
+/// Whether the entry that Nox would use is there without any hook of Nox.
+fn taken(who: Assistant, source: &str) -> Edit<bool> {
+    let root = json::parse(source).ok_or(Refusal::Format)?;
+    Ok(events(who, &root)?.is_some() && find(who, &root)?.is_empty())
 }
 /// Gives this command to every hook of Nox, each where it already is.
 fn mend(who: Assistant, source: &str, command: &str) -> Edit<String> {
@@ -124,7 +145,7 @@ pub fn disconnect(who: Assistant, source: &str) -> Edit<String> {
         let root = json::parse(&text).ok_or(Refusal::Format)?;
         let Some(range) = find(who, &root)?
             .first()
-            .map(|place| place.range(&text, &root))
+            .map(|place| place.range(who, &text, &root))
         else {
             return Ok(text);
         };
@@ -164,6 +185,8 @@ pub enum Link {
     On,
     /// Nox listens, but the file does not call this copy.
     Missing,
+    /// Nox listens, but the user turned its entry off in the file.
+    Paused,
     /// Nox listens to a file it cannot read. The lines may be there.
     Unsure,
     /// The file calls this copy, which does not listen.
@@ -178,6 +201,7 @@ impl Link {
         match (on, ready) {
             (true, Ok(true)) => Link::On,
             (true, Ok(false)) => Link::Missing,
+            (true, Err(Refusal::Off)) => Link::Paused,
             (true, Err(_)) => Link::Unsure,
             (false, Ok(true)) => Link::Ready,
             (false, _) if text.and_then(|t| left(who, t)) == Ok(true) => Link::Left,
@@ -191,6 +215,7 @@ impl Link {
             // Removing them first would lose the place of each approval.
             Link::Missing if who.facts().placed => "Its hooks are not all there. Connect again.",
             Link::Missing => "Its hooks are missing. Disconnect, then connect.",
+            Link::Paused => "Its \"nox\" entry is turned off in the file",
             Link::Unsure => "On, but Nox cannot check its hooks",
             Link::Ready | Link::Left => "Off. Its hooks are in the file.",
         }
@@ -209,6 +234,12 @@ fn cut(source: &str, range: Range<usize>) -> String {
 fn complete(who: Assistant, source: &str, command: &str) -> Edit<bool> {
     let root = json::parse(source).ok_or(Refusal::Format)?;
     let found = find(who, &root)?;
+    if who.facts().named
+        && let Some(place) = found.first()
+        && !enabled(place.hooks)?
+    {
+        return Err(Refusal::Off);
+    }
     let events = who.facts().events;
     // Twice in one event is harmless: the app only counts a turn once.
     let count = who.facts().placed || found.len() == events.len();
@@ -218,6 +249,15 @@ fn complete(who: Assistant, source: &str, command: &str) -> Edit<bool> {
             let mut all = found.iter();
             all.any(|place| place.event.key == *event && place.command == command)
         }))
+}
+/// Whether the assistant runs the hooks of this entry. Only the user decides.
+fn enabled(entry: &Entry) -> Edit<bool> {
+    let only = only(entry.node.map().unwrap_or_default(), "enabled");
+    match only.map_err(|_| Refusal::Taken)?.map(|e| &e.node.value) {
+        None => Ok(true),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(_) => Err(Refusal::Taken),
+    }
 }
 /// The entry of this key. Twice the same key says nothing certain.
 fn only<'a>(map: &'a [Entry], key: &str) -> Edit<Option<&'a Entry>> {
@@ -230,21 +270,28 @@ fn only<'a>(map: &'a [Entry], key: &str) -> Edit<Option<&'a Entry>> {
 }
 /// The entry that holds the hooks, and the events in it.
 fn events(who: Assistant, root: &Node) -> Edit<Option<(&Entry, &[Entry])>> {
-    let entry = only(root.map().ok_or(Refusal::Shape)?, "hooks")?;
-    let Some(entry) = entry else { return Ok(None) };
-    let events = entry.node.map().ok_or(Refusal::Shape)?;
-    for name in who.facts().events {
-        if only(events, name)?.is_some_and(|e| e.node.list().is_none()) {
-            return Err(Refusal::Shape);
+    let facts = who.facts();
+    let root = root.map().ok_or(Refusal::Shape)?;
+    let read = || {
+        let Some(entry) = only(root, facts.root)? else {
+            return Ok(None);
+        };
+        let events = entry.node.map().ok_or(Refusal::Shape)?;
+        for name in facts.events {
+            if only(events, name)?.is_some_and(|e| e.node.list().is_none()) {
+                return Err(Refusal::Shape);
+            }
         }
-    }
-    Ok(Some((entry, events)))
+        Ok(Some((entry, events)))
+    };
+    read().map_err(|why| if facts.named { Refusal::Taken } else { why })
 }
 
 /// One hook of Nox and everything around it.
 struct Place<'a> {
     hooks: &'a Entry,
     event: &'a Entry,
+    /// The hook itself, and the list of the event, where there are no groups.
     group: &'a Node,
     list: &'a Node,
     hook: &'a Node,
@@ -260,11 +307,16 @@ fn find(who: Assistant, root: &Node) -> Edit<Vec<Place<'_>>> {
     };
     for event in events {
         for group in event.node.list().unwrap_or_default() {
-            let map = group.map().unwrap_or_default();
-            let Some(Entry { node: list, .. }) = only(map, "hooks")? else {
-                continue;
+            let (list, hooks_here) = if who.facts().named {
+                (&event.node, slice::from_ref(group))
+            } else {
+                let map = group.map().unwrap_or_default();
+                let Some(Entry { node: list, .. }) = only(map, "hooks")? else {
+                    continue;
+                };
+                (list, list.list().unwrap_or_default())
             };
-            for hook in list.list().unwrap_or_default() {
+            for hook in hooks_here {
                 let Some(node) = hook.get("command") else {
                     continue;
                 };
@@ -288,8 +340,10 @@ fn find(who: Assistant, root: &Node) -> Edit<Vec<Place<'_>>> {
 impl Place<'_> {
     /// The bytes to remove, with each container that was made for this hook.
     /// Those start with a space or a new line. One that already existed was
-    /// empty, and got its first value right after the bracket.
-    fn range(&self, source: &str, root: &Node) -> Range<usize> {
+    /// empty, and got its first value right after the bracket. An entry of Nox
+    /// never was: it goes with all that is left empty in it.
+    fn range(&self, who: Assistant, source: &str, root: &Node) -> Range<usize> {
+        let named = who.facts().named;
         let nodes = |node: &Node| -> Vec<Range<usize>> {
             let list = node.list().unwrap_or_default();
             list.iter().map(|n| n.start..n.end).collect()
@@ -304,7 +358,8 @@ impl Place<'_> {
             (entries(&self.hooks.node), self.event.start),
             (entries(root), self.hooks.start),
         ];
-        for (depth, (all, start)) in steps.into_iter().enumerate() {
+        // Without groups, the first two steps are the same one.
+        for (depth, (all, start)) in steps.into_iter().enumerate().skip(named.into()) {
             let i = all.iter().position(|r| r.start == start).unwrap_or(0);
             let own = all[i].clone();
             if i > 0 {
@@ -315,7 +370,7 @@ impl Place<'_> {
             }
             // A group without a hook is worth nothing, wherever it came from.
             let bytes = source.as_bytes();
-            if depth > 0 && !space(bytes[own.start - 1]) {
+            if depth > 0 && (depth == 3 || !named) && !space(bytes[own.start - 1]) {
                 return own;
             }
             if depth == 3 {
@@ -381,12 +436,16 @@ fn add(who: Assistant, source: &str, command: &str) -> Edit<String> {
     }
     Ok(text)
 }
-/// Adds one group to one event, always the last one, in the largest container that exists.
+/// Adds one group, or one hook without it, to one event, always the last one, in the largest container that exists.
 fn insert(who: Assistant, source: &str, event: &str, command: &str) -> Edit<String> {
-    let group = format!(
-        r#"{{"hooks": [{{"type": "command", "command": {}, "timeout": 2}}]}}"#,
+    let facts = who.facts();
+    let mut group = format!(
+        r#"{{"type": "command", "command": {}, "timeout": 2}}"#,
         json::quote(command)
     );
+    if !facts.named {
+        group = format!(r#"{{"hooks": [{group}]}}"#)
+    }
     let root = (!blank(source)).then(|| json::parse(source).ok_or(Refusal::Format));
     let root = root.transpose()?;
     let style = Style::of(source, root.as_ref());
@@ -394,7 +453,7 @@ fn insert(who: Assistant, source: &str, event: &str, command: &str) -> Edit<Stri
     let hooks = |margin: &str| {
         let inner = format!("{margin}{}", style.indent);
         let events = style.wrap('{', margin, &list(&inner), '}');
-        format!(r#""hooks": {events}"#)
+        format!(r#""{}": {events}"#, facts.root)
     };
     let Some(root) = root else {
         let text = style.wrap('{', "", &hooks(&style.indent), '}');
@@ -430,6 +489,9 @@ mod tests {
     use super::*;
     const APP: &str = "/Applications/Nox.app/Contents/MacOS/Nox";
     const THEIRS: &str = r#"{"matcher":"","hooks":[{"type":"command","command":"say done"}]}"#;
+
+    /// Those that share the entry "hooks" with everybody, in groups.
+    const GROUPED: [Assistant; 2] = [Assistant::Claude, Assistant::Codex];
 
     /// Files as people write them, from the emptiest to the strangest.
     fn files() -> Vec<String> {
@@ -511,7 +573,7 @@ mod tests {
     }
     #[test]
     fn the_text_follows_the_file() {
-        for who in Assistant::ALL {
+        for who in GROUPED {
             let group = |app: &str| {
                 let command = json::quote(&command(who, app));
                 format!(
@@ -535,7 +597,7 @@ mod tests {
     }
     #[test]
     fn disconnecting_leaves_what_the_user_changed_since() {
-        for who in Assistant::ALL {
+        for who in GROUPED {
             let on = connect(who, "{\n  \"model\": \"opus\"\n}\n", APP).unwrap();
             // Another tool adds a hook next to ours, and the model changes.
             let theirs = on
@@ -573,7 +635,7 @@ mod tests {
     }
     #[test]
     fn a_missing_event_is_added_again() {
-        for who in Assistant::ALL {
+        for who in GROUPED {
             let on = connect(who, "{}\n", APP).unwrap();
             let less = on.replacen("SessionEnd", "Setup", 1);
             assert_eq!(connected(who, &less, APP), Ok(false));
@@ -602,7 +664,7 @@ mod tests {
     }
     #[test]
     fn anything_doubtful_is_refused() {
-        for who in Assistant::ALL {
+        for who in GROUPED {
             let deep = "[".repeat(100) + &"]".repeat(100);
             for file in [
                 "{",
@@ -677,8 +739,11 @@ mod tests {
                 let keys = |node: &Node| -> Vec<String> {
                     node.map().unwrap().iter().map(|e| e.key.clone()).collect()
                 };
-                assert_eq!(keys(&root), ["hooks"]);
-                assert_eq!(keys(root.get("hooks").unwrap()), who.facts().events);
+                assert_eq!(keys(&root), [who.facts().root]);
+                assert_eq!(
+                    keys(root.get(who.facts().root).unwrap()),
+                    who.facts().events
+                );
                 assert_eq!(find(who, &root).unwrap().len(), who.facts().events.len());
                 assert_eq!(disconnect(who, &lines).as_deref(), Ok("{}\n"));
             }
@@ -750,6 +815,18 @@ mod tests {
         ] {
             assert!(!ours(who, other), "{other}");
         }
+        let who = Assistant::Antigravity;
+        let real = command(who, APP);
+        for other in [
+            real.strip_suffix("; exit 0").unwrap(),
+            real.strip_prefix("printf '{}'; ").unwrap(),
+            &real.replacen("{}", "{ }", 1),
+            &real.replace("antigravity", "claude"),
+            &format!("{real}; say done"),
+            &command(who, "relative/Nox"),
+        ] {
+            assert!(!ours(who, other), "{other}");
+        }
     }
     /// What Nox 0.2.0 wrote for its users, byte for byte: still connected, with
     /// nothing to write again, and still removed.
@@ -775,10 +852,9 @@ mod tests {
     }
     #[test]
     fn an_assistant_only_knows_its_own_hooks() {
-        for (who, other) in [
-            (Assistant::Claude, Assistant::Codex),
-            (Assistant::Codex, Assistant::Claude),
-        ] {
+        let all = Assistant::ALL;
+        let pairs = all.into_iter().flat_map(|a| all.map(|b| (a, b)));
+        for (who, other) in pairs.filter(|(a, b)| a != b) {
             let theirs = connect(other, "{\n  \"a\": 1\n}\n", APP).unwrap();
             assert_eq!(left(who, &theirs), Ok(false));
             assert_eq!(connected(who, &theirs, APP), Ok(false));
@@ -841,6 +917,229 @@ mod tests {
         assert_eq!(groups(&off, "Interrupt"), [other]);
         assert_eq!(off.matches("say").count(), new.matches("say").count());
     }
+    /// One hook of Nox for Antigravity, as it is written in the file.
+    fn direct(app: &str) -> String {
+        let command = json::quote(&command(Assistant::Antigravity, app));
+        format!(r#"{{"type": "command", "command": {command}, "timeout": 2}}"#)
+    }
+    /// The form of the official page: a name, its events, then the hooks.
+    #[test]
+    fn antigravity_gets_one_entry_beside_the_others() {
+        let who = Assistant::Antigravity;
+        let h = direct(APP);
+        let entry = format!(
+            "  \"nox\": {{\n    \"PreInvocation\": [\n      {h}\n    ],\n    \"Stop\": [\n      {h}\n    ]\n  }}\n}}\n"
+        );
+        assert_eq!(connect(who, "\n", APP), Ok(format!("{{\n{entry}")));
+        for theirs in [
+            r#""lint": {"Stop": [{"type": "command", "command": "nox lint"}]}"#,
+            r#""lint": {"enabled": false, "PreToolUse": [{"matcher": "*", "hooks": []}]}"#,
+            r#""Nox": {"Stop": []}"#,
+            r#""nox-mine": {"PreInvocation": [], "Stop": [ ]}"#,
+            r#""hooks": {"nox": {"Stop": 1}}"#,
+            r#""hooks": [1, {}], "note": "nox""#,
+        ] {
+            let file = format!("{{\n  {theirs}\n}}\n");
+            let on = connect(who, &file, APP).unwrap();
+            assert_eq!(on, format!("{{\n  {theirs},\n{entry}"));
+            assert_eq!(connected(who, &on, APP), Ok(true));
+            assert_eq!(disconnect(who, &on), Ok(file));
+            // On one line, and with the end of a line of Windows.
+            for file in [
+                format!("{{{theirs}}}"),
+                format!("{{\r\n\t{theirs}\r\n}}\r\n"),
+            ] {
+                let on = connect(who, &file, APP).unwrap();
+                assert_eq!(connected(who, &on, APP), Ok(true));
+                assert_eq!(disconnect(who, &on), Ok(file));
+            }
+        }
+    }
+    #[test]
+    fn an_entry_from_someone_else_is_never_replaced_nor_removed() {
+        let who = Assistant::Antigravity;
+        // Readable, but without a hook of Nox: nothing to remove either.
+        let near = direct(APP).replace("exit 0", "exit 1");
+        let others = [
+            "{}".into(),
+            r#"{"Stop": []}"#.into(),
+            r#"{"PreInvocation": [], "Stop": []}"#.into(),
+            r#"{"enabled": false}"#.into(),
+            r#"{"enabled": "maybe", "Stop": []}"#.into(),
+            r#"{"Stop": [{"type": "command", "command": "nox -s tests"}]}"#.into(),
+            r#"{"PostToolUse": [{"matcher": "*", "hooks": [{"command": "nox"}]}]}"#.into(),
+            format!(r#"{{"PreInvocation": [{near}], "Stop": [{near}]}}"#),
+        ];
+        for entry in &others {
+            for name in ["nox", r"n\u006fx"] {
+                let file = format!("{{\"a\": 1, \"{name}\": {entry}}}\n");
+                assert_eq!(connect(who, &file, APP), Err(Refusal::Taken), "{file}");
+                assert_eq!(disconnect(who, &file).as_ref(), Ok(&file));
+                assert_eq!(left(who, &file), Ok(false));
+                let state = |on| Link::of(who, on, Ok(&file), Some(APP));
+                assert_eq!((state(false), state(true)), (Link::Out, Link::Missing));
+            }
+        }
+        // Not a form that Nox can read, even with its hooks somewhere in it.
+        let h = direct(APP);
+        for file in [
+            r#"{"nox": null}"#.into(),
+            r#"{"nox": []}"#.into(),
+            r#"{"nox": "Stop"}"#.into(),
+            r#"{"nox": {"Stop": {}}}"#.into(),
+            r#"{"nox": {"PreInvocation": null}}"#.into(),
+            r#"{"nox": {"Stop": [], "St\u006fp": []}}"#.into(),
+            r#"{"nox": {}, "nox": {}}"#.into(),
+            format!(r#"{{"nox": {{"Stop": [{h}]}}, "n\u006fx": {{}}}}"#),
+            format!(r#"{{"nox": {{"PreInvocation": [{h}], "Stop": {h}}}}}"#),
+        ] {
+            let file: String = file;
+            assert_eq!(connect(who, &file, APP), Err(Refusal::Taken), "{file}");
+            assert_eq!(disconnect(who, &file), Err(Refusal::Taken), "{file}");
+        }
+        for file in ["[]", "null", "\"nox\"", "3"] {
+            assert_eq!(connect(who, file, APP), Err(Refusal::Shape), "{file}");
+        }
+        for file in ["{", "{} {}", "// mine\n{}", "{\"nox\": {},}", "\u{feff}{}"] {
+            assert_eq!(connect(who, file, APP), Err(Refusal::Format), "{file}");
+            assert_eq!(disconnect(who, file), Err(Refusal::Format), "{file}");
+        }
+        let crowd = format!(
+            r#"{{"nox": {{"Stop": [{}1]}}}}"#,
+            format!("{h},").repeat(MANY + 1)
+        );
+        assert_eq!(connect(who, &crowd, "/Nox"), Err(Refusal::Shape));
+        assert_eq!(disconnect(who, &crowd), Err(Refusal::Shape));
+    }
+    #[test]
+    fn what_the_user_added_to_the_entry_stays() {
+        let who = Assistant::Antigravity;
+        let say = r#"{"type":"command","command":"say done"}"#;
+        let file = |h: &str| {
+            [
+                format!(
+                    "{{\n  \"nox\": {{\n    \"enabled\": true,\n    \"PreInvocation\": [ {h} , {say} ],\n    \"Stop\": [\n      {say},\n      {h}\n    ]\n  }}\n}}\n"
+                ),
+                format!(
+                    r#"{{"nox":{{"PostToolUse":[{say}],"PreInvocation":[{h}],"Stop":[{h}]}}}}"#
+                ),
+                format!(
+                    r#"{{"nox": {{"Stop": [{h}, {say}, {h}], "PreInvocation": [{h}], "note": []}}, "z": 1}}"#
+                ),
+            ]
+        };
+        let rest = [
+            format!(
+                "{{\n  \"nox\": {{\n    \"enabled\": true,\n    \"PreInvocation\": [ {say} ],\n    \"Stop\": [\n      {say}\n    ]\n  }}\n}}\n"
+            ),
+            format!(r#"{{"nox":{{"PostToolUse":[{say}]}}}}"#),
+            format!(r#"{{"nox": {{"Stop": [{say}], "note": []}}, "z": 1}}"#),
+        ];
+        for ((on, old), rest) in file(&direct(APP))
+            .iter()
+            .zip(file(&direct("/Old/Nox")))
+            .zip(rest)
+        {
+            assert_eq!(connected(who, on, APP), Ok(true), "{on}");
+            assert_eq!(connect(who, on, APP).as_ref(), Ok(on), "nothing to write");
+            assert_eq!(disconnect(who, on).as_ref(), Ok(&rest));
+            // Nox moved: each hook is corrected where it is, and nothing else.
+            assert_eq!(connected(who, &old, APP), Ok(false));
+            assert_eq!(left(who, &old), Ok(true));
+            assert_eq!(connect(who, &old, APP).as_ref(), Ok(on));
+            assert_eq!(disconnect(who, &old).as_ref(), Ok(&rest));
+            // What stays is from the user alone now.
+            assert_eq!(connect(who, &rest, APP), Err(Refusal::Taken));
+        }
+        // One event was lost: it comes back last, beside what the user has.
+        let h = direct(APP);
+        for (stop, full) in [
+            ("".into(), format!(r#", "Stop": [ {h}]"#)),
+            (r#", "Stop": []"#.into(), format!(r#", "Stop": [{h}]"#)),
+            (
+                format!(r#", "Stop": [{say}]"#),
+                format!(r#", "Stop": [{say}, {h}]"#),
+            ),
+        ] {
+            let stop: String = stop;
+            let less = format!(r#"{{"nox": {{"PreInvocation": [{h}]{stop}}}}}"#);
+            assert_eq!(connected(who, &less, APP), Ok(false));
+            let full = format!(r#"{{"nox": {{"PreInvocation": [{h}]{full}}}}}"#);
+            assert_eq!(connect(who, &less, APP), Ok(full));
+        }
+    }
+    /// The entry never comes from the user when a hook of Nox is all it holds.
+    #[test]
+    fn an_entry_laid_out_by_another_program_leaves_nothing_behind() {
+        let who = Assistant::Antigravity;
+        let h = direct(APP);
+        for (file, rest) in [
+            (
+                format!(r#"{{"nox":{{"PreInvocation":[{h}],"Stop":[{h}]}}}}"#),
+                "{}",
+            ),
+            (
+                format!(r#"{{"a":1,"nox":{{"PreInvocation":[{h}],"Stop":[{h}]}}}}"#),
+                r#"{"a":1}"#,
+            ),
+            (
+                format!(r#"{{"nox":{{"Stop":[{h},{h}]}},"a":1}}"#),
+                r#"{"a":1}"#,
+            ),
+            (
+                format!(
+                    "{{\n    \"nox\": {{\n        \"Stop\": [\n            {h}\n        ]\n    }}\n}}\n"
+                ),
+                "{}\n",
+            ),
+        ] {
+            assert_eq!(disconnect(who, &file).as_deref(), Ok(rest));
+            assert!(connect(who, rest, APP).is_ok());
+        }
+    }
+    #[test]
+    fn an_entry_that_the_user_turned_off_stays_off() {
+        let who = Assistant::Antigravity;
+        let on = connect(who, "\n", APP).unwrap();
+        let with = |on: &str, value: &str| {
+            on.replacen(
+                "\"nox\": {",
+                &format!("\"nox\": {{\n    \"enabled\": {value},"),
+                1,
+            )
+        };
+        let state = |text: &str, on| Link::of(who, on, Ok(text), Some(APP));
+        let same = with(&on, "true");
+        assert_eq!(connect(who, &same, APP).as_ref(), Ok(&same));
+        assert_eq!(state(&same, true), Link::On);
+        for app in [APP, "/Old/Nox"] {
+            let off = with(&connect(who, "\n", app).unwrap(), "false");
+            assert_eq!(connect(who, &off, APP), Err(Refusal::Off));
+            assert_eq!(connected(who, &off, APP), Err(Refusal::Off));
+            assert_eq!(state(&off, true), Link::Paused);
+            assert_eq!(state(&off, false), Link::Left);
+            // Our hooks still go, and the choice of the user still stays.
+            assert_eq!(
+                disconnect(who, &off).as_deref(),
+                Ok("{\n  \"nox\": {\n    \"enabled\": false\n  }\n}\n")
+            );
+        }
+        for odd in ["null", "0", "\"false\"", "false,\n    \"enabled\": true"] {
+            let odd = with(&on, odd);
+            assert_eq!(connect(who, &odd, APP), Err(Refusal::Taken));
+            assert_eq!(state(&odd, true), Link::Unsure);
+            assert_eq!(left(who, &disconnect(who, &odd).unwrap()), Ok(false));
+        }
+        assert_ne!(Link::Paused.text(who), Link::On.text(who));
+        // For the others it is only one more word in the file.
+        for who in GROUPED {
+            let file = r#"{"enabled": false, "hooks": {"enabled": false}}"#;
+            assert_eq!(
+                connected(who, &connect(who, file, APP).unwrap(), APP),
+                Ok(true)
+            );
+        }
+    }
     #[cfg(unix)]
     #[test]
     fn a_real_shell_finds_the_app_and_never_says_a_word() {
@@ -876,7 +1175,9 @@ mod tests {
                 let silent = |state: &str| {
                     let out = run(&app);
                     assert_eq!(out.status.code(), Some(0), "{name}, {state}");
-                    assert!(out.stdout.is_empty(), "{name}, {state}");
+                    // Once, before anything Nox could do wrong.
+                    let answer = if who.facts().named { "{}" } else { "" };
+                    assert_eq!(out.stdout, answer.as_bytes(), "{name}, {state}");
                     // Codex drops the words of the shell itself after a success.
                     let quiet = out.stderr.is_empty() || who == Assistant::Codex;
                     assert!(quiet, "{name}, {state}");

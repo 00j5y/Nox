@@ -38,6 +38,9 @@ impl Event {
             return None;
         }
         let root = json::parse(std::str::from_utf8(raw).ok()?)?;
+        if who == Assistant::Antigravity {
+            return Self::conversation(who, &root, words);
+        }
         // A helper of the assistant has turns of its own, in the same session.
         let set = |key: &str| root.get(key).is_some_and(|v| v.value != Value::Null);
         let event = root.get("hook_event_name")?.text()?;
@@ -55,6 +58,30 @@ impl Event {
             _ => return None,
         };
         Self::new(who, root.get("session_id")?.text()?, step)
+    }
+    /// The same for Antigravity, which has names of its own for all of it.
+    fn conversation(who: Assistant, root: &Node, words: bool) -> Option<Self> {
+        let text = |key: &str| root.get(key).and_then(Node::text);
+        let session = text("conversationId")?;
+        // A helper has a conversation of its own, and names the one it works for.
+        // An older version says nothing about it.
+        if root.get("rootConversationId").is_some() && text("rootConversationId") != Some(session) {
+            return None;
+        }
+        let busy = |idle: &Node| matches!(idle.value, Value::Bool(false));
+        let step = match text("hookEventName")? {
+            // Before each call to the model: the first one starts the turn.
+            "PreInvocation" => Step::Start(words.then(|| clean(text("lastUserInput")?)).flatten()),
+            "Stop" => match text("terminationReason") {
+                Some("USER_CANCELED") => Step::Gone,
+                Some("ERROR") => Step::Failed,
+                // Commands or helpers still run in the background.
+                _ if root.get("fullyIdle").is_some_and(busy) => return None,
+                _ => Step::Done,
+            },
+            _ => return None,
+        };
+        Self::new(who, session, step)
     }
     pub fn new(who: Assistant, session: &str, step: Step) -> Option<Self> {
         let legal = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
@@ -265,9 +292,19 @@ impl Agents {
             return false;
         }
         self.tasks.retain(|t| t.expires > now);
+        let expires = now.saturating_add(EXPIRY);
+        let shown = choice.words && !self.veiled;
         let same = |t: &Task| t.who == who && t.session == event.session;
         let known = self.tasks.iter().position(same);
+        let repeats = who.facts().repeats;
         if let Some(index) = known {
+            // The same turn goes on, in its place. Some calls come without words.
+            if repeats && let Step::Start(words) = event.step {
+                let task = &mut self.tasks[index];
+                task.expires = expires;
+                task.words = words.filter(|_| shown).or(task.words.take());
+                return false;
+            }
             self.tasks.remove(index);
         }
         let Step::Start(words) = event.step else {
@@ -277,13 +314,17 @@ impl Agents {
         if self.tasks.iter().filter(mine).count() == SESSIONS
             && let Some(oldest) = self.tasks.iter().position(|t| t.who == who)
         {
+            // Two that push each other out would take turns on the screen.
+            if repeats {
+                return false;
+            }
             self.tasks.remove(oldest);
         }
         self.tasks.push(Task {
             who,
             session: event.session,
-            words: words.filter(|_| choice.words && !self.veiled),
-            expires: now.saturating_add(EXPIRY),
+            words: words.filter(|_| shown),
+            expires,
         });
         false
     }
@@ -332,7 +373,7 @@ mod tests {
     const FAILURE: &str = r#"{"session_id":"abc123","cwd":"/Users/me","hook_event_name":"StopFailure","error":"rate_limit","error_details":"429 Too Many Requests","last_assistant_message":"API Error: Rate limit reached"}"#;
     const INTERRUPT: &str = r#"{"session_id":"abc123","cwd":"/Users/me","hook_event_name":"Interrupt","source":"user","reason":"stop"}"#;
     const END: &str = r#"{"session_id":"abc123","cwd":"/Users/me","hook_event_name":"SessionEnd","reason":"other"}"#;
-    use Assistant::{Claude, Codex};
+    use Assistant::{Antigravity, Claude, Codex};
     fn read(raw: &str) -> Option<Event> {
         Event::read(Claude, raw.as_bytes(), true)
     }
@@ -493,6 +534,7 @@ mod tests {
             "nox-agent 2 start a",
             "nox-agent 2 gemini start a",
             "nox-agent 2 Claude start a",
+            "nox-agent 2 Antigravity start a",
             "nox-agent 2 ",
             "nox-agent 2 claude",
             "nox-agent 2 claude ",
@@ -696,7 +738,8 @@ mod tests {
             Event::new(who, id, Step::Start(words)).unwrap()
         };
         let all = |agents: &Agents, who| agents.tasks.iter().filter(|t| t.who == who).count();
-        for (who, other) in [(Claude, Codex), (Codex, Claude)] {
+        let pairs = Assistant::ALL.map(|who| Assistant::ALL.map(|other| (who, other)));
+        for (who, other) in pairs.into_iter().flatten().filter(|(a, b)| a != b) {
             let mut agents = Agents::default();
             for one in Assistant::ALL {
                 agents.follow(one, true);
@@ -723,13 +766,14 @@ mod tests {
             assert_eq!(all(&agents, other), 1);
             agents.follow(who, false);
             assert_eq!((all(&agents, who), all(&agents, other)), (0, 1));
+            assert_eq!(agents.tasks.len(), 1);
             assert!(!agents.update(start(who, "late"), 5));
             assert_eq!(all(&agents, who), 0);
             assert_eq!(
                 agents.visible(6).unwrap().words(),
                 format!("Private {}", other as usize)
             );
-            // The lock is for both.
+            // The lock is for all.
             agents.veil(true);
             assert!(!format!("{agents:?}").contains("Private"));
         }
@@ -759,5 +803,278 @@ mod tests {
                 None
             );
         }
+    }
+
+    /// The two events of the official page, with all of their fields.
+    const BEFORE: &str = r#"{"invocationNum":3,"initialNumSteps":12,"hookEventName":"PreInvocation","cwd":"/Users/me/secret","conversationId":"ec33ebf9-0cba-4100-8142-c61503f6c587","rootConversationId":"ec33ebf9-0cba-4100-8142-c61503f6c587","workspacePaths":["/Users/me/secret"],"transcriptPath":"/Users/me/.gemini/x/transcript.jsonl","artifactDirectoryPath":"/Users/me/.gemini/x","modelName":"a-model","lastUserInput":"Fix the failing unit test"}"#;
+    const AFTER: &str = r#"{"executionNum":1,"terminationReason":"NO_TOOL_CALL","error":"","fullyIdle":true,"continuationActive":false,"hookEventName":"Stop","cwd":"/Users/me/secret","conversationId":"ec33ebf9-0cba-4100-8142-c61503f6c587","rootConversationId":"ec33ebf9-0cba-4100-8142-c61503f6c587","workspacePaths":["/Users/me/secret"],"transcriptPath":"/Users/me/.gemini/x/transcript.jsonl","artifactDirectoryPath":"/Users/me/.gemini/x","modelName":"a-model","lastUserInput":"Fix the failing unit test"}"#;
+    const ID: &str = "ec33ebf9-0cba-4100-8142-c61503f6c587";
+    fn told(raw: &str) -> Option<Step> {
+        let event = Event::read(Antigravity, raw.as_bytes(), true)?;
+        assert_eq!(event.who, Antigravity);
+        Some(event.step)
+    }
+    /// A step of this conversation in Antigravity.
+    fn call(id: &str, step: Step) -> Event {
+        Event::new(Antigravity, id, step).unwrap()
+    }
+    fn ask(id: &str, words: &str) -> Event {
+        call(id, Step::Start(Some(words.into())))
+    }
+    fn antigravity() -> Agents {
+        let mut agents = Agents::default();
+        agents.follow(Antigravity, true);
+        agents.show_words(Antigravity, true);
+        agents
+    }
+
+    #[test]
+    fn antigravity_says_two_events_in_its_own_words() {
+        let words = Step::Start(Some("Fix the failing unit test".into()));
+        let read = |raw: &str, words| Event::read(Antigravity, raw.as_bytes(), words);
+        assert_eq!(read(BEFORE, true), Some(call(ID, words)));
+        assert_eq!(read(AFTER, true), Some(call(ID, Step::Done)));
+        // Without the option, the words never leave this function.
+        let quiet = read(BEFORE, false).unwrap();
+        assert_eq!(
+            quiet.message(),
+            format!("nox-agent 2 antigravity start {ID}")
+        );
+        for raw in [BEFORE, AFTER] {
+            let kept = format!("{:?}", read(raw, true));
+            for private in ["secret", "transcript", ".gemini", "a-model"] {
+                assert!(!kept.contains(private), "{private}");
+            }
+            // Its events are nothing for the others, and theirs nothing for it.
+            for who in [Claude, Codex] {
+                assert_eq!(Event::read(who, raw.as_bytes(), true), None);
+            }
+            for name in [
+                "PostInvocation",
+                "PreToolUse",
+                "SessionStart",
+                "stop",
+                "UserPromptSubmit",
+                "",
+            ] {
+                let other = raw
+                    .replace("\"PreInvocation\"", &format!("\"{name}\""))
+                    .replace("\"Stop\"", &format!("\"{name}\""));
+                assert_eq!(told(&other), None, "{name}");
+            }
+        }
+        for raw in [PROMPT, STOP] {
+            assert_eq!(told(raw), None);
+        }
+    }
+    #[test]
+    fn each_end_of_antigravity_has_its_meaning() {
+        let stop = |more: &str| {
+            told(&format!(
+                r#"{{"hookEventName":"Stop","conversationId":"a"{more}}}"#
+            ))
+        };
+        for (reason, idle, busy) in [
+            ("USER_CANCELED", Some(Step::Gone), Some(Step::Gone)),
+            ("ERROR", Some(Step::Failed), Some(Step::Failed)),
+            ("NO_TOOL_CALL", Some(Step::Done), None),
+            ("MAX_INVOCATIONS", Some(Step::Done), None),
+            ("MAX_FORCED_INVOCATIONS", Some(Step::Done), None),
+            ("MAX_TOKEN_BUDGET_EXCEEDED", Some(Step::Done), None),
+            ("TERMINAL_STEP_TYPE", Some(Step::Done), None),
+            ("TERMINAL_CUSTOM_HOOK", Some(Step::Done), None),
+            ("INJECTED_RESPONSE", Some(Step::Done), None),
+            ("SOMETHING_NEW", Some(Step::Done), None),
+            ("error", Some(Step::Done), None),
+        ] {
+            let reason = format!(r#","terminationReason":"{reason}""#);
+            assert_eq!(stop(&format!(r#"{reason},"fullyIdle":true"#)), idle);
+            assert_eq!(stop(&format!(r#"{reason},"fullyIdle":false"#)), busy);
+            assert_eq!(stop(&reason), idle);
+        }
+        // Only a clear "false" keeps a turn alive.
+        for more in [
+            "",
+            r#","terminationReason":null,"fullyIdle":null"#,
+            r#","terminationReason":3,"fullyIdle":"false""#,
+            r#","fullyIdle":0"#,
+            r#","error":"ERROR","fullyIdle":[]"#,
+        ] {
+            assert_eq!(stop(more), Some(Step::Done), "{more}");
+        }
+        assert_eq!(stop(r#","fullyIdle":false"#), None);
+    }
+    #[test]
+    fn a_helper_of_antigravity_is_not_a_task() {
+        for event in ["PreInvocation", "Stop"] {
+            let read = |root: &str| {
+                told(&format!(
+                    r#"{{"hookEventName":"{event}","conversationId":"a"{root}}}"#
+                ))
+            };
+            // Older versions do not name the main conversation.
+            assert!(read("").is_some());
+            assert!(read(r#","rootConversationId":"a""#).is_some());
+            for root in ["\"b\"", "\"A\"", "\"\"", "null", "1", "[\"a\"]", "true"] {
+                let root = format!(r#","rootConversationId":{root}"#);
+                assert_eq!(read(&root), None, "{event}{root}");
+            }
+        }
+    }
+    #[test]
+    fn odd_input_from_antigravity_is_ignored() {
+        for raw in [BEFORE, AFTER] {
+            for end in 0..raw.len() {
+                assert_eq!(told(&raw[..end]), None);
+            }
+            for at in 0..raw.len() {
+                let mut bytes = raw.as_bytes().to_vec();
+                bytes[at] = b'"';
+                let _ = Event::read(Antigravity, &bytes, true);
+                bytes[at] = 0xff;
+                assert_eq!(Event::read(Antigravity, &bytes, true), None);
+            }
+            for (from, to) in [
+                (ID, ""),
+                (ID, "a b"),
+                (ID, "../../x"),
+                (ID, "a\\n"),
+                (ID, &"a".repeat(65)),
+                ("\"conversationId\"", "\"ConversationId\""),
+                ("\"conversationId\"", "\"conversation_id\""),
+                ("\"hookEventName\"", "\"hook_event_name\""),
+            ] {
+                assert_eq!(told(&raw.replace(from, to)), None, "{from} {to}");
+            }
+        }
+        for raw in ["", "{}", "[]", "null", "\"Stop\"", "{\"hookEventName\":1}"] {
+            assert_eq!(told(raw), None, "{raw}");
+        }
+        // Words of another shape are no words. The task is still there.
+        let said = "\"Fix the failing unit test\"";
+        for words in ["null", "7", "[\"a\"]", "\"\"", "\" \\n\\t\"", "{\"a\":1}"] {
+            let raw = BEFORE.replace(said, words);
+            assert_eq!(told(&raw), Some(Step::Start(None)), "{words}");
+        }
+        let long = format!("\"{}\"", "é ".repeat(100_000));
+        let Some(Step::Start(Some(words))) = told(&BEFORE.replace(said, &long)) else {
+            panic!("a long prompt is still read")
+        };
+        assert_eq!(words.chars().count(), WORDS);
+        let long = format!("\"{}\"", "a".repeat(INPUT));
+        assert_eq!(told(&BEFORE.replace(said, &long)), None);
+    }
+    /// It says that it starts before each call to the model.
+    #[test]
+    fn a_thousand_calls_are_one_task() {
+        let mut agents = antigravity();
+        agents.follow(Claude, true);
+        agents.update(ask("a", "one"), 0);
+        agents.update(ask("b", "two"), 1);
+        agents.update(Event::new(Claude, "a", Step::Start(None)).unwrap(), 2);
+        let order = |agents: &Agents| {
+            let name = |t: &Task| (t.who, t.session.clone());
+            agents.tasks.iter().map(name).collect::<Vec<_>>()
+        };
+        let first = order(&agents);
+        assert_eq!(first.len(), 3);
+        for now in 3..1_003 {
+            assert!(!agents.update(ask("a", "one"), now), "nothing to announce");
+            assert_eq!(order(&agents), first);
+            assert_eq!(agents.visible(now).unwrap().who(), Claude);
+        }
+        // Only its end moved, and it is still one end.
+        let ends: Vec<_> = agents.tasks.iter().map(|t| t.expires).collect();
+        assert_eq!(ends, [1_002 + EXPIRY, 1 + EXPIRY, 2 + EXPIRY]);
+        assert!(agents.update(call("a", Step::Done), 1_003));
+        assert!(!agents.update(call("a", Step::Done), 1_004));
+        // A new prompt after the end starts again, and comes first.
+        agents.update(ask("a", "three"), 1_005);
+        assert_eq!(agents.visible(1_006).unwrap().words(), "three");
+        assert_eq!(agents.tasks.len(), 3);
+    }
+    #[test]
+    fn a_long_turn_of_antigravity_never_expires_while_it_calls() {
+        let mut agents = antigravity();
+        let step = EXPIRY - 1;
+        for i in 0..5 {
+            agents.update(ask("a", "one"), i * step);
+        }
+        assert_eq!(agents.deadline(4 * step), Some(4 * step + EXPIRY));
+        // Work that goes on in the background adds nothing on its own.
+        assert!(agents.visible(4 * step + EXPIRY).is_none());
+        assert!(!agents.update(call("a", Step::Done), 4 * step + EXPIRY));
+        assert!(agents.tasks.is_empty());
+    }
+    #[test]
+    fn the_words_of_a_turn_follow_the_last_that_came() {
+        let mut agents = antigravity();
+        let silent = || call("a", Step::Start(None));
+        let words = |agents: &Agents| agents.visible(9).unwrap().words().to_owned();
+        agents.update(silent(), 0);
+        assert_eq!(words(&agents), "Working");
+        for (event, shown) in [
+            (ask("a", "one"), "one"),
+            (silent(), "one"),
+            (ask("a", "two"), "two"),
+        ] {
+            agents.update(event, 1);
+            assert_eq!(words(&agents), shown);
+        }
+        // Turned off: erased, and the next ones never come in.
+        agents.show_words(Antigravity, false);
+        agents.update(ask("a", "three"), 2);
+        assert!(agents.tasks.iter().all(|t| t.words.is_none()));
+        agents.show_words(Antigravity, true);
+        agents.update(silent(), 3);
+        assert_eq!(words(&agents), "Working");
+        // Locked: nothing at all, not even kept. The next call brings them back.
+        agents.update(ask("a", "four"), 4);
+        agents.veil(true);
+        for _ in 0..3 {
+            agents.update(ask("a", "five"), 5);
+            let kept = format!("{agents:?}");
+            assert!(!kept.contains("four") && !kept.contains("five"));
+            assert!(agents.visible(5).is_none());
+        }
+        agents.veil(false);
+        assert_eq!(words(&agents), "Working");
+        agents.update(ask("a", "six"), 6);
+        assert_eq!(words(&agents), "six");
+        // An end during the lock is never announced, even later.
+        agents.veil(true);
+        assert!(!agents.update(call("a", Step::Done), 7));
+        agents.veil(false);
+        assert!(agents.visible(8).is_none());
+        // Not followed: nothing is kept.
+        agents.follow(Antigravity, false);
+        assert!(!agents.update(ask("a", "seven"), 9));
+        assert!(agents.tasks.is_empty());
+    }
+    /// Two that push each other out would come back at each call.
+    #[test]
+    fn a_crowd_of_antigravity_waits_for_a_place() {
+        let mut agents = antigravity();
+        for i in 0..SESSIONS {
+            agents.update(ask(&format!("s{i}"), "one"), 0);
+        }
+        let before = format!("{agents:?}");
+        for now in 0..100 {
+            assert!(!agents.update(ask("late", "two"), now));
+        }
+        assert_eq!(format!("{agents:?}"), before);
+        assert!(!agents.update(call("late", Step::Done), 100));
+        // The others still have their own places.
+        agents.follow(Claude, true);
+        agents.update(Event::new(Claude, "c", Step::Start(None)).unwrap(), 100);
+        assert_eq!(agents.tasks.len(), SESSIONS + 1);
+        // One leaves, at its end or when it is lost: the next call gets in.
+        assert!(agents.update(call("s3", Step::Done), 101));
+        agents.update(ask("late", "two"), 102);
+        assert_eq!(agents.visible(103).unwrap().words(), "two");
+        agents.update(ask("later", "three"), 103);
+        assert_eq!(agents.visible(103).unwrap().words(), "two");
+        agents.update(ask("later", "three"), EXPIRY);
+        assert_eq!(agents.visible(EXPIRY).unwrap().words(), "three");
     }
 }

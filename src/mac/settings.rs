@@ -147,6 +147,7 @@ const LIVE: usize = 4;
 /// Rows under those buttons, not panes of their own: one for each assistant.
 const CLAUDE: usize = PANES.len() + Assistant::Claude as usize;
 const CODEX: usize = PANES.len() + Assistant::Codex as usize;
+const ANTIGRAVITY: usize = PANES.len() + Assistant::Antigravity as usize;
 const OPTIONS: &[Choice] = &[
     choice(0, "Login", "Open at login", "Nox starts with your Mac"),
     choice(
@@ -238,6 +239,12 @@ const OPTIONS: &[Choice] = &[
     choice(
         CODEX,
         "CodexPrompt",
+        "Show the prompt",
+        "Its first words, in memory only, never while locked",
+    ),
+    choice(
+        ANTIGRAVITY,
+        "AntigravityPrompt",
         "Show the prompt",
         "Its first words, in memory only, never while locked",
     ),
@@ -362,7 +369,7 @@ pub(super) fn on(key: &str) -> bool {
 }
 const W: f64 = 720.;
 /// As tall as the fullest pane, Live Activities, with its three lines of note.
-const H: f64 = 604.;
+const H: f64 = 692.;
 const SIDE: f64 = 204.;
 /// Rows of the fullest pane.
 const TIGHT: f64 = 44.;
@@ -574,7 +581,7 @@ impl Delegate {
         for (i, c) in OPTIONS.iter().enumerate().filter(|(_, c)| c.pane == group) {
             let b = rows.switch(c.title, c.detail, on(c.key) != c.inverted());
             b.setTag(i as isize);
-            // Two assistants have the same row.
+            // Each assistant has the same row.
             if let Some(who) = Assistant::ALL.get(group.wrapping_sub(PANES.len())) {
                 let name = format!("{}, {}", who.facts().name, c.title);
                 b.setAccessibilityLabel(Some(&NSString::from_str(&name)));

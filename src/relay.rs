@@ -205,7 +205,7 @@ fn send(path: &Path, trust: Trust, event: &Event) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::agent::Step;
-    use crate::assistant::Assistant::{Claude, Codex};
+    use crate::assistant::Assistant::{Antigravity, Claude, Codex};
     use std::sync::atomic::AtomicU32;
 
     /// A folder of its own for each test, gone with it.
@@ -329,6 +329,42 @@ mod tests {
         // A caller that never closes the input.
         let (_open, input) = UnixStream::pair().unwrap();
         assert!(place.hook(input, true, |_| true) < LIMIT * 3 / 2);
+    }
+    /// Before each call to the model, so with the limit that is really used.
+    #[test]
+    fn antigravity_is_never_held_up() {
+        let limit = Duration::from_millis(Antigravity.facts().limit);
+        let most = Duration::from_millis(150);
+        let input = r#"{"hookEventName":"PreInvocation","conversationId":"s1","lastUserInput":"Plan a trip"}"#;
+        let place = Place::new();
+        let go = |input: Box<dyn Read + Send>| {
+            let start = Instant::now();
+            let path = socket(&place.folder());
+            tell(Antigravity, input, || true, path, |_| true, limit);
+            start.elapsed()
+        };
+        let say = |text: String| go(Box::new(io::Cursor::new(text)));
+        // Closed, then silent, with a line that is already full.
+        assert!(say(input.into()) < most);
+        own(&place.folder(), place.user()).unwrap();
+        let silent = UnixListener::bind(socket(&place.folder())).unwrap();
+        assert!(say(input.into()) < most);
+        drop(silent);
+        fs::remove_file(socket(&place.folder())).unwrap();
+        // Open: it arrives. Nothing else does, and nothing takes longer.
+        let (_host, events) = place.open(|_| true).unwrap();
+        say(input.into());
+        let step = Step::Start(Some("Plan a trip".into()));
+        let event = Event::new(Antigravity, "s1", step).unwrap();
+        assert_eq!(events.recv_timeout(SOON), Ok(event));
+        for raw in ["", "{", "[]", &" ".repeat(INPUT + 1)] {
+            assert!(say(raw.into()) < most);
+        }
+        // An input without an end, and one that nobody closes.
+        assert!(go(Box::new(io::repeat(b' '))) < most);
+        let (_open, input) = UnixStream::pair().unwrap();
+        assert!(go(Box::new(input)) < most);
+        assert!(events.recv_timeout(QUIET).is_err());
     }
     #[test]
     fn a_hook_tells_nothing_to_someone_else() {

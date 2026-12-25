@@ -343,6 +343,35 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), on(NEW).unwrap());
         assert_eq!(mode(&path), 0o600);
     }
+    /// Two folders of Antigravity: neither is made, whichever is missing.
+    #[test]
+    fn a_folder_inside_a_missing_one_is_never_made() {
+        use crate::assistant::Assistant::Antigravity;
+        let home = Home::new();
+        let path = home.at("gemini/config/hooks.json");
+        let go = |edit: fn(&str) -> Result<String, Refusal>| {
+            change(&path, &home.copy(), me(), false, |_, _| Ok(()), edit)
+        };
+        let on = |text: &str| connect(Antigravity, text, APP);
+        let off = |text: &str| disconnect(Antigravity, text);
+        assert_eq!((go(on), go(off)), (Err(Refusal::Folder), Ok(())));
+        assert!(home.names().is_empty(), "nothing was made");
+        fs::create_dir(home.at("gemini")).unwrap();
+        assert_eq!((go(on), go(off)), (Err(Refusal::Folder), Ok(())));
+        assert_eq!(home.names(), ["gemini"]);
+        assert_eq!(fs::read_dir(home.at("gemini")).unwrap().count(), 0);
+        fs::create_dir(home.at("gemini/config")).unwrap();
+        assert_eq!(go(on), Ok(()));
+        assert_eq!(fs::read_to_string(&path).unwrap(), on(NEW).unwrap());
+        assert_eq!(mode(&path), 0o600);
+        // An entry from someone else: not a byte, and no copy of it either.
+        let theirs = "{\"nox\": {\"Stop\": []}}\n";
+        fs::write(&path, theirs).unwrap();
+        let _ = fs::remove_file(home.copy());
+        assert_eq!((go(on), go(off)), (Err(Refusal::Taken), Ok(())));
+        assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
+        assert!(!home.copy().exists());
+    }
     #[test]
     fn a_link_stays_a_link() {
         let (home, real) = Home::with(TEXT, 0o600);

@@ -64,6 +64,7 @@ fn path() -> Result<String> {
     text.map_err(|_| Error::other("a path in UTF-8 is needed"))
 }
 /// A task starts, shows, ends and is announced. Says how long each hook took.
+/// The one that runs before each call also gets an input that nobody closes.
 fn follow(who: Assistant, app: &str) -> Result<String> {
     let line = hooks::command(who, app);
     let runs = |d: &Deck| {
@@ -75,15 +76,23 @@ fn follow(who: Assistant, app: &str) -> Result<String> {
         let said = d.banner.as_ref();
         said.is_some_and(|b| b.kind == NoticeKind::Agent(who))
     };
-    let start = hook(&line, "UserPromptSubmit")?;
+    let facts = who.facts();
+    let start = hook(who, &line, facts.events[0], true)?;
     seen(runs, "start", start)?;
-    let end = hook(&line, "Stop")?;
+    let mut held = String::new();
+    if facts.repeats {
+        let time = hook(who, &line, facts.events[0], false)?;
+        held = format!(", held {time:.0?}")
+    }
+    let end = hook(who, &line, "Stop", true)?;
     seen(over, "end", end)?;
-    let word = who.facts().word;
-    Ok(format!("{word}: start {start:.0?}, end {end:.0?}"))
+    Ok(format!(
+        "{}: start {start:.0?}{held}, end {end:.0?}",
+        facts.word
+    ))
 }
 /// Runs the line written in the file. Codex would use the login shell of the user.
-fn hook(line: &str, event: &str) -> Result<Duration> {
+fn hook(who: Assistant, line: &str, event: &str, close: bool) -> Result<Duration> {
     let begin = Instant::now();
     let mut child = Command::new("/bin/sh")
         .args(["-c", line])
@@ -91,12 +100,28 @@ fn hook(line: &str, event: &str) -> Result<Duration> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let text = format!(
-        r#"{{"session_id":"smoke","hook_event_name":"{event}","prompt":"Paint the fence"}}"#
-    );
+    let (text, answer) = match who {
+        Assistant::Antigravity => (
+            format!(
+                r#"{{"conversationId":"smoke","hookEventName":"{event}","lastUserInput":"Paint the fence","fullyIdle":true}}"#
+            ),
+            "{}",
+        ),
+        Assistant::Claude | Assistant::Codex => (
+            format!(
+                r#"{{"session_id":"smoke","hook_event_name":"{event}","prompt":"Paint the fence"}}"#
+            ),
+            "",
+        ),
+    };
+    let mut input = child.stdin.take();
+    if let Some(input) = &mut input {
+        input.write_all(text.as_bytes())?
+    }
     // Closed at once: the hook reads up to the end.
-    let input = child.stdin.take();
-    input.map_or(Ok(()), |mut input| input.write_all(text.as_bytes()))?;
+    if close {
+        input.take();
+    }
     while child.try_wait()?.is_none() {
         if begin.elapsed() > Duration::from_secs(5) {
             child.kill()?;
@@ -107,8 +132,10 @@ fn hook(line: &str, event: &str) -> Result<Duration> {
     }
     let time = begin.elapsed();
     let out = child.wait_with_output()?;
-    if !out.status.success() || !out.stdout.is_empty() || !out.stderr.is_empty() {
-        return Err(Error::other("a hook must succeed without a word"));
+    if !out.status.success() || out.stdout != answer.as_bytes() || !out.stderr.is_empty() {
+        return Err(Error::other(
+            "a hook must succeed and say nothing of its own",
+        ));
     }
     Ok(time)
 }
@@ -139,6 +166,7 @@ fn edit(who: Assistant, app: &str) -> Result<()> {
     done
 }
 fn there_and_back(who: Assistant, file: &Path, app: &str) -> Result<()> {
+    // For Antigravity, "hooks" is only the entry of someone else.
     const TEXT: &str = "{\r\n\t\"model\": \"invented\",\n  \"hooks\": {\"Stop\": [ ]}\n}";
     const NAME: &str = "local.nox.smoke";
     const RIGHT: &str = "everyone allow read";
