@@ -11,7 +11,7 @@ Native from end to end: Rust, AppKit and Core Animation. No web view, no account
 <img alt="macOS 14 or newer" src="https://img.shields.io/badge/macOS-14%2B-0b0b12?style=flat-square&logo=apple&logoColor=white">
 <img alt="Apple silicon and Intel" src="https://img.shields.io/badge/Universal-Apple%20silicon%20%2B%20Intel-0b0b12?style=flat-square">
 <img alt="Written in Rust" src="https://img.shields.io/badge/Rust-2024-0b0b12?style=flat-square&logo=rust&logoColor=white">
-<img alt="Development preview" src="https://img.shields.io/badge/Status-0.3%20preview-c6b2ff?style=flat-square">
+<img alt="Development preview" src="https://img.shields.io/badge/Status-0.4%20preview-c6b2ff?style=flat-square">
 </p>
 
 <p><a href="https://github.com/20ch/Nox/releases/latest/download/Nox.dmg"><b>Download Nox.dmg</b></a> · <a href="https://20ch.github.io/Nox/"><b>Visit the website</b></a></p>
@@ -275,7 +275,7 @@ The [macOS workflow](.github/workflows/mac.yml) runs by hand or on a `build-*` t
 
 ## Status
 
-Nox 0.3 is a development preview.
+Nox 0.4 is a development preview.
 
 | Seen working on macOS 15 | Still to check on a physical Mac |
 |---|---|
