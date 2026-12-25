@@ -215,7 +215,7 @@ Limites connues :
 - Un agent limité à son dossier de travail n’affiche rien : OpenBot bloque alors les hooks de l’utilisateur.
 - À l’inverse, OpenBot charge toujours les fichiers du dossier de l’agent. Si ce dossier est le dossier personnel, ses tâches s’affichent même sans le réglage.
 - Avec un dossier de configuration de Claude à soi (`CLAUDE_CONFIG_DIR`), les hooks de `~/.claude` ne sont pas lus. Les copier dans ce dossier.
-- Avec **Show the prompt**, les mots affichés peuvent venir d’une routine ou d’un autre agent, pas seulement de l’utilisateur. Quand OpenBot place ses propres informations avant le message, comme au début d’une conversation, **Working** reste affiché.
+- Avec **Show the prompt**, les mots affichés peuvent venir d’une routine ou d’un autre agent, pas seulement de l’utilisateur. Quand OpenBot place ses propres informations avant le message, comme au début d’une conversation, **Working** devrait rester affiché. Rien ne dit si le hook reçoit alors tout le texte ou seulement son dernier bloc, le message.
 - Un environnement ou des réglages personnels peuvent remplacer la valeur. À l’inverse, un programme du même utilisateur peut l’imiter : il n’obtient qu’un autre nom et une autre icône.
 - Pendant une mise à jour de Nox, l’ancien Nox encore ouvert ignore les messages qui nomment OpenBot. Si une tâche a commencé avec l’ancien hook et que sa fin part du nouveau, il ignore donc cette fin : la tâche reste affichée jusqu’à la relance de Nox, deux heures au plus.
 - Si OpenBot est installé après sa première tâche affichée, le signe neutre reste à la place de son icône jusqu’à la relance de Nox.
@@ -224,7 +224,7 @@ Limites connues :
 |---|---|
 | Une vraie tâche lancée depuis OpenBot | Que la variable arrive jusqu’au hook est lu dans la documentation et le code, pas constaté |
 | Les titres, la mémoire et les résumés qu’OpenBot demande à Claude en arrière-plan | Lancés sans les hooks de l’utilisateur, selon son code : ils ne devraient rien afficher |
-| La compression de la conversation en arrière-plan, coupée par défaut dans OpenBot | Elle charge les hooks. Rien ne dit si sa commande `/compact` annonce un début de tâche |
+| La compression d’une conversation par `/compact`, dans trois cas : en arrière-plan (coupée par défaut dans OpenBot) ; avant l’expiration du cache d’une longue conversation inactive (activée par défaut, dès 100 000 jetons avec un cache d’une heure, après environ 54 minutes) ; à la demande, `/compact` tapé dans la conversation | Les trois passent par une session qui charge les hooks. Rien ne dit si `/compact` annonce un début et une fin de tâche. Avec un début sans fin, « OpenBot » pourrait rester affiché deux heures au plus, et apparaître sans demande de l’utilisateur dans les deux premiers cas |
 | L’icône, avec et sans l’application | Identifiant lu dans le code. À défaut, un signe neutre |
 | VoiceOver, une vraie encoche | Seul le code est contrôlé hors Mac |
 
