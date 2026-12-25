@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
-    mpsc,
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -171,7 +170,12 @@ pub fn tell(
     trust: Trust,
     limit: Duration,
 ) {
-    let (done, wait) = mpsc::channel::<()>();
+    let end = Instant::now() + limit;
+    // On virtual Macs, waiting on a channel ended late and reading a socket
+    // did not. Without the two sockets nothing is sent: never an endless wait.
+    let Ok((done, wait)) = UnixStream::pair() else {
+        return;
+    };
     let work = move || {
         let _done = done;
         let mut raw = Vec::new();
@@ -183,8 +187,8 @@ pub fn tell(
         }
     };
     if thread::Builder::new().spawn(work).is_ok() {
-        // Ends at once when the thread does, since nothing is ever sent.
-        let _ = wait.recv_timeout(limit);
+        // Ends at once when the thread does, since nothing is ever written.
+        until(&wait, end, UnixStream::set_read_timeout, &mut Vec::new());
     }
 }
 fn send(path: &Path, trust: Trust, event: &Event) -> io::Result<()> {
@@ -206,7 +210,7 @@ mod tests {
     use super::*;
     use crate::agent::Step;
     use crate::assistant::Assistant::{Antigravity, Claude, Codex};
-    use std::sync::atomic::AtomicU32;
+    use std::sync::{atomic::AtomicU32, mpsc};
 
     /// A folder of its own for each test, gone with it.
     struct Place(PathBuf);
@@ -314,6 +318,21 @@ mod tests {
             tell(who, input, || false, path, |_| true, SOON);
             let event = Event::new(who, "s1", Step::Start(None)).unwrap();
             assert_eq!(events.recv_timeout(SOON), Ok(event));
+        }
+    }
+    /// Long before the limit, whether the app has answered or the work has failed.
+    #[test]
+    fn a_hook_leaves_as_soon_as_its_work_ends() {
+        let place = Place::new();
+        let (_host, events) = place.open(|_| true).unwrap();
+        for fails in [false, true] {
+            let since = Instant::now();
+            let words = move || !fails || panic!("invented");
+            let path = socket(&place.folder());
+            tell(Claude, io::Cursor::new(START), words, path, |_| true, SOON);
+            assert!(since.elapsed() < SOON / 2, "{fails}");
+            let wait = if fails { QUIET } else { SOON };
+            assert_eq!(events.recv_timeout(wait).is_ok(), !fails);
         }
     }
     #[test]
