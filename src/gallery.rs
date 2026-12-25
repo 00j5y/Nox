@@ -79,12 +79,17 @@ pub fn wings() -> Vec<(&'static str, Wing)> {
         ask(d, Antigravity, false)
     });
     add("Claude Code dans T3 Code", &|d| ask(d, T3, true));
+    add("Claude Code dans OpenBot", &|d| ask(d, OPENBOT, true));
     list
 }
 /// Claude Code, started from another app.
 pub(crate) const T3: Source = Source {
     who: Claude,
     from: Some(Origin::T3Code),
+};
+const OPENBOT: Source = Source {
+    who: Claude,
+    from: Some(Origin::OpenBot),
 };
 /// Two at work. The last one asked is shown.
 fn both(deck: &mut Deck) {
@@ -418,5 +423,7 @@ pub fn scenes() -> Vec<(&'static str, Face)> {
         ),
         ("Claude Code dans T3 Code", agent(T3, prompt(Claude))),
         ("T3 Code a fini", Face::turn(T3, "T3 Code is done", "")),
+        ("Claude Code dans OpenBot", agent(OPENBOT, prompt(Claude))),
+        ("OpenBot a fini", Face::turn(OPENBOT, "OpenBot is done", "")),
     ]
 }

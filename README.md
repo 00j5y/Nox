@@ -75,7 +75,7 @@ Short news stays level with the menu bar, on each side of the camera, then folds
 
 They take a little room in the menu bar and can cover a menu title. Turn them off in **Settings → Appearance → Side bubbles**.
 
-**Claude Code, Codex and Antigravity.** While one of them works, its icon stays on the left of the camera with **Working** on the right, or the first words of your prompt if you turn on **Show the prompt**. When the task ends, the notch opens for four seconds and says so. Claude Code and Antigravity also report a task that fails. With several at work, the most recent task shows. A Claude Code or Codex task started from [T3 Code](https://github.com/pingdotgg/t3code) shows as **T3 Code**, with the icon of that app, so you know where to go back. Off by default, see how to connect [Claude Code](#connect-claude-code), [Codex](#connect-codex) or [Antigravity](#connect-antigravity).
+**Claude Code, Codex and Antigravity.** While one of them works, its icon stays on the left of the camera with **Working** on the right, or the first words of your prompt if you turn on **Show the prompt**. When the task ends, the notch opens for four seconds and says so. Claude Code and Antigravity also report a task that fails. With several at work, the most recent task shows. A Claude Code or Codex task started from [T3 Code](https://github.com/pingdotgg/t3code) shows as **T3 Code**, with the icon of that app, so you know where to go back. A Claude Code task from [OpenBot](https://github.com/openbot-hub/openbot) shows as **OpenBot** in the same way, once you [turn its hooks on there](#see-tasks-from-openbot). Off by default, see how to connect [Claude Code](#connect-claude-code), [Codex](#connect-codex) or [Antigravity](#connect-antigravity).
 
 ## Six cards, one notch
 
@@ -202,6 +202,18 @@ The copy of the file, **Disconnect**, **Copy lines** and **Listen** work as for 
 
 What each event does and the known limits are in [features and limits](docs/06-etat.md#suivre-antigravity).
 
+### See tasks from OpenBot
+
+1. [Connect Claude Code](#connect-claude-code) in Nox.
+2. In OpenBot, open **Settings → Providers → Claude** and turn on **Use my Claude Code setup**. OpenBot keeps it off by default, and Nox never changes it.
+
+> [!IMPORTANT]
+> That switch does more than run the hook of Nox. OpenBot then loads the rest of your Claude Code files too: instructions, skills, agents, plugins and all your other hooks. Each request gets heavier.
+
+Only the Claude agents of an OpenBot that runs on this Mac can show. With an API key, they show as **Claude Code**. **Show the prompt** follows the switch of Claude Code, and the words can come from a routine or another agent as well as from you.
+
+The known limits are in [features and limits](docs/06-etat.md#openbot).
+
 ## Light by design
 
 Nothing runs just to look alive. Core Animation handles the motion, cards refresh only while visible, and the app sleeps between events.
@@ -222,7 +234,7 @@ Nothing runs just to look alive. Core Animation handles the motion, cards refres
 - The clipboard is never read in the background.
 - The calendar is only read, never edited.
 - Claude Code, Codex and Antigravity are only followed after you connect them, and all of it stays on this Mac. They hand your prompt to the hook, which drops it at once unless **Show the prompt** is on for that assistant. Nox then keeps its first words in memory until the task ends, the Mac locks or Nox quits, and never writes them to disk. Answers are never kept or shown.
-- To tell a task started from T3 Code, the hook of Claude Code and the one of Codex each compare one environment variable with one exact value. What they read is never sent, shown or kept.
+- To tell a task started from T3 Code or OpenBot, the hook of Claude Code and the one of Codex each read one environment variable and look for the exact values these apps leave there: two for Claude Code, one for Codex. What they read is never sent, shown or kept. Only a fixed word written in Nox says which app it was.
 - File Shelf stores references and never moves or deletes your files.
 - While the Mac is locked, the notch shows a padlock and nothing else. A small music player can join it, only if you ask for it in Settings.
 
@@ -290,6 +302,7 @@ Nox 0.4 is a development preview.
 | | Claude Code, Codex and Antigravity: connection, real tasks, icon of each app |
 | | Codex: approval of the hooks |
 | | T3 Code: a task started from it, its name and its icon |
+| | OpenBot: a task started from it, its name and its icon |
 | | Antigravity: whether it accepts the hooks and their `{}` |
 | Virtual notch, menu bar item and every window | Intel Macs, sleep and long sessions |
 | Clear card, full screen player and lyrics, with sample tracks | Player controls, covers and lyrics with real tracks |
@@ -300,7 +313,7 @@ Nox is not notarized and does not update itself. Details are in [features and li
 
 Nox is available under the [MIT license](LICENSE).
 
-Nox is not affiliated with T3 Tools. T3 Code is named only to say where a task was started, and its icon is read from the app installed on your Mac.
+Nox is not affiliated with T3 Tools or OpenBot. T3 Code and OpenBot are named only to say where a task was started, and their icons are read from the apps installed on your Mac.
 
 ## Project notes
 

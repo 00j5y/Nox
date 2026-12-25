@@ -426,13 +426,22 @@ mod tests {
     /// Nox 0.4 only knows the first words of each message, alone.
     #[test]
     fn the_app_that_started_it_is_never_taken_for_a_prompt() {
-        for who in [Claude, Codex] {
-            let from = Some(Origin::T3Code);
+        let sources = [
+            (Claude, Origin::T3Code, "t3code"),
+            (Codex, Origin::T3Code, "t3code"),
+            (Claude, Origin::OpenBot, "openbot"),
+        ];
+        for (who, from, app) in sources {
+            let from = Some(from);
             for words in [
                 "t3code",
                 "+t3code fix it",
                 "claude+t3code start b",
                 "T3 Code",
+                "openbot",
+                "+openbot fix it",
+                "claude+openbot start b",
+                "OpenBot",
             ] {
                 let start = Step::Start(Some(words.into()));
                 let plain = Event::new(who, "a", start.clone()).unwrap();
@@ -441,14 +450,14 @@ mod tests {
                 let text = format!("nox-agent 2 {word} start a {words}");
                 assert_eq!(plain.message(), text);
                 assert_eq!(Event::open(text.as_bytes()), Some(plain));
-                let text = format!("nox-agent 2 {word}+t3code start a {words}");
+                let text = format!("nox-agent 2 {word}+{app} start a {words}");
                 assert_eq!(marked.message(), text);
                 assert_eq!(Event::open(text.as_bytes()), Some(marked));
             }
             assert_eq!(Assistant::of(&Source { who, from }.words()), None);
         }
-        let from = Some(Origin::T3Code);
-        for who in [Claude, Codex] {
+        for (who, from, _) in sources {
+            let from = Some(from);
             let step = Step::Start(Some("🎧".repeat(WORDS)));
             let longest = Event::new(Source { who, from }, &"a".repeat(64), step).unwrap();
             assert!(longest.message().len() <= MESSAGE);
@@ -600,6 +609,16 @@ mod tests {
             "nox-agent 2 claude start+t3code a",
             // Nobody leaves a mark there.
             "nox-agent 2 antigravity+t3code start a",
+            "nox-agent 2 codex+openbot start a",
+            "nox-agent 2 antigravity+openbot start a",
+            "nox-agent 2 claude+OpenBot start a",
+            "nox-agent 2 +openbot start a",
+            "nox-agent 2 openbot start a",
+            "nox-agent 2 openbot+claude start a",
+            "nox-agent 2 claude+openbot+openbot start a",
+            "nox-agent 2 claude+openbot+t3code start a",
+            "nox-agent 2 claude+t3code+openbot start a",
+            "nox-agent 2 claude openbot start a",
         ] {
             assert_eq!(Event::open(raw.as_bytes()), None, "{raw}");
         }
@@ -672,6 +691,42 @@ mod tests {
             &format!("<tag {}>", "a".repeat(400)),
         ] {
             assert_eq!(clean(raw), None, "{raw:?}");
+        }
+    }
+    /// OpenBot puts what it knows of the user before their message.
+    #[test]
+    fn what_openbot_adds_to_a_prompt_is_never_shown() {
+        let from = Some(Origin::OpenBot);
+        let source = Source { who: Claude, from };
+        let read = |prompt: &str, words| {
+            let prompt = prompt.replace('\n', "\\n");
+            let raw = format!(
+                r#"{{"session_id":"a","hook_event_name":"UserPromptSubmit","prompt":"{prompt}"}}"#
+            );
+            let event = Event::read(source, raw.as_bytes(), words).unwrap();
+            // As the app gets it.
+            assert_eq!(Event::open(event.message().as_bytes()), Some(event.clone()));
+            event.message()
+        };
+        let block = "<openbot_agent_context>\nprivate\n</openbot_agent_context>";
+        for words in [true, false] {
+            for prompt in [
+                block.into(),
+                format!("{block}\n\nprivate message"),
+                format!("\n {block} private message"),
+                format!("{block}{}", "private ".repeat(1 << 16)),
+            ] {
+                assert_eq!(read(&prompt, words), "nox-agent 2 claude+openbot start a");
+            }
+        }
+        assert_eq!(
+            read("Water the plants", true),
+            "nox-agent 2 claude+openbot start a Water the plants"
+        );
+        let long = read(&"a".repeat(1 << 16), true);
+        assert_eq!(long.split(' ').next_back().unwrap().chars().count(), WORDS);
+        for prompt in ["Water the plants", &"a".repeat(1 << 16)] {
+            assert_eq!(read(prompt, false), "nox-agent 2 claude+openbot start a");
         }
     }
     #[test]

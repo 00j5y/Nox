@@ -669,14 +669,18 @@ mod tests {
             assert!(d.banner.is_none() && d.agents.visible(2).is_none());
         }
     }
-    /// Two turns at once, one started from T3 Code and one in a terminal.
+    /// Two turns at once, one started from an app and one in a terminal.
     #[test]
     fn each_turn_keeps_the_name_of_the_app_that_started_it() {
         use crate::{assistant::Origin, bubble, wing};
-        for who in [Claude, Codex] {
+        for (who, from, stopped) in [
+            (Claude, Origin::T3Code, "T3 Code stopped"),
+            (Codex, Origin::T3Code, "T3 Code stopped"),
+            (Claude, Origin::OpenBot, "OpenBot stopped"),
+        ] {
             let plain = Source::from(who);
-            let from = Some(Origin::T3Code);
-            let t3 = Source { who, from };
+            let from = Some(from);
+            let app = Source { who, from };
             let mut d = Deck::default();
             d.follow(who, true);
             let turn = |d: &mut Deck, source: Source, id: &str, step, now| {
@@ -692,7 +696,7 @@ mod tests {
                 assert_eq!(banner.kind, NoticeKind::Agent(source));
                 assert_eq!(banner.title, format!("{} is done", source.name()));
             };
-            for (first, last) in [(plain, t3), (t3, plain)] {
+            for (first, last) in [(plain, app), (app, plain)] {
                 turn(&mut d, first, "a", prompt(), 0);
                 turn(&mut d, last, "b", prompt(), 1);
                 shown(&d, last);
@@ -710,11 +714,11 @@ mod tests {
                 assert!(d.agents.visible(9).is_none());
             }
             // It still belongs to its assistant: turned off, all of it goes.
-            turn(&mut d, t3, "a", prompt(), 7);
-            turn(&mut d, t3, "a", agent::Step::Failed, 7);
-            assert_eq!(d.banner.as_ref().unwrap().title, "T3 Code stopped");
-            turn(&mut d, t3, "a", prompt(), 8);
-            shown(&d, t3);
+            turn(&mut d, app, "a", prompt(), 7);
+            turn(&mut d, app, "a", agent::Step::Failed, 7);
+            assert_eq!(d.banner.as_ref().unwrap().title, stopped);
+            turn(&mut d, app, "a", prompt(), 8);
+            shown(&d, app);
             d.follow(who, false);
             assert!(d.banner.is_none() && d.agents.visible(9).is_none());
             // Beside the notch and in a bubble, nothing moves.
@@ -736,7 +740,38 @@ mod tests {
                     (bubble.width(33.), bubble.draw(33.)),
                 )
             };
-            assert_eq!(mark(plain), mark(t3));
+            assert_eq!(mark(plain), mark(app));
+        }
+    }
+    /// The same assistant in OpenBot, in T3 Code and in a terminal.
+    #[test]
+    fn three_turns_at_once_end_under_their_own_names() {
+        use crate::{assistant::Origin, wing};
+        let source = |from| Source { who: Claude, from };
+        let all = [
+            (source(Some(Origin::OpenBot)), "a", "OpenBot is done"),
+            (source(Some(Origin::T3Code)), "b", "T3 Code is done"),
+            (source(None), "c", "Claude Code is done"),
+        ];
+        // Each in turn is the last to start, then all end, that one first.
+        for first in 0..all.len() {
+            let mut d = Deck::default();
+            d.follow(Claude, true);
+            let mut turns = all;
+            turns.rotate_left(first);
+            for (source, id, _) in turns.into_iter().rev() {
+                d.agent(Event::new(source, id, prompt()).unwrap(), 0);
+            }
+            for (source, id, title) in turns {
+                assert_eq!(d.agents.visible(1).unwrap().source(), source);
+                let wing = wing::current(&d, 1, true).unwrap();
+                assert_eq!(wing.mark, wing::Mark::App(source));
+                d.agent(Event::new(source, id, agent::Step::Done).unwrap(), 1);
+                let banner = d.banner.take().unwrap();
+                assert_eq!(banner.kind, NoticeKind::Agent(source));
+                assert_eq!(banner.title, title);
+            }
+            assert!(d.agents.visible(1).is_none());
         }
     }
     /// Before each call to the model, all along the turn.
