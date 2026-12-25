@@ -204,7 +204,7 @@ Deux réglages sont nécessaires :
 
 Ce second réglage ne sert pas qu’à Nox. OpenBot charge alors aussi les autres fichiers de Claude Code : instructions, skills, agents, plugins et tous les autres hooks. Chaque demande devient plus lourde.
 
-Le hook de Claude Code lit la même variable que pour T3 Code, `CLAUDE_CODE_ENTRYPOINT`, et cherche la valeur exacte `openbot`. Absente ou différente, même de peu : la tâche porte le nom « Claude Code ». La valeur lue n’est ni transmise, ni affichée, ni écrite : seul un mot fixe, choisi par Nox, part vers l’application. L’icône est cherchée une fois, à la première tâche d’OpenBot. Si OpenBot est installé après, relancer Nox.
+Le hook de Claude Code lit la même variable que pour T3 Code, `CLAUDE_CODE_ENTRYPOINT`, et cherche la valeur exacte `openbot`. Absente ou différente, même de peu : la tâche porte le nom « Claude Code ». La valeur lue n’est ni transmise, ni affichée, ni écrite : seul un mot fixe, choisi par Nox, part vers l’application. L’icône est cherchée une fois, à la première tâche d’OpenBot.
 
 Limites connues :
 
@@ -217,7 +217,8 @@ Limites connues :
 - Avec un dossier de configuration de Claude à soi (`CLAUDE_CONFIG_DIR`), les hooks de `~/.claude` ne sont pas lus. Les copier dans ce dossier.
 - Avec **Show the prompt**, les mots affichés peuvent venir d’une routine ou d’un autre agent, pas seulement de l’utilisateur. Quand OpenBot place ses propres informations avant le message, comme au début d’une conversation, **Working** reste affiché.
 - Un environnement ou des réglages personnels peuvent remplacer la valeur. À l’inverse, un programme du même utilisateur peut l’imiter : il n’obtient qu’un autre nom et une autre icône.
-- Pendant une mise à jour, tant que l’ancien Nox reste ouvert, il ignore les messages qui nomment OpenBot. Une tâche déjà affichée peut donc rester jusqu’à deux heures. Relancer Nox suffit.
+- Pendant une mise à jour de Nox, l’ancien Nox encore ouvert ignore les messages qui nomment OpenBot. Si une tâche a commencé avec l’ancien hook et que sa fin part du nouveau, il ignore donc cette fin : la tâche reste affichée jusqu’à la relance de Nox, deux heures au plus.
+- Si OpenBot est installé après sa première tâche affichée, le signe neutre reste à la place de son icône jusqu’à la relance de Nox.
 
 | Non essayé | Pourquoi c’est à voir |
 |---|---|
