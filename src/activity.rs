@@ -2,7 +2,7 @@
 use crate::{
     State,
     agent::{self, Agents, Event},
-    assistant::Assistant,
+    assistant::{Assistant, Source},
 };
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -88,7 +88,7 @@ pub enum NoticeKind {
     /// Earphones that arrive or leave.
     Pods,
     /// A coding assistant that ends its turn.
-    Agent(Assistant),
+    Agent(Source),
     Timer,
 }
 #[derive(Clone, Debug)]
@@ -260,16 +260,17 @@ impl Deck {
     /// Applies what a coding assistant tells. A known turn that ends is
     /// announced, without a word of its answer or of its error.
     pub fn agent(&mut self, event: Event, now: u64) {
-        let who = event.who;
         let (end, detail) = match event.step {
             agent::Step::Failed => ("stopped", "An error ended the turn"),
             _ => ("is done", ""),
         };
-        if self.agents.update(event, now) && self.lock == Lock::Off {
+        if let Some(source) = self.agents.update(event, now)
+            && self.lock == Lock::Off
+        {
             self.notify(
-                NoticeKind::Agent(who),
+                NoticeKind::Agent(source),
                 now,
-                format!("{} {end}", who.facts().name),
+                format!("{} {end}", source.name()),
                 detail.into(),
                 0.,
                 4000,
@@ -279,7 +280,7 @@ impl Deck {
     /// Follows a coding assistant from now on, or drops all that shows of it.
     pub fn follow(&mut self, who: Assistant, on: bool) {
         self.agents.follow(who, on);
-        let its = |b: &Banner| b.kind == NoticeKind::Agent(who);
+        let its = |b: &Banner| matches!(b.kind, NoticeKind::Agent(source) if source.who == who);
         if !on && self.banner.as_ref().is_some_and(its) {
             self.banner = None
         }
@@ -666,6 +667,76 @@ mod tests {
             assert_eq!(d.agents.visible(2).unwrap().who(), other);
             d.follow(other, false);
             assert!(d.banner.is_none() && d.agents.visible(2).is_none());
+        }
+    }
+    /// Two turns at once, one started from T3 Code and one in a terminal.
+    #[test]
+    fn each_turn_keeps_the_name_of_the_app_that_started_it() {
+        use crate::{assistant::Origin, bubble, wing};
+        for who in [Claude, Codex] {
+            let plain = Source::from(who);
+            let from = Some(Origin::T3Code);
+            let t3 = Source { who, from };
+            let mut d = Deck::default();
+            d.follow(who, true);
+            let turn = |d: &mut Deck, source: Source, id: &str, step, now| {
+                d.agent(Event::new(source, id, step).unwrap(), now);
+            };
+            let shown = |d: &Deck, source: Source| {
+                assert_eq!(d.agents.visible(9).unwrap().source(), source);
+                let wing = wing::current(d, 9, true).unwrap();
+                assert_eq!(wing.mark, wing::Mark::App(source));
+            };
+            let said = |d: &mut Deck, source: Source| {
+                let banner = d.banner.take().unwrap();
+                assert_eq!(banner.kind, NoticeKind::Agent(source));
+                assert_eq!(banner.title, format!("{} is done", source.name()));
+            };
+            for (first, last) in [(plain, t3), (t3, plain)] {
+                turn(&mut d, first, "a", prompt(), 0);
+                turn(&mut d, last, "b", prompt(), 1);
+                shown(&d, last);
+                turn(&mut d, last, "b", agent::Step::Done, 2);
+                said(&mut d, last);
+                shown(&d, first);
+                turn(&mut d, first, "a", agent::Step::Done, 3);
+                said(&mut d, first);
+                // The same session, taken up again elsewhere. Its end changes nothing.
+                turn(&mut d, first, "a", prompt(), 4);
+                turn(&mut d, last, "a", prompt(), 5);
+                shown(&d, last);
+                turn(&mut d, first, "a", agent::Step::Done, 6);
+                said(&mut d, last);
+                assert!(d.agents.visible(9).is_none());
+            }
+            // It still belongs to its assistant: turned off, all of it goes.
+            turn(&mut d, t3, "a", prompt(), 7);
+            turn(&mut d, t3, "a", agent::Step::Failed, 7);
+            assert_eq!(d.banner.as_ref().unwrap().title, "T3 Code stopped");
+            turn(&mut d, t3, "a", prompt(), 8);
+            shown(&d, t3);
+            d.follow(who, false);
+            assert!(d.banner.is_none() && d.agents.visible(9).is_none());
+            // Beside the notch and in a bubble, nothing moves.
+            let mark = |source| {
+                let mut d = Deck::default();
+                d.follow(who, true);
+                d.agents.show_words(who, true);
+                turn(&mut d, source, "a", prompt(), 0);
+                let wing = wing::current(&d, 9, true).unwrap();
+                let size = crate::Size { w: 196., h: 37. };
+                let bubble = bubble::Bubble {
+                    live: bubble::Live::Agent,
+                    mark: wing.mark,
+                    color: wing.color,
+                };
+                assert_eq!(bubble.name(), source.working());
+                (
+                    (wing.side(), wing.draw(size)),
+                    (bubble.width(33.), bubble.draw(33.)),
+                )
+            };
+            assert_eq!(mark(plain), mark(t3));
         }
     }
     /// Before each call to the model, all along the turn.

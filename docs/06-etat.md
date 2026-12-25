@@ -14,6 +14,7 @@ L’application se construit, passe ses tests et se lance sur un Mac virtuel Git
 | Claude Code | Désactivé par défaut. **Connect** ajoute un hook à cinq événements de `~/.claude/settings.json`, après un second clic et une [copie du fichier](#suivre-claude-code), et **Disconnect** retire uniquement ces hooks. À défaut, les lignes sont à coller soi-même. Pendant une tâche : icône à gauche, **Working** ou les premiers mots de la demande à droite, texte sur deux lignes au plus dans Today. Fin ou erreur annoncée quatre secondes, sans la réponse ni le détail. Huit sessions suivies au plus par assistant, la plus récente affichée. Ordre : rendez-vous, musique avec **Music before timers**, Focus, chronomètre, assistants, musique, progression | Non essayé sur un Mac, ni avec Claude Code. L’identifiant de l’application Claude, qui sert à trouver son icône, reste à confirmer : à défaut, un signe neutre dessiné par Nox. À droite de la caméra, la place ne laisse voir qu’un ou deux mots. Voir les [limites](#suivre-claude-code) |
 | Codex | Désactivé par défaut. Mêmes boutons, mêmes dessins et mêmes durées que Claude Code, avec son propre **Show the prompt**. **Connect** ajoute un hook à quatre événements de `~/.codex/hooks.json`, après un second clic et une copie. Rien ne s’affiche avant l’[approbation des hooks dans Codex](#suivre-codex), que Nox explique sans pouvoir la donner ni la constater | Non essayé sur un Mac, ni avec Codex. Voir les [limites](#suivre-codex) |
 | Antigravity | Désactivé par défaut. Mêmes boutons, mêmes dessins et mêmes durées que Claude Code, avec son propre **Show the prompt**. **Connect** ajoute une entrée `nox`, pour deux événements, à `~/.gemini/config/hooks.json`, après un second clic et une copie. L’application, le CLI et les éditeurs sont suivis ensemble | Non essayé sur un Mac, ni avec Antigravity. Voir les [limites](#suivre-antigravity) |
+| T3 Code | Une tâche de Claude Code ou de Codex lancée depuis T3 Code porte le nom et l’icône de T3 Code. Aucun réglage de plus : les hooks, **Show the prompt** et les limites restent ceux de l’assistant | Non essayé sur un Mac, ni avec T3 Code. Voir les [limites](#t3-code) |
 | Musique | Détection des lecteurs ouverts à la consultation du réglage, connexion volontaire puis lecteur retenu d’un lancement à l’autre, sans jamais l’ouvrir, titre, artiste, commandes et recherche dans la piste | Music et Spotify uniquement. Les notifications sont des indices. Autorisations et dictionnaires AppleScript à tester avec les lecteurs installés |
 | Carte transparente | Noire contre la caméra, puis verre clair laissant voir le bureau une fois ouverte. Verre système sur macOS 26, flou système avant. L’encoche au repos reste noire. Réglage dédié et respect de Réduire la transparence | Rendu, contraste et consommation à vérifier sur un vrai Mac |
 | Lecteur plein écran | S’ouvre depuis la pochette de la carte. Fond tiré de la pochette, heure, piste, volume, aléatoire, répétition et paroles. Échap ferme, espace met en pause, les flèches changent de piste ou de volume, L affiche les paroles | Commandes à essayer avec Music et Spotify. Spotify n’a pas de répétition d’un seul titre |
@@ -161,6 +162,35 @@ Limites connues :
 | L’icône et les identifiants `com.google.antigravity` et `com.google.antigravity-ide` | Lus dans le catalogue Homebrew. À défaut, un signe neutre |
 | La fenêtre de réglages avec trois assistants, VoiceOver, une vraie encoche | Seul le code est contrôlé hors Mac |
 | La durée du hook et les réveils pendant une longue tâche | Mesurée sous Linux seulement |
+
+## T3 Code
+
+[T3 Code](https://github.com/pingdotgg/t3code) lance Claude Code et Codex à la place de l’utilisateur, avec leurs propres hooks. La tâche s’affiche alors avec le nom « T3 Code » et l’icône de cette application, lue sur le Mac. Tout le reste ne change pas : connecter Claude Code ou Codex suffit, avec la même commande dans leurs fichiers.
+
+| Assistant | Variable lue par son hook | Valeur exacte |
+|---|---|---|
+| Claude Code | `CLAUDE_CODE_ENTRYPOINT` | `t3-code` |
+| Codex | `CODEX_INTERNAL_ORIGINATOR_OVERRIDE` | `T3 Code` |
+
+Variable absente ou autre valeur, même proche : la tâche reste celle de Claude Code ou de Codex. La valeur n’est ni transmise, ni affichée, ni écrite : seul un mot fixe part vers Nox. L’icône est cherchée une fois, à la première tâche de T3 Code.
+
+Limites connues :
+
+- Rien n’a été essayé avec un vrai T3 Code. Les deux valeurs et l’identifiant `com.t3tools.t3code` sont lus dans son code du 23 décembre 2026. Il s’agit de détails internes, qui peuvent changer sans prévenir : la tâche reprendrait alors le nom de l’assistant.
+- Un environnement ou des réglages personnels peuvent remplacer ces valeurs. À l’inverse, un programme du même utilisateur peut les imiter : il n’obtient qu’un autre nom et une autre icône.
+- Une session reprise ailleurs prend l’origine de sa dernière demande.
+- Un compte réglé dans T3 Code avec son propre dossier ne lit pas `~/.claude` ou `~/.codex`. Copier alors les hooks dans ce dossier.
+- T3 Code et T3 Code (Nightly) portent le même identifiant. Avec les deux, macOS choisit l’icône. Le nom affiché reste « T3 Code ».
+- Antigravity lancé depuis T3 Code n’est pas suivi : T3 Code lui donne un dossier à part, sans les hooks de `~/.gemini`. Pour la même raison, **Connect** pour Antigravity ne devrait rien changer aux titres et aux messages de commit que T3 Code lui demande. Il les refuse seulement quand ce dossier à part contient des hooks ou des serveurs MCP. Lu dans son code, non essayé.
+- Pendant une mise à jour, tant que l’ancien Nox reste ouvert, il ignore les tâches de T3 Code. Le relancer suffit.
+
+| Non essayé | Pourquoi c’est à voir |
+|---|---|
+| Une vraie tâche de Claude Code, puis de Codex, lancée depuis T3 Code | Que la variable arrive jusqu’au hook est lu dans la documentation et le code, pas constaté |
+| L’icône, avec T3 Code, Nightly ou les deux | Identifiant lu dans le code. À défaut, un signe neutre |
+| VoiceOver, une vraie encoche | Seul le code est contrôlé hors Mac |
+
+Nox n’est pas affilié à T3 Tools. Le dépôt ne contient aucun logo de T3 Code.
 
 ## Vérification sur Mac
 

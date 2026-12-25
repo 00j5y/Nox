@@ -2,7 +2,7 @@
 //! folder only this user can enter. One small message per connection, one
 //! connection read at a time, the others wait in the kernel's own bounded line.
 use crate::agent::{Event, INPUT, MESSAGE};
-use crate::assistant::Assistant;
+use crate::assistant::Source;
 use std::fs::{self, DirBuilder, Permissions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
@@ -163,7 +163,7 @@ fn until(mut stream: &UnixStream, end: Instant, delay: Delay, raw: &mut Vec<u8>)
 /// The whole work of a hook: reads what it is given, tells the app, and is back
 /// within `limit` whatever happens. It never says whether anyone listened.
 pub fn tell(
-    who: Assistant,
+    source: impl Into<Source>,
     input: impl Read + Send + 'static,
     words: impl FnOnce() -> bool + Send + 'static,
     path: PathBuf,
@@ -171,6 +171,7 @@ pub fn tell(
     limit: Duration,
 ) {
     let end = Instant::now() + limit;
+    let source = source.into();
     // On virtual Macs, waiting on a channel ended late and reading a socket
     // did not. Without the two sockets nothing is sent: never an endless wait.
     let Ok((done, wait)) = UnixStream::pair() else {
@@ -181,7 +182,7 @@ pub fn tell(
         let mut raw = Vec::new();
         let read = input.take(INPUT as u64 + 1).read_to_end(&mut raw);
         if read.is_ok()
-            && let Some(event) = Event::read(who, &raw, words())
+            && let Some(event) = Event::read(source, &raw, words())
         {
             let _ = send(&path, trust, &event);
         }
@@ -209,7 +210,10 @@ fn send(path: &Path, trust: Trust, event: &Event) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::agent::Step;
-    use crate::assistant::Assistant::{Antigravity, Claude, Codex};
+    use crate::assistant::{
+        Assistant::{Antigravity, Claude, Codex},
+        Origin,
+    };
     use std::sync::{atomic::AtomicU32, mpsc};
 
     /// A folder of its own for each test, gone with it.
@@ -319,6 +323,51 @@ mod tests {
             let event = Event::new(who, "s1", Step::Start(None)).unwrap();
             assert_eq!(events.recv_timeout(SOON), Ok(event));
         }
+    }
+    /// Only a word that Nox chose arrives, never what was read.
+    #[test]
+    fn a_hook_says_which_app_started_its_assistant() {
+        let place = Place::new();
+        let (_host, events) = place.open(|_| true).unwrap();
+        for (who, mark) in [(Claude, "t3-code"), (Codex, "T3 Code")] {
+            for (left, from) in [(mark, Some(Origin::T3Code)), ("private", None)] {
+                let source = Source::marked(who, |_| Some(left.into()));
+                let input = io::Cursor::new(START);
+                let path = socket(&place.folder());
+                tell(source, input, || false, path, |_| true, SOON);
+                let event = Event::new(Source { who, from }, "s1", Step::Start(None)).unwrap();
+                assert!(!event.message().contains(left));
+                assert_eq!(events.recv_timeout(SOON), Ok(event));
+            }
+        }
+    }
+    /// The hook ends its program: what is not sent by then never is.
+    #[test]
+    fn a_hook_stays_until_its_message_is_read() {
+        let place = Place::new();
+        own(&place.folder(), place.user()).unwrap();
+        let app = UnixListener::bind(socket(&place.folder())).unwrap();
+        let read = Arc::new(AtomicBool::new(false));
+        let done = read.clone();
+        let app = thread::spawn(move || {
+            let (stream, _) = app.accept().unwrap();
+            let event = hear(&stream);
+            // An app that is a little slow to answer.
+            thread::sleep(PATIENCE / 5);
+            done.store(true, Ordering::Release);
+            event
+        });
+        let path = socket(&place.folder());
+        tell(
+            Claude,
+            io::Cursor::new(START),
+            || true,
+            path,
+            |_| true,
+            SOON,
+        );
+        assert!(read.load(Ordering::Acquire), "it left before the end");
+        assert_eq!(app.join().unwrap(), Some(start(Some("Plan a trip"))));
     }
     /// Long before the limit, whether the app has answered or the work has failed.
     #[test]

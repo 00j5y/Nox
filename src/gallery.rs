@@ -3,7 +3,10 @@ use crate::{
     Layout, Screen, Size,
     activity::{Action, Deck, Page, Repeat, Track},
     agent::{Event, Step},
-    assistant::Assistant::{self, Antigravity, Claude, Codex},
+    assistant::{
+        Assistant::{self, Antigravity, Claude, Codex},
+        Origin, Source,
+    },
     bubble::Row,
     lyrics::Lyrics,
     pods::Pods,
@@ -75,19 +78,27 @@ pub fn wings() -> Vec<(&'static str, Wing)> {
     add("Antigravity, sans la demande", &|d| {
         ask(d, Antigravity, false)
     });
+    add("Claude Code dans T3 Code", &|d| ask(d, T3, true));
     list
 }
+/// Claude Code, started from another app.
+pub(crate) const T3: Source = Source {
+    who: Claude,
+    from: Some(Origin::T3Code),
+};
 /// Two at work. The last one asked is shown.
 fn both(deck: &mut Deck) {
     ask(deck, Claude, true);
     ask(deck, Codex, true)
 }
 /// A coding assistant at work, with a prompt written for Nox.
-fn ask(deck: &mut Deck, who: Assistant, words: bool) {
+fn ask(deck: &mut Deck, source: impl Into<Source>, words: bool) {
+    let source = source.into();
+    let who = source.who;
     deck.follow(who, true);
     deck.agents.show_words(who, words);
     let step = Step::Start(Some(prompt(who).into()));
-    if let Some(event) = Event::new(who, "example", step) {
+    if let Some(event) = Event::new(source, "example", step) {
         deck.agent(event, 0)
     }
 }
@@ -280,7 +291,9 @@ pub fn scenes() -> Vec<(&'static str, Face)> {
     );
     task.task = true;
     task.icon = Icon::Transfer;
-    let agent = |who, words| Face::agent(who, words, ["Stopwatch", "Focus 25m", "Music"]);
+    fn agent(who: impl Into<Source>, words: &str) -> Face {
+        Face::agent(who, words, ["Stopwatch", "Focus 25m", "Music"])
+    }
     let mut deck = Deck::default();
     both(&mut deck);
     let last = deck.agents.visible(1);
@@ -403,5 +416,7 @@ pub fn scenes() -> Vec<(&'static str, Face)> {
                 "An error ended the turn",
             ),
         ),
+        ("Claude Code dans T3 Code", agent(T3, prompt(Claude))),
+        ("T3 Code a fini", Face::turn(T3, "T3 Code is done", "")),
     ]
 }

@@ -139,7 +139,7 @@ impl Bubble {
             Live::Watch => (wing::lap(deck, now), PEACH),
             Live::Agent => {
                 let task = deck.agents.visible(now);
-                (task.map_or(Mark::None, |t| Mark::App(t.who())), GLOW)
+                (task.map_or(Mark::None, |t| Mark::App(t.source())), GLOW)
             }
             Live::Music => (Mark::Cover, MINT),
             Live::Progress => {
@@ -152,7 +152,7 @@ impl Bubble {
     /// Spoken name. It never holds a value, a title or a file name.
     pub fn name(&self) -> &'static str {
         match (self.live, self.mark) {
-            (_, Mark::App(who)) => who.facts().working,
+            (_, Mark::App(source)) => source.working(),
             (Live::Progress, _) => "Progress",
             _ => self.live.page().name(),
         }
