@@ -193,7 +193,7 @@ What each event does and the known limits are in [features and limits](docs/06-e
 
 Nox adds one entry named `nox`, with one [hook](https://antigravity.google/docs/hooks) for `PreInvocation` and one for `Stop`, to `~/.gemini/config/hooks.json`. The desktop app, the CLI and the editors share this file and show under the same name. If the file already has a `nox` entry from someone else, Nox leaves it alone and says so.
 
-Antigravity runs the first hook before every call to the model. It answers an empty `{}`, tells Nox and ends, in 150 ms at most, even when Nox is closed. It never adds to your prompt or decides anything.
+Antigravity runs the first hook before every call to the model. It answers an empty `{}`, tells Nox and ends. It is built to take less than 150 ms, even when Nox is closed or does not answer. It never adds to your prompt or decides anything.
 
 The copy of the file, **Disconnect**, **Copy lines** and **Listen** work as for Claude Code, with a copy of its own: `antigravity-hooks-backup.json`. If you move Nox, choose **Connect** again.
 

@@ -26,7 +26,7 @@ L’application se construit, passe ses tests et se lance sur un Mac virtuel Git
 | Presse-papiers | Capture manuelle après activation, texte, images et chemins, recherche, épingles, délais, quotas et exclusions | Les étiquettes de source restent déclaratives. Les copies sans étiquette sont refusées par défaut. Une image peut consommer de la mémoire avant validation de sa taille |
 | Calendrier | Autorisation EventKit sur action, aujourd’hui et demain, compte à rebours et liens HTTPS reconnus vers Meet, Teams, FaceTime et Zoom | Lecture seule dans le code. macOS demande l’accès complet pour lire. Les invitations refusées peuvent apparaître |
 | Suivi | CPU, mémoire, réseau et batterie sur la carte visible. Échantillons réutilisés, économie d’énergie et désactivation possibles | GPU et température non affichés. Les mesures de l’ordinateur ne remplacent pas la sonde dédiée à Nox |
-| Réglages | 14 sections, raccourcis du menu, options d’ouverture à la connexion, vitesse, sensibilité du survol et confidentialité | Raccourcis internes uniquement, interface en anglais, validation visuelle et clavier requise |
+| Réglages | 15 sections, raccourcis du menu, options d’ouverture à la connexion, vitesse, sensibilité du survol et confidentialité | Raccourcis internes uniquement, interface en anglais, validation visuelle et clavier requise |
 | Distribution | Icône, scripts de paquet local, vérificateur de reçu et de manifeste facultatif | Ni vente, ni clés de production, ni mise à jour automatique, ni notarisation |
 
 ## Signaler une progression locale
@@ -164,7 +164,7 @@ Limites connues :
 
 ## Vérification sur Mac
 
-1. Installer le paquet local sur une session de test. Vérifier que le lancement ne demande aucune autorisation. Ouvrir puis fermer les 14 sections, tester les trois commandes du menu avec chaque carte et vérifier la navigation au clavier.
+1. Installer le paquet local sur une session de test. Vérifier que le lancement ne demande aucune autorisation. Ouvrir puis fermer les 15 sections, tester les trois commandes du menu avec chaque carte et vérifier la navigation au clavier.
 2. Refuser puis autoriser Calendrier et Automatisation séparément. Tester une réunion sans lien, une autre avec un lien, la révocation d’accès, les deux lecteurs fermés et un changement de morceau pendant une recherche.
 3. Tester des fichiers jetables, les doublons, le retrait, le déplacement et le partage annulé. Pour le presse-papiers, employer uniquement des exemples fictifs, vérifier les exclusions, les quotas, l’expiration et l’effacement.
 4. Activer les indicateurs un par un. Tester un ordinateur sans batterie, une sortie sans volume, des écouteurs Bluetooth et le retour aux haut-parleurs. Vérifier l’absence de bannière répétée à l’identique.
