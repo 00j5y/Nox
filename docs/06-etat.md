@@ -123,11 +123,11 @@ Un événement dont `rootConversationId` diffère de `conversationId` vient d’
 
 | Durée de toute la commande sous Linux | Médiane | Maximum |
 |---|---:|---:|
-| Nox ouvert, 200 essais | 2 ms | 10 ms |
-| Nox fermé, 200 essais | 2 ms | 12 ms |
+| Nox ouvert, 120 essais | 2 ms | 9 ms |
+| Nox fermé, 120 essais | 2 ms | 8 ms |
 | Nox supprimé, 200 essais | 1 ms | 7 ms |
-| Socket muet, 80 essais | 104 ms | 110 ms |
-| Entrée jamais fermée, 80 essais | 104 ms | 111 ms |
+| Socket muet, 60 essais | 108 ms | 116 ms |
+| Entrée jamais fermée, 60 essais | 108 ms | 114 ms |
 
 Mesuré avec la vraie ligne de commande et le code commun, dans un petit programme de mesure, pas avec l’application. À refaire sur un Mac.
 
