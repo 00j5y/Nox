@@ -9,9 +9,6 @@ use std::os::{fd::AsRawFd, unix::ffi::OsStrExt, unix::net::UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// A hook that lasts holds the assistant back.
-const LIMIT: Duration = Duration::from_millis(150);
-
 /// A folder macOS keeps for this user alone, outside of what it cleans.
 pub(super) fn folder() -> Option<PathBuf> {
     let mut path = [0u8; libc::PATH_MAX as usize];
@@ -54,7 +51,9 @@ pub(super) fn hook() -> ! {
     {
         let words = move || autoreleasepool(|_| settings::on(who.facts().prompt));
         let path = relay::socket(&folder);
-        relay::tell(who, std::io::stdin(), words, path, same_user, LIMIT)
+        // A hook that lasts holds the assistant back.
+        let limit = Duration::from_millis(who.facts().limit);
+        relay::tell(who, std::io::stdin(), words, path, same_user, limit)
     }
     std::process::exit(0)
 }
@@ -70,7 +69,8 @@ pub(super) fn picture(who: Assistant) -> Icon {
 }
 fn icon(who: Assistant) -> Icon {
     let space = NSWorkspace::sharedWorkspace();
-    let app = space.URLForApplicationWithBundleIdentifier(&NSString::from_str(who.facts().app))?;
+    let find = |id: &&str| space.URLForApplicationWithBundleIdentifier(&NSString::from_str(id));
+    let app = who.facts().apps.iter().find_map(find)?;
     let image = space.iconForFile(&*app.path()?);
     const SIDE: usize = 128;
     let colors = CGColorSpace::new_device_rgb()?;
@@ -133,6 +133,11 @@ impl Talk {
                  Support/Nox/codex-hooks-backup.json and adds its hooks. You must then approve \
                  them in Codex: /hooks in the terminal, Settings > Hooks in the app."
             }
+            Talk::Ask if who == Assistant::Antigravity => {
+                "Nox copies this file to ~/Library/Application Support/Nox/\
+                 antigravity-hooks-backup.json and adds one entry named \"nox\". The app, the \
+                 terminal and the editors all read it. In the terminal, use 1.5.22 or later."
+            }
             Talk::Ask => {
                 "First update Claude Code to 2.1.335 or later: an older one shows a warning, or \
                  ignores the whole file. Nox then copies this file to ~/Library/\
@@ -147,13 +152,14 @@ impl Talk {
                 );
             }
             Talk::Copied => {
-                let count = match who {
-                    Assistant::Claude => "five",
-                    Assistant::Codex => "four",
+                let merge = match who {
+                    Assistant::Claude => "If it already has \"hooks\", add the five events inside.",
+                    Assistant::Codex => "If it already has \"hooks\", add the four events inside.",
+                    Assistant::Antigravity => "If it already has entries, add \"nox\" beside them.",
                 };
                 return format!(
-                    "Copied. Add these lines to ~/{file} and save it. If it already \
-                     has \"hooks\", add the {count} events inside. Then choose Listen."
+                    "Copied. Add these lines to ~/{file} and save it. {merge} \
+                     Then choose Listen."
                 );
             }
             Talk::Absent => {
@@ -181,7 +187,8 @@ pub(super) fn rest() -> String {
         "Codex shows nothing here until you review and approve its hooks: /hooks in the \
          terminal, Settings > Hooks in the app."
     } else {
-        "Claude Code and Codex tell Nox when a task starts and ends. All on this Mac."
+        "Claude Code, Codex and Antigravity tell Nox when a task starts and ends. All on \
+         this Mac."
     };
     text.into()
 }
@@ -218,7 +225,16 @@ fn link(who: Assistant, on: bool) -> Link {
         app().as_deref(),
     )
 }
+#[cfg(feature = "gallery")]
+thread_local! {
+    /// For checks and pictures: every assistant looks off, its file stays closed.
+    pub(super) static UNREAD: Cell<bool> = const { Cell::new(false) };
+}
 pub(super) fn state(who: Assistant) -> Link {
+    #[cfg(feature = "gallery")]
+    if UNREAD.get() {
+        return Link::Out;
+    }
     link(who, settings::on(who.facts().on))
 }
 /// Access lists and extended attributes stay with the file.
@@ -293,8 +309,8 @@ impl Delegate {
                 Talk::Rest
             }
             Err(Refusal::Changed) => Talk::Again,
-            // No file to add the lines to.
-            Err(why @ Refusal::Folder) => Talk::Said(why.text()),
+            // No file to add the lines to, or something else to do in it first.
+            Err(why @ (Refusal::Folder | Refusal::Taken | Refusal::Off)) => Talk::Said(why.text()),
             Err(why) => Talk::Paste(why),
         }
     }

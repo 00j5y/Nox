@@ -75,7 +75,7 @@ Short news stays level with the menu bar, on each side of the camera, then folds
 
 They take a little room in the menu bar and can cover a menu title. Turn them off in **Settings → Appearance → Side bubbles**.
 
-**Claude Code and Codex.** While one of them works, its icon stays on the left of the camera with **Working** on the right, or the first words of your prompt if you turn on **Show the prompt**. When the task ends, the notch opens for four seconds and says so. Only Claude Code also reports a task that fails. With both at work, the most recent task shows. Off by default, see how to connect [Claude Code](#connect-claude-code) or [Codex](#connect-codex).
+**Claude Code, Codex and Antigravity.** While one of them works, its icon stays on the left of the camera with **Working** on the right, or the first words of your prompt if you turn on **Show the prompt**. When the task ends, the notch opens for four seconds and says so. Claude Code and Antigravity also report a task that fails. With several at work, the most recent task shows. Off by default, see how to connect [Claude Code](#connect-claude-code), [Codex](#connect-codex) or [Antigravity](#connect-antigravity).
 
 ## Six cards, one notch
 
@@ -138,7 +138,7 @@ The open notch lets your desktop through, with the clear glass of macOS 26 or a 
 | **Clipboard** | Off by default. Saves an entry only when you press Capture. |
 | **System alerts** | Padlock, volume, charging, low battery and Bluetooth audio, each with its own switch. The macOS indicators stay in place. |
 | **Any display** | Follows the real notch, or draws a virtual one on screens without it. |
-| **Claude Code, Codex** | Shows when a task runs or ends, each with its own switch. Opt-in. |
+| **Claude Code, Codex, Antigravity** | Shows when a task runs or ends, each with its own switch. Opt-in. |
 | **Local progress** | Cooperating apps can show a download, build or transfer. Opt-in. |
 | **Setup guide** | Four short questions on first launch, with a live example in the notch. Every window and layer is freed when it closes. |
 | **Calm motion** | Animations reverse mid-flight and respect Reduce Motion. |
@@ -163,7 +163,7 @@ Nox has no Dock icon. Look for **Nox** in the menu bar to open Settings or quit.
 ### Connect Claude Code
 
 1. Update Claude Code to **2.1.335 or later**. `claude --version` shows yours.
-2. Open **Settings → Live Activities**, choose **Connect**, read which file changes, then click again to confirm.
+2. Open **Settings → Assistants**, choose **Connect**, read which file changes, then click again to confirm.
 
 Nox adds one [hook](https://code.claude.com/docs/en/hooks) to five events of `~/.claude/settings.json` and leaves the rest of the file as it is. **Disconnect** removes only these hooks.
 
@@ -177,7 +177,7 @@ What each event does and the known limits are in [features and limits](docs/06-e
 ### Connect Codex
 
 1. Update Codex to **0.150 or later**. `codex --version` shows yours.
-2. Open **Settings → Live Activities**, choose **Connect** beside Codex, read which file changes, then click again to confirm.
+2. Open **Settings → Assistants**, choose **Connect** beside Codex, read which file changes, then click again to confirm.
 3. **Review and approve the hooks in Codex**: `/hooks` in the terminal, or **Settings → Hooks** in the app. Nox shows nothing before that. It cannot approve them for you, and cannot tell whether you did.
 
 Nox adds one [hook](https://learn.chatgpt.com/docs/hooks.md) to four events of `~/.codex/hooks.json`, after your own, and leaves the rest of the file as it is. It never opens `config.toml`. The copy of the file, **Disconnect**, **Copy lines** and **Listen** work as for Claude Code, with a copy of its own: `codex-hooks-backup.json`.
@@ -185,6 +185,22 @@ Nox adds one [hook](https://learn.chatgpt.com/docs/hooks.md) to four events of `
 If you move Nox, choose **Connect** again. Codex can then ask for your approval again.
 
 What each event does and the known limits are in [features and limits](docs/06-etat.md#suivre-codex).
+
+### Connect Antigravity
+
+1. Update Antigravity. For its CLI, **1.5.22 or later** is best. The desktop app needs **2.28.0 or later** to pass on your prompt.
+2. Open **Settings → Assistants**, choose **Connect** beside Antigravity, read which file changes, then click again to confirm.
+
+Nox adds one entry named `nox`, with one [hook](https://antigravity.google/docs/hooks) for `PreInvocation` and one for `Stop`, to `~/.gemini/config/hooks.json`. The desktop app, the CLI and the editors share this file and show under the same name. If the file already has a `nox` entry from someone else, Nox leaves it alone and says so.
+
+Antigravity runs the first hook before every call to the model. It answers an empty `{}`, tells Nox and ends. It is built to take less than 150 ms, even when Nox is closed or does not answer. It never adds to your prompt or decides anything.
+
+The copy of the file, **Disconnect**, **Copy lines** and **Listen** work as for Claude Code, with a copy of its own: `antigravity-hooks-backup.json`. If you move Nox, choose **Connect** again.
+
+> [!NOTE]
+> This connection follows the public documentation. It has not run with a real Antigravity yet.
+
+What each event does and the known limits are in [features and limits](docs/06-etat.md#suivre-antigravity).
 
 ## Light by design
 
@@ -205,7 +221,7 @@ Nothing runs just to look alive. Core Animation handles the motion, cards refres
 - With that switch on, the title, artist and length of the current track go to [LRCLIB](https://lrclib.net) while lyrics are on screen, and Spotify covers load from Spotify. Nothing else leaves your Mac.
 - The clipboard is never read in the background.
 - The calendar is only read, never edited.
-- Claude Code and Codex are only followed after you connect them, and all of it stays on this Mac. They hand your prompt to the hook, which drops it at once unless **Show the prompt** is on for that assistant. Nox then keeps its first words in memory until the task ends, the Mac locks or Nox quits, and never writes them to disk. Answers are never kept or shown.
+- Claude Code, Codex and Antigravity are only followed after you connect them, and all of it stays on this Mac. They hand your prompt to the hook, which drops it at once unless **Show the prompt** is on for that assistant. Nox then keeps its first words in memory until the task ends, the Mac locks or Nox quits, and never writes them to disk. Answers are never kept or shown.
 - File Shelf stores references and never moves or deletes your files.
 - While the Mac is locked, the notch shows a padlock and nothing else. A small music player can join it, only if you ask for it in Settings.
 
@@ -270,8 +286,9 @@ Nox 0.3 is a development preview.
 | AirPods card, with sample levels | Levels from real AirPods |
 | Compact countdown in the notch | File Shelf drops and a real clipboard |
 | Side bubbles, their movement and a click on each one | Clicks around the bubbles, VoiceOver |
-| | Claude Code and Codex: connection, real tasks, icon of each app |
+| | Claude Code, Codex and Antigravity: connection, real tasks, icon of each app |
 | | Codex: approval of the hooks |
+| | Antigravity: whether it accepts the hooks and their `{}` |
 | Virtual notch, menu bar item and every window | Intel Macs, sleep and long sessions |
 | Clear card, full screen player and lyrics, with sample tracks | Player controls, covers and lyrics with real tracks |
 

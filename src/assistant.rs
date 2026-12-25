@@ -5,6 +5,7 @@
 pub enum Assistant {
     Claude,
     Codex,
+    Antigravity,
 }
 /// One assistant, for the user, for its own files and for the settings of Nox.
 pub struct Facts {
@@ -15,12 +16,22 @@ pub struct Facts {
     pub word: &'static str,
     /// What says when a turn starts and ends. Nothing else is asked for.
     pub events: &'static [&'static str],
+    /// Whether the start is told again before each call to the model.
+    pub repeats: bool,
+    /// The key of its file that holds these events.
+    pub root: &'static str,
+    /// Whether that key is an entry for Nox alone, whose events hold the hooks
+    /// themselves. Otherwise all share it, and each hook comes in a group.
+    pub named: bool,
     /// What its shell runs, before the place of Nox and after it. Changing one
     /// byte would disown the hooks that users already have.
     pub command: [&'static str; 2],
-    /// Whether it remembers the approval of a hook by its place in the file.
-    /// Connecting then moves nothing: it corrects and adds, but never removes.
+    /// Whether a hook keeps its place in the file: an approval can depend on it,
+    /// or the user can have put more around it. Connecting then moves nothing:
+    /// it corrects and adds, but never removes.
     pub placed: bool,
+    /// How long the hook may last once started, in milliseconds.
+    pub limit: u64,
     /// The file that holds its hooks, from the folder of the user.
     pub file: &'static str,
     /// Whether Nox may make the folder of that file.
@@ -29,8 +40,8 @@ pub struct Facts {
     pub copy: &'static str,
     /// Said once its hooks are in the file.
     pub added: &'static str,
-    /// The installed app that gives its icon.
-    pub app: &'static str,
+    /// The installed app that gives its icon, the first one found.
+    pub apps: &'static [&'static str],
     /// Setting: follow it.
     pub on: &'static str,
     /// Setting: show the prompt.
@@ -47,16 +58,20 @@ const CLAUDE: Facts = Facts {
         "Interrupt",
         "SessionEnd",
     ],
+    repeats: false,
+    root: "hooks",
+    named: false,
     // The shell stays until the end: a copy of Nox that is damaged or killed
     // would otherwise answer with its own code and words, and one code blocks
     // the prompt.
     command: ["exec >/dev/null 2>&1; test ! -x ", " --hook claude; exit 0"],
     placed: false,
+    limit: 150,
     file: ".claude/settings.json",
     make: true,
     copy: "claude-settings-backup.json",
     added: "Connected",
-    app: "com.anthropic.claudefordesktop",
+    apps: &["com.anthropic.claudefordesktop"],
     on: "ClaudeCode",
     prompt: "ClaudePrompt",
 };
@@ -65,25 +80,55 @@ const CODEX: Facts = Facts {
     working: "Codex, working",
     word: "codex",
     events: &["UserPromptSubmit", "Stop", "Interrupt", "SessionEnd"],
+    repeats: false,
+    root: "hooks",
+    named: false,
     // The same for Codex, which runs it in the login shell of the user: only
     // words that they all read alike, so no `exec` for the output.
     command: ["test ! -x ", " --hook codex >/dev/null 2>&1; exit 0"],
     placed: true,
+    limit: 150,
     file: ".codex/hooks.json",
     make: false,
     copy: "codex-hooks-backup.json",
     // Nox cannot know whether the user approved them, and never asks.
     added: "Hooks added. They need your approval in Codex.",
-    app: "com.openai.codex",
+    apps: &["com.openai.codex"],
     on: "Codex",
     prompt: "CodexPrompt",
 };
+const ANTIGRAVITY: Facts = Facts {
+    name: "Antigravity",
+    working: "Antigravity, working",
+    word: "antigravity",
+    events: &["PreInvocation", "Stop"],
+    repeats: true,
+    root: "nox",
+    named: true,
+    // It reads JSON and waits before each call to the model. The shell answers
+    // first and alone, "nothing to say", whatever then happens to Nox.
+    command: [
+        "printf '{}'; exec >/dev/null 2>&1; test ! -x ",
+        " --hook antigravity; exit 0",
+    ],
+    placed: true,
+    // The shell and the start of Nox count too, for 150 in all.
+    limit: 100,
+    file: ".gemini/config/hooks.json",
+    make: false,
+    copy: "antigravity-hooks-backup.json",
+    added: "Connected",
+    apps: &["com.google.antigravity", "com.google.antigravity-ide"],
+    on: "Antigravity",
+    prompt: "AntigravityPrompt",
+};
 impl Assistant {
-    pub const ALL: [Self; 2] = [Self::Claude, Self::Codex];
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Antigravity];
     pub fn facts(self) -> &'static Facts {
         match self {
             Self::Claude => &CLAUDE,
             Self::Codex => &CODEX,
+            Self::Antigravity => &ANTIGRAVITY,
         }
     }
     /// From its word, written exactly.
@@ -104,17 +149,22 @@ mod tests {
             |f| f.file,
             |f| f.copy,
             |f| f.command[1],
-            |f| f.app,
+            |f| f.apps[0],
             |f| f.on,
             |f| f.prompt,
         ];
         for get in all {
-            assert_ne!(get(&CLAUDE), get(&CODEX));
+            for (i, who) in Assistant::ALL.iter().enumerate() {
+                assert_eq!(*who as usize, i);
+                for other in &Assistant::ALL[..i] {
+                    assert_ne!(get(who.facts()), get(other.facts()));
+                }
+            }
         }
         for who in Assistant::ALL {
             assert_eq!(Assistant::of(who.facts().word), Some(who));
         }
-        for word in ["", "Codex", "codex ", "claude\n", "gemini"] {
+        for word in ["", "Codex", "codex ", "claude\n", "gemini", "Antigravity"] {
             assert_eq!(Assistant::of(word), None, "{word:?}");
         }
     }

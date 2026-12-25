@@ -1396,5 +1396,5 @@ pub(super) fn render_gallery() -> Option<()> {
         println!("bubble {:02} {}", i + 1, scene.name);
         export(&surface, &beads, &format!("bubble-{:02}", i + 1))?;
     }
-    Some(())
+    settings::render_gallery(mtm, &dir)
 }

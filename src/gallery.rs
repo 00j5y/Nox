@@ -3,7 +3,7 @@ use crate::{
     Layout, Screen, Size,
     activity::{Action, Deck, Page, Repeat, Track},
     agent::{Event, Step},
-    assistant::Assistant::{self, Claude, Codex},
+    assistant::Assistant::{self, Antigravity, Claude, Codex},
     bubble::Row,
     lyrics::Lyrics,
     pods::Pods,
@@ -71,6 +71,10 @@ pub fn wings() -> Vec<(&'static str, Wing)> {
     add("Codex", &|d| ask(d, Codex, true));
     add("Codex, sans la demande", &|d| ask(d, Codex, false));
     add("Claude Code puis Codex", &both);
+    add("Antigravity", &|d| ask(d, Antigravity, true));
+    add("Antigravity, sans la demande", &|d| {
+        ask(d, Antigravity, false)
+    });
     list
 }
 /// Two at work. The last one asked is shown.
@@ -94,6 +98,7 @@ fn prompt(who: Assistant) -> &'static str {
              still fits on a small screen and in the dark theme"
         }
         Codex => "Add a test for an empty list, then run them all",
+        Antigravity => "Sort the photos of the garden by season, then name each folder",
     }
 }
 /// A resting notch with its bubbles, all with invented content.
@@ -381,5 +386,22 @@ pub fn scenes() -> Vec<(&'static str, Face)> {
         ("Codex, sans la demande", agent(Codex, "Working")),
         ("Codex a fini", Face::turn(Codex, "Codex is done", "")),
         ("Claude Code puis Codex", agent(last.0, last.1)),
+        ("Antigravity", agent(Antigravity, prompt(Antigravity))),
+        (
+            "Antigravity, sans la demande",
+            agent(Antigravity, "Working"),
+        ),
+        (
+            "Antigravity a fini",
+            Face::turn(Antigravity, "Antigravity is done", ""),
+        ),
+        (
+            "Antigravity s’est arrêté",
+            Face::turn(
+                Antigravity,
+                "Antigravity stopped",
+                "An error ended the turn",
+            ),
+        ),
     ]
 }

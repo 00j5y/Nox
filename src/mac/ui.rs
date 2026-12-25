@@ -28,10 +28,11 @@ pub(super) fn dress(window: &NSWindow) {
     window.setTitlebarAppearsTransparent(true);
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     window.setMovableByWindowBackground(true);
+    window.setAppearance(dark().as_deref());
+}
+pub(super) fn dark() -> Option<Retained<NSAppearance>> {
     // SAFETY: constant name supplied by AppKit.
-    window.setAppearance(
-        NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref(),
-    );
+    NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua })
 }
 /// Blurred background that follows the desktop, tinted towards the night.
 pub(super) fn glass(mtm: MainThreadMarker, w: f64, h: f64) -> Retained<NSView> {

@@ -1,4 +1,4 @@
-# Nox · Version de développement du 24 décembre 2026
+# Nox · Version de développement du 25 décembre 2026
 
 L’application se construit, passe ses tests et se lance sur un Mac virtuel GitHub sous macOS 15.8.3. L’ouverture, le survol, un clic et la fermeture y ont été filmés. Le rendu HTML reste un aperçu. Les autorisations, les lecteurs, les fichiers, les écrans multiples et l’encoche réelle demandent encore un Mac physique.
 
@@ -13,6 +13,7 @@ L’application se construit, passe ses tests et se lance sur un Mac virtuel Git
 | Bulles latérales | Première activité dans l’encoche, deux suivantes au plus dans des bulles noires un peu moins hautes que l’encoche et décollées du haut de l’écran, un seul signe chacune, sans titre ni nom : pochette ou anneau de huit traits, sans icône. Clic vers la carte, option **Side bubbles** active par défaut. Musique et horloge unique restent sans bulle : elles partagent l’encoche, ou la musique l’occupe seule avec **Music before timers** | Non essayées sur un Mac physique. Une bulle peut couvrir un menu ou une icône de la barre de menus, l’option permet alors de les couper. Elle y prend, intervalle compris, jusqu’à 55 points de plus de chaque côté sur la plus haute encoche testée, 43 points. Focus et chronomètre se distinguent par leur couleur, et par leur nom dans VoiceOver. Sans Retina, les huit traits se touchent sur une encoche virtuelle, mais la part allumée se lit. Un clic dans la moitié de l’intervalle proche de l’encoche peut l’ouvrir. Elles se cachent sans place suffisante, sous une carte ouverte, pendant le lecteur plein écran et au verrouillage. Fluidité, clics voisins, VoiceOver, mémoire et processeur à mesurer |
 | Claude Code | Désactivé par défaut. **Connect** ajoute un hook à cinq événements de `~/.claude/settings.json`, après un second clic et une [copie du fichier](#suivre-claude-code), et **Disconnect** retire uniquement ces hooks. À défaut, les lignes sont à coller soi-même. Pendant une tâche : icône à gauche, **Working** ou les premiers mots de la demande à droite, texte sur deux lignes au plus dans Today. Fin ou erreur annoncée quatre secondes, sans la réponse ni le détail. Huit sessions suivies au plus par assistant, la plus récente affichée. Ordre : rendez-vous, musique avec **Music before timers**, Focus, chronomètre, assistants, musique, progression | Non essayé sur un Mac, ni avec Claude Code. L’identifiant de l’application Claude, qui sert à trouver son icône, reste à confirmer : à défaut, un signe neutre dessiné par Nox. À droite de la caméra, la place ne laisse voir qu’un ou deux mots. Voir les [limites](#suivre-claude-code) |
 | Codex | Désactivé par défaut. Mêmes boutons, mêmes dessins et mêmes durées que Claude Code, avec son propre **Show the prompt**. **Connect** ajoute un hook à quatre événements de `~/.codex/hooks.json`, après un second clic et une copie. Rien ne s’affiche avant l’[approbation des hooks dans Codex](#suivre-codex), que Nox explique sans pouvoir la donner ni la constater | Non essayé sur un Mac, ni avec Codex. Voir les [limites](#suivre-codex) |
+| Antigravity | Désactivé par défaut. Mêmes boutons, mêmes dessins et mêmes durées que Claude Code, avec son propre **Show the prompt**. **Connect** ajoute une entrée `nox`, pour deux événements, à `~/.gemini/config/hooks.json`, après un second clic et une copie. L’application, le CLI et les éditeurs sont suivis ensemble | Non essayé sur un Mac, ni avec Antigravity. Voir les [limites](#suivre-antigravity) |
 | Musique | Détection des lecteurs ouverts à la consultation du réglage, connexion volontaire puis lecteur retenu d’un lancement à l’autre, sans jamais l’ouvrir, titre, artiste, commandes et recherche dans la piste | Music et Spotify uniquement. Les notifications sont des indices. Autorisations et dictionnaires AppleScript à tester avec les lecteurs installés |
 | Carte transparente | Noire contre la caméra, puis verre clair laissant voir le bureau une fois ouverte. Verre système sur macOS 26, flou système avant. L’encoche au repos reste noire. Réglage dédié et respect de Réduire la transparence | Rendu, contraste et consommation à vérifier sur un vrai Mac |
 | Lecteur plein écran | S’ouvre depuis la pochette de la carte. Fond tiré de la pochette, heure, piste, volume, aléatoire, répétition et paroles. Échap ferme, espace met en pause, les flèches changent de piste ou de volume, L affiche les paroles | Commandes à essayer avec Music et Spotify. Spotify n’a pas de répétition d’un seul titre |
@@ -25,7 +26,7 @@ L’application se construit, passe ses tests et se lance sur un Mac virtuel Git
 | Presse-papiers | Capture manuelle après activation, texte, images et chemins, recherche, épingles, délais, quotas et exclusions | Les étiquettes de source restent déclaratives. Les copies sans étiquette sont refusées par défaut. Une image peut consommer de la mémoire avant validation de sa taille |
 | Calendrier | Autorisation EventKit sur action, aujourd’hui et demain, compte à rebours et liens HTTPS reconnus vers Meet, Teams, FaceTime et Zoom | Lecture seule dans le code. macOS demande l’accès complet pour lire. Les invitations refusées peuvent apparaître |
 | Suivi | CPU, mémoire, réseau et batterie sur la carte visible. Échantillons réutilisés, économie d’énergie et désactivation possibles | GPU et température non affichés. Les mesures de l’ordinateur ne remplacent pas la sonde dédiée à Nox |
-| Réglages | 14 sections, raccourcis du menu, options d’ouverture à la connexion, vitesse, sensibilité du survol et confidentialité | Raccourcis internes uniquement, interface en anglais, validation visuelle et clavier requise |
+| Réglages | 15 sections, raccourcis du menu, options d’ouverture à la connexion, vitesse, sensibilité du survol et confidentialité | Raccourcis internes uniquement, interface en anglais, validation visuelle et clavier requise |
 | Distribution | Icône, scripts de paquet local, vérificateur de reçu et de manifeste facultatif | Ni vente, ni clés de production, ni mise à jour automatique, ni notarisation |
 
 ## Signaler une progression locale
@@ -104,9 +105,66 @@ Limites connues :
 | Un shell de connexion lent, bavard ou `fish` | Codex l’ouvre à chaque hook |
 | La durée du hook et les réveils pendant une longue tâche | Aucune mesure |
 
+## Suivre Antigravity
+
+Même fonctionnement, avec un réglage, un fichier et une copie à part. Antigravity lance `Nox --hook antigravity`. L’application, le CLI et les éditeurs partagent le fichier et s’affichent sous le même nom.
+
+| Événement | Effet |
+|---|---|
+| `PreInvocation`, avant chaque appel au modèle | Le premier commence la tâche. Les suivants repoussent son expiration, sans la déplacer ni la redessiner |
+| `Stop` avec `USER_CANCELED` | La tâche disparaît sans annonce |
+| `Stop` avec `ERROR` | Arrêt sur erreur annoncé |
+| `Stop` avec `fullyIdle` à `false` | Rien : du travail continue en arrière-plan |
+| Tout autre `Stop` | Fin annoncée |
+
+Un événement dont `rootConversationId` diffère de `conversationId` vient d’un sous-agent : il est ignoré. Le texte vient de `lastUserInput`, seulement avec **Show the prompt**. S’il change pendant la tâche, le dernier reçu est affiché, sans annonce. Après un verrouillage, il peut revenir à l’appel suivant. Nox n’ouvre ni `transcriptPath` ni aucun autre fichier de `~/.gemini`.
+
+**Jamais d’attente.** La commande écrit d’abord `{}`, une seule fois, avant de lire quoi que ce soit ou de chercher Nox. Elle finit toujours avec le code 0. Le programme de Nox se donne 100 ms, pour que le tout tienne en 150 ms avec le shell. La [page officielle](https://antigravity.google/docs/hooks), lue le 25 décembre 2026, demande une réponse en JSON et ne dit pas qu’une sortie vide est admise pour ces deux événements : Nox répond donc `{}`, sans décision ni étape ajoutée.
+
+| Durée de toute la commande sous Linux | Médiane | Maximum |
+|---|---:|---:|
+| Nox ouvert, 120 essais | 2 ms | 9 ms |
+| Nox fermé, 120 essais | 2 ms | 8 ms |
+| Nox supprimé, 200 essais | 1 ms | 7 ms |
+| Socket muet, 60 essais | 108 ms | 116 ms |
+| Entrée jamais fermée, 60 essais | 108 ms | 114 ms |
+
+Mesuré avec la vraie ligne de commande et le code commun, dans un petit programme de mesure, pas avec l’application. À refaire sur un Mac.
+
+**Fichier.** Connect ajoute une seule entrée, `nox`, à la fin de `~/.gemini/config/hooks.json`, avec les mêmes garanties que pour Claude Code et une copie dans `~/Library/Application Support/Nox/antigravity-hooks-backup.json`. Si ce dossier n’existe pas, Nox ne le crée pas. Une entrée `nox` sans aucun de nos hooks appartient à quelqu’un d’autre : Connect refuse et Disconnect n’y touche pas. Si l’utilisateur a complété la nôtre, Disconnect ne retire que nos commandes et ce qu’elles laissent vide. Ce qui reste est alors à lui : un nouveau Connect refuse tant que cette entrée porte ce nom. Avec `"enabled": false`, Nox dit que l’entrée est coupée dans le fichier et ne change pas ce choix.
+
+**Versions**, d’après le [journal officiel](https://antigravity.google/docs/changelog), lu le 25 décembre 2026, non essayé :
+
+| | CLI | Application | Éditeurs |
+|---|---|---|---|
+| Texte de la demande | 1.4.7 | 2.28.0 | Inconnue |
+| `hookEventName`, nécessaire à Nox | 1.5.4 | Inconnue | Inconnue |
+| `rootConversationId`, pour écarter les sous-agents | 1.5.22 | Inconnue | Inconnue |
+
+Limites connues :
+
+- Rien n’a été essayé avec un vrai Antigravity. Les événements sont lus dans la documentation, et l’accueil réservé à `{}` reste à constater.
+- Le CLI 1.5.22 ou plus récent est conseillé. Sans `rootConversationId`, un sous-agent peut s’afficher comme une tâche. Sans `hookEventName`, rien ne s’affiche. Nox ne lit pas la version installée.
+- La documentation ne dit pas si un second `Stop` suit un `Stop` avec `fullyIdle` à `false`. S’il ne vient pas, la tâche disparaît sans annonce deux heures après le dernier appel au modèle.
+- Un `PreInvocation` arrivé après `Stop` recommence une tâche : rien ne le distingue d’une nouvelle demande. Si l’on annule pendant les quelques millisecondes d’un hook, la tâche peut donc revenir, jusqu’au `Stop` suivant ou deux heures.
+- Une tâche qui passe plus de deux heures sans appeler le modèle disparaît, puis revient à l’appel suivant.
+- Une neuvième conversation active n’est pas affichée tant qu’aucune des huit autres ne finit ou n’expire.
+- Si un autre hook `Stop` demande à Antigravity de continuer, l’annonce de fin arrive trop tôt.
+- Après un déplacement de Nox, les hooks répondent toujours `{}` mais ne disent plus rien. Choisir à nouveau **Connect** : ils sont corrigés à leur place.
+- Nox ne cherche ses hooks que dans l’entrée `nox`. Renommée à la main, elle est à retirer à la main.
+- Au-delà de 4 Mo, l’entrée n’est pas lue jusqu’au bout et l’événement est ignoré.
+- Les tâches dans le cloud, le mobile et les demandes d’autorisation ne sont pas suivis. Le guide de premier lancement ne parle pas d’Antigravity.
+
+| Non essayé sur un vrai Mac | Pourquoi c’est à voir |
+|---|---|
+| Une vraie tâche, dans l’application, le CLI et un éditeur | Aucun événement réel reçu |
+| L’icône et les identifiants `com.google.antigravity` et `com.google.antigravity-ide` | Lus dans le catalogue Homebrew. À défaut, un signe neutre |
+| La fenêtre de réglages avec trois assistants, VoiceOver, une vraie encoche | Seul le code est contrôlé hors Mac |
+| La durée du hook et les réveils pendant une longue tâche | Mesurée sous Linux seulement |
+
 ## Vérification sur Mac
 
-1. Installer le paquet local sur une session de test. Vérifier que le lancement ne demande aucune autorisation. Ouvrir puis fermer les 14 sections, tester les trois commandes du menu avec chaque carte et vérifier la navigation au clavier.
+1. Installer le paquet local sur une session de test. Vérifier que le lancement ne demande aucune autorisation. Ouvrir puis fermer les 15 sections, tester les trois commandes du menu avec chaque carte et vérifier la navigation au clavier.
 2. Refuser puis autoriser Calendrier et Automatisation séparément. Tester une réunion sans lien, une autre avec un lien, la révocation d’accès, les deux lecteurs fermés et un changement de morceau pendant une recherche.
 3. Tester des fichiers jetables, les doublons, le retrait, le déplacement et le partage annulé. Pour le presse-papiers, employer uniquement des exemples fictifs, vérifier les exclusions, les quotas, l’expiration et l’effacement.
 4. Activer les indicateurs un par un. Tester un ordinateur sans batterie, une sortie sans volume, des écouteurs Bluetooth et le retour aux haut-parleurs. Vérifier l’absence de bannière répétée à l’identique.

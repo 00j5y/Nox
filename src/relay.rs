@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
-    mpsc,
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -171,7 +170,12 @@ pub fn tell(
     trust: Trust,
     limit: Duration,
 ) {
-    let (done, wait) = mpsc::channel::<()>();
+    let end = Instant::now() + limit;
+    // On virtual Macs, waiting on a channel ended late and reading a socket
+    // did not. Without the two sockets nothing is sent: never an endless wait.
+    let Ok((done, wait)) = UnixStream::pair() else {
+        return;
+    };
     let work = move || {
         let _done = done;
         let mut raw = Vec::new();
@@ -183,8 +187,8 @@ pub fn tell(
         }
     };
     if thread::Builder::new().spawn(work).is_ok() {
-        // Ends at once when the thread does, since nothing is ever sent.
-        let _ = wait.recv_timeout(limit);
+        // Ends at once when the thread does, since nothing is ever written.
+        until(&wait, end, UnixStream::set_read_timeout, &mut Vec::new());
     }
 }
 fn send(path: &Path, trust: Trust, event: &Event) -> io::Result<()> {
@@ -205,8 +209,8 @@ fn send(path: &Path, trust: Trust, event: &Event) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::agent::Step;
-    use crate::assistant::Assistant::{Claude, Codex};
-    use std::sync::atomic::AtomicU32;
+    use crate::assistant::Assistant::{Antigravity, Claude, Codex};
+    use std::sync::{atomic::AtomicU32, mpsc};
 
     /// A folder of its own for each test, gone with it.
     struct Place(PathBuf);
@@ -316,6 +320,21 @@ mod tests {
             assert_eq!(events.recv_timeout(SOON), Ok(event));
         }
     }
+    /// Long before the limit, whether the app has answered or the work has failed.
+    #[test]
+    fn a_hook_leaves_as_soon_as_its_work_ends() {
+        let place = Place::new();
+        let (_host, events) = place.open(|_| true).unwrap();
+        for fails in [false, true] {
+            let since = Instant::now();
+            let words = move || !fails || panic!("invented");
+            let path = socket(&place.folder());
+            tell(Claude, io::Cursor::new(START), words, path, |_| true, SOON);
+            assert!(since.elapsed() < SOON / 2, "{fails}");
+            let wait = if fails { QUIET } else { SOON };
+            assert_eq!(events.recv_timeout(wait).is_ok(), !fails);
+        }
+    }
     #[test]
     fn a_hook_never_waits_for_the_app() {
         // Nobody there: back at once.
@@ -329,6 +348,56 @@ mod tests {
         // A caller that never closes the input.
         let (_open, input) = UnixStream::pair().unwrap();
         assert!(place.hook(input, true, |_| true) < LIMIT * 3 / 2);
+    }
+    /// Before each call to the model, so with the limit that is really used.
+    #[test]
+    fn antigravity_is_never_held_up() {
+        let limit = Duration::from_millis(Antigravity.facts().limit);
+        assert!(limit <= Duration::from_millis(100), "{limit:?}");
+        let most = Duration::from_millis(150);
+        let input = r#"{"hookEventName":"PreInvocation","conversationId":"s1","lastUserInput":"Plan a trip"}"#;
+        let place = Place::new();
+        let go = |input: Box<dyn Read + Send>| {
+            let start = Instant::now();
+            let path = socket(&place.folder());
+            tell(Antigravity, input, || true, path, |_| true, limit);
+            start.elapsed()
+        };
+        // The system may end a wait late, never early: one try in time is
+        // enough, out of five at most, and none may last.
+        let quick = |case: &str, input: &dyn Fn() -> Box<dyn Read + Send>| {
+            let mut times = Vec::new();
+            while times.len() < 5 && times.iter().all(|time| *time >= most) {
+                times.push(go(input()))
+            }
+            let last = times.iter().max().unwrap();
+            let good = times.iter().any(|time| *time < most) && *last <= Duration::from_secs(1);
+            assert!(good, "{case}: {times:?}");
+        };
+        let text =
+            |text: &str| -> Box<dyn Read + Send> { Box::new(io::Cursor::new(text.to_owned())) };
+        // Closed, then silent.
+        quick("closed", &|| text(input));
+        own(&place.folder(), place.user()).unwrap();
+        let silent = UnixListener::bind(socket(&place.folder())).unwrap();
+        quick("silent", &|| text(input));
+        drop(silent);
+        fs::remove_file(socket(&place.folder())).unwrap();
+        // Open: it arrives. Nothing else does, and nothing takes longer.
+        let (_host, events) = place.open(|_| true).unwrap();
+        go(text(input));
+        let step = Step::Start(Some("Plan a trip".into()));
+        let event = Event::new(Antigravity, "s1", step).unwrap();
+        assert_eq!(events.recv_timeout(SOON), Ok(event));
+        let long = " ".repeat(INPUT + 1);
+        for (case, raw) in [("empty", ""), ("cut", "{"), ("list", "[]"), ("long", &long)] {
+            quick(case, &|| text(raw));
+        }
+        // An input without an end, and one that nobody closes.
+        quick("endless", &|| Box::new(io::repeat(b' ')));
+        let (_open, input) = UnixStream::pair().unwrap();
+        quick("never closed", &|| Box::new(input.try_clone().unwrap()));
+        assert!(events.recv_timeout(QUIET).is_err());
     }
     #[test]
     fn a_hook_tells_nothing_to_someone_else() {

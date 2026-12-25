@@ -435,7 +435,7 @@ impl Deck {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assistant::Assistant::{Claude, Codex};
+    use crate::assistant::Assistant::{Antigravity, Claude, Codex};
     use Action::*;
     #[test]
     fn controls_follow_the_current_activity() {
@@ -647,7 +647,12 @@ mod tests {
         // Nothing before the user asks, even if the message comes.
         turn(&mut d, Codex, prompt(), 0);
         assert!(d.agents.visible(0).is_none());
-        for (off, other) in [(Claude, Codex), (Codex, Claude)] {
+        for (off, other) in [
+            (Claude, Codex),
+            (Codex, Claude),
+            (Antigravity, Codex),
+            (Claude, Antigravity),
+        ] {
             for who in [off, other] {
                 d.follow(who, true);
                 turn(&mut d, who, prompt(), 0);
@@ -662,6 +667,37 @@ mod tests {
             d.follow(other, false);
             assert!(d.banner.is_none() && d.agents.visible(2).is_none());
         }
+    }
+    /// Before each call to the model, all along the turn.
+    #[test]
+    fn a_turn_that_says_it_again_changes_nothing_on_screen() {
+        use crate::wing::current;
+        let mut d = Deck::default();
+        d.follow(Antigravity, true);
+        d.agents.show_words(Antigravity, true);
+        let turn = |d: &mut Deck, step, now| {
+            d.agent(Event::new(Antigravity, "a", step).unwrap(), now);
+        };
+        turn(&mut d, prompt(), 0);
+        let first = current(&d, 0, true);
+        assert!(first.is_some() && d.banner.is_none());
+        for now in 1..1_000 {
+            turn(&mut d, prompt(), now);
+            assert_eq!(current(&d, now, true), first);
+            assert!(d.banner.is_none());
+        }
+        turn(&mut d, agent::Step::Done, 1_000);
+        let title = |d: &Deck| d.banner.clone().map(|b| b.title);
+        assert_eq!(title(&d).as_deref(), Some("Antigravity is done"));
+        // A canceled one leaves without a word.
+        d.banner = None;
+        turn(&mut d, prompt(), 2_000);
+        turn(&mut d, agent::Step::Gone, 2_001);
+        assert!(d.banner.is_none() && d.agents.visible(2_001).is_none());
+        turn(&mut d, prompt(), 3_000);
+        turn(&mut d, agent::Step::Failed, 3_001);
+        assert!(title(&d).unwrap().starts_with("Antigravity "));
+        assert_ne!(title(&d).as_deref(), Some("Antigravity is done"));
     }
     #[test]
     fn a_locked_session_shows_and_announces_nothing_of_an_assistant() {

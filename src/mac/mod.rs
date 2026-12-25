@@ -563,8 +563,8 @@ define_class!(
         fn changed(&self,_note:&NSNotification){
             self.rebuild(false);
             self.guide_moved();
-            if self.ivars().pane.get()==9 && self.ivars().settings.get().is_some_and(|win|win.isVisible()){
-                self.preferences_at(9)
+            if self.ivars().pane.get()==settings::DISPLAYS && self.ivars().settings.get().is_some_and(|win|win.isVisible()){
+                self.preferences_at(settings::DISPLAYS)
             }
         }
         #[unsafe(method(noxVirtual:))]
@@ -584,6 +584,11 @@ fn virtual_enabled() -> bool {
 }
 
 impl Delegate {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(AppData::default());
+        // SAFETY: initialized NSObject subclass, main thread.
+        unsafe { msg_send![super(this), init] }
+    }
     /// macOS says only that the session locks or opens, never how or by whom.
     fn session(&self, locked: bool) {
         let data = self.ivars();
@@ -822,9 +827,7 @@ pub fn run() {
     let (app, delegate) = autoreleasepool(|_| {
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-        let this = Delegate::alloc(mtm).set_ivars(AppData::default());
-        // SAFETY: initialized NSObject subclass, main thread.
-        let delegate: Retained<Delegate> = unsafe { msg_send![super(this), init] };
+        let delegate = Delegate::new(mtm);
         app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         (app, delegate)
     });
@@ -921,6 +924,7 @@ impl Delegate {
                 assert!(d.retired.get());
             }
             6 => {
+                self.exercise_assistants();
                 // The hooks take their time elsewhere, then call the next step.
                 data.smoke_stage.set(stage + 1);
                 return trial::start(self);
