@@ -341,6 +341,34 @@ mod tests {
             }
         }
     }
+    /// The hook ends its program: what is not sent by then never is.
+    #[test]
+    fn a_hook_stays_until_its_message_is_read() {
+        let place = Place::new();
+        own(&place.folder(), place.user()).unwrap();
+        let app = UnixListener::bind(socket(&place.folder())).unwrap();
+        let read = Arc::new(AtomicBool::new(false));
+        let done = read.clone();
+        let app = thread::spawn(move || {
+            let (stream, _) = app.accept().unwrap();
+            let event = hear(&stream);
+            // An app that is a little slow to answer.
+            thread::sleep(PATIENCE / 5);
+            done.store(true, Ordering::Release);
+            event
+        });
+        let path = socket(&place.folder());
+        tell(
+            Claude,
+            io::Cursor::new(START),
+            || true,
+            path,
+            |_| true,
+            SOON,
+        );
+        assert!(read.load(Ordering::Acquire), "it left before the end");
+        assert_eq!(app.join().unwrap(), Some(start(Some("Plan a trip"))));
+    }
     /// Long before the limit, whether the app has answered or the work has failed.
     #[test]
     fn a_hook_leaves_as_soon_as_its_work_ends() {
