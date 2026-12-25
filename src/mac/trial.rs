@@ -3,6 +3,7 @@
 //! only. Never opens the file of an assistant, never changes the settings of Nox.
 use super::assistant::{folder, keep, listen, user};
 use super::*;
+use nox::assistant::{Origin, Source};
 use nox::{activity::NoticeKind, hooks, patch};
 use std::fs::{self, DirBuilder, Permissions};
 use std::io::{Error, ErrorKind, Result, Write};
@@ -35,7 +36,14 @@ pub(super) fn start(d: &Delegate) {
             for who in Assistant::ALL {
                 edit(who, &app)?;
                 if free {
-                    done.push(follow(who, &app)?)
+                    done.push(follow(who.into(), &app)?)
+                }
+            }
+            // The same, started from each app that leaves its mark.
+            for from in Origin::ALL.into_iter().filter(|_| free) {
+                for &(who, _) in from.facts().marks {
+                    let from = Some(from);
+                    done.push(follow(Source { who, from }, &app)?)
                 }
             }
             if !free {
@@ -66,41 +74,53 @@ fn path() -> Result<String> {
 /// A task starts, shows, ends and is announced. Says how long each hook took.
 /// The one that runs before each call also gets, five times, an input that
 /// nobody closes: the shortest and the longest time are shown.
-fn follow(who: Assistant, app: &str) -> Result<String> {
-    let line = hooks::command(who, app);
+fn follow(source: Source, app: &str) -> Result<String> {
+    let line = hooks::command(source.who, app);
     let runs = |d: &Deck| {
         let task = d.agents.visible(controller::now());
-        task.is_some_and(|t| t.who() == who)
+        task.is_some_and(|t| t.source() == source)
     };
     // Only said when a known task ends.
     let over = |d: &Deck| {
         let said = d.banner.as_ref();
-        said.is_some_and(|b| b.kind == NoticeKind::Agent(who))
+        said.is_some_and(|b| b.kind == NoticeKind::Agent(source))
     };
-    let facts = who.facts();
-    let start = hook(who, &line, facts.events[0], true)?;
+    let facts = source.who.facts();
+    let start = hook(source, &line, facts.events[0], true)?;
     seen(runs, "start", start)?;
     let mut held = String::new();
     if facts.repeats {
         // Only shown: a busy Mac must not fail here.
         let mut times = Vec::new();
         for _ in 0..5 {
-            times.push(hook(who, &line, facts.events[0], false)?)
+            times.push(hook(source, &line, facts.events[0], false)?)
         }
         times.sort();
         held = format!(", held {:.0?} to {:.0?}", times[0], times[4])
     }
-    let end = hook(who, &line, "Stop", true)?;
+    let end = hook(source, &line, "Stop", true)?;
     seen(over, "end", end)?;
     Ok(format!(
         "{}: start {start:.0?}{held}, end {end:.0?}",
-        facts.word
+        source.words()
     ))
 }
 /// Runs the line written in the file. Codex would use the login shell of the user.
-fn hook(who: Assistant, line: &str, event: &str, close: bool) -> Result<Duration> {
+fn hook(source: Source, line: &str, event: &str, close: bool) -> Result<Duration> {
+    let who = source.who;
+    let mut shell = Command::new("/bin/sh");
+    if let Some(name) = who.facts().mark {
+        // Never the one this program may have been given.
+        shell.env_remove(name);
+        let marks = source.from.iter().flat_map(|from| from.facts().marks);
+        shell.envs(
+            marks
+                .filter(|(by, _)| *by == who)
+                .map(|(_, text)| (name, text)),
+        );
+    }
     let begin = Instant::now();
-    let mut child = Command::new("/bin/sh")
+    let mut child = shell
         .args(["-c", line])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -942,7 +942,7 @@ impl Surface {
 pub(super) fn picture(mark: Mark, media: &media::Transport) -> Option<cover::Picture> {
     match mark {
         Mark::Cover => media.cover.borrow().clone(),
-        Mark::App(who) => assistant::picture(who),
+        Mark::App(source) => assistant::picture(source),
         _ => None,
     }
 }

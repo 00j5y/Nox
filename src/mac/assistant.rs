@@ -1,8 +1,9 @@
 //! Coding assistants beside the camera: their hook, its private channel and the
 //! icon of the installed app. Each is off until the user turns it on.
 use super::*;
+use nox::assistant::{Assistant, Origin, Source};
 use nox::hooks::{self, Link, Refusal};
-use nox::{activity::NoticeKind, assistant::Assistant, patch, relay};
+use nox::{activity::NoticeKind, patch, relay};
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::*;
 use std::os::{fd::AsRawFd, unix::ffi::OsStrExt, unix::net::UnixStream};
@@ -53,7 +54,8 @@ pub(super) fn hook() -> ! {
         let path = relay::socket(&folder);
         // A hook that lasts holds the assistant back.
         let limit = Duration::from_millis(who.facts().limit);
-        relay::tell(who, std::io::stdin(), words, path, same_user, limit)
+        let source = Source::marked(who, |name| std::env::var_os(name));
+        relay::tell(source, std::io::stdin(), words, path, same_user, limit)
     }
     std::process::exit(0)
 }
@@ -62,15 +64,27 @@ type Icon = Option<CFRetained<CGImage>>;
 thread_local! {
     static ICONS: RefCell<[Icon; Assistant::ALL.len()]> =
         const { RefCell::new([const { None }; Assistant::ALL.len()]) };
+    /// Those of the apps that run them, once looked for.
+    static HOSTS: RefCell<[Option<Icon>; Origin::ALL.len()]> =
+        const { RefCell::new([const { None }; Origin::ALL.len()]) };
 }
 /// The icon of the installed app, read on this Mac and never kept elsewhere.
-pub(super) fn picture(who: Assistant) -> Icon {
-    ICONS.with_borrow(|all| all[who as usize].clone())
+pub(super) fn picture(source: Source) -> Icon {
+    let Some(from) = source.from else {
+        return ICONS.with_borrow(|all| all[source.who as usize].clone());
+    };
+    // Looked for with the first task of that app: most people never have one.
+    let known = HOSTS.with_borrow(|all| all[from as usize].clone());
+    known.unwrap_or_else(|| {
+        let found = icon(from.facts().apps);
+        HOSTS.with_borrow_mut(|all| all[from as usize] = Some(found.clone()));
+        found
+    })
 }
-fn icon(who: Assistant) -> Icon {
+fn icon(apps: &[&str]) -> Icon {
     let space = NSWorkspace::sharedWorkspace();
     let find = |id: &&str| space.URLForApplicationWithBundleIdentifier(&NSString::from_str(id));
-    let app = who.facts().apps.iter().find_map(find)?;
+    let app = apps.iter().find_map(find)?;
     let image = space.iconForFile(&*app.path()?);
     const SIDE: usize = 128;
     let colors = CGColorSpace::new_device_rgb()?;
@@ -281,7 +295,7 @@ impl Delegate {
         let data = self.ivars();
         let on = settings::on(who.facts().on);
         if on {
-            ICONS.with_borrow_mut(|all| all[who as usize] = icon(who))
+            ICONS.with_borrow_mut(|all| all[who as usize] = icon(who.facts().apps))
         }
         {
             let mut deck = data.deck.borrow_mut();

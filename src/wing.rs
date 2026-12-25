@@ -3,7 +3,7 @@
 use crate::{
     Size,
     activity::{Banner, Deck, Lock, NoticeKind, Page, duration, fraction},
-    assistant::Assistant,
+    assistant::Source,
     scene::{
         self, Align, Box2, Font, GLOW, INK, Icon, MINT, Node, PEACH, Paint, TRACK, Type, icon,
         pill, shape, text,
@@ -19,7 +19,7 @@ pub enum Mark {
     /// Album cover. A note stands in until the app draws the picture.
     Cover,
     /// Icon of an app. A drawn sign stands in until the app finds the real one.
-    App(Assistant),
+    App(Source),
     /// Padlock, open or closed.
     Lock(bool),
 }
@@ -254,7 +254,7 @@ pub(crate) fn activity(deck: &Deck, now: u64, shared: bool) -> Option<Wing> {
         Some(Page::Home) => {
             let task = deck.agents.visible(now)?;
             let words = scene::fit(task.words(), 12., WORDS);
-            Wing::new(Mark::App(task.who()), "", Tail::Words(words), GLOW)
+            Wing::new(Mark::App(task.source()), "", Tail::Words(words), GLOW)
         }
         Some(Page::Agenda) => {
             let start = deck.meeting.as_ref().map_or(now, |(_, t)| *t);
@@ -274,6 +274,7 @@ pub(crate) fn activity(deck: &Deck, now: u64, shared: bool) -> Option<Wing> {
 mod tests {
     use super::*;
     use crate::activity::{Action, Track};
+    use crate::assistant::Assistant;
     const NOTCHES: [Size; 3] = [
         Size { w: 104., h: 22. },
         Size { w: 196., h: 37. },

@@ -3,7 +3,7 @@ pub use crate::icon::Icon;
 use crate::{
     activity::{Action, Page, Repeat},
     agent,
-    assistant::Assistant,
+    assistant::Source,
     pods::Pods,
 };
 pub const INK: &str = "FFFFFF";
@@ -117,7 +117,7 @@ pub struct Face {
     /// A one-off activity takes the place of the clock on Home.
     pub task: bool,
     /// A coding assistant: the app draws its icon over `badge`.
-    pub agent: Option<Assistant>,
+    pub agent: Option<Source>,
     /// Shuffle and repeat, only while a track is loaded.
     pub modes: Option<(bool, Repeat)>,
 }
@@ -185,18 +185,19 @@ impl Face {
         face
     }
     /// A coding assistant at work, with the prompt when it may be shown.
-    pub fn agent(who: Assistant, words: &str, buttons: [&'static str; 3]) -> Self {
-        let mut face = Self::new(Page::Home, who.facts().name, words, 0., buttons, GLOW);
+    pub fn agent(source: impl Into<Source>, words: &str, buttons: [&'static str; 3]) -> Self {
+        let source = source.into();
+        let mut face = Self::new(Page::Home, source.name(), words, 0., buttons, GLOW);
         face.icon = Icon::Prompt;
-        face.agent = Some(who);
+        face.agent = Some(source);
         face
     }
     /// The end of its turn.
-    pub fn turn(who: Assistant, title: &str, detail: &str) -> Self {
+    pub fn turn(source: impl Into<Source>, title: &str, detail: &str) -> Self {
         let mut face = Self::alert(title, detail, 0.);
         face.icon = Icon::Prompt;
         face.color = GLOW;
-        face.agent = Some(who);
+        face.agent = Some(source.into());
         face
     }
     /// Where the icon of the assistant goes, and the radius of its corners.
