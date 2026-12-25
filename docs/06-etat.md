@@ -15,6 +15,7 @@ L’application se construit, passe ses tests et se lance sur un Mac virtuel Git
 | Codex | Désactivé par défaut. Mêmes boutons, mêmes dessins et mêmes durées que Claude Code, avec son propre **Show the prompt**. **Connect** ajoute un hook à quatre événements de `~/.codex/hooks.json`, après un second clic et une copie. Rien ne s’affiche avant l’[approbation des hooks dans Codex](#suivre-codex), que Nox explique sans pouvoir la donner ni la constater | Non essayé sur un Mac, ni avec Codex. Voir les [limites](#suivre-codex) |
 | Antigravity | Désactivé par défaut. Mêmes boutons, mêmes dessins et mêmes durées que Claude Code, avec son propre **Show the prompt**. **Connect** ajoute une entrée `nox`, pour deux événements, à `~/.gemini/config/hooks.json`, après un second clic et une copie. L’application, le CLI et les éditeurs sont suivis ensemble | Non essayé sur un Mac, ni avec Antigravity. Voir les [limites](#suivre-antigravity) |
 | T3 Code | Une tâche de Claude Code ou de Codex lancée depuis T3 Code porte le nom et l’icône de T3 Code. Aucun réglage de plus : les hooks, **Show the prompt** et les limites restent ceux de l’assistant | Non essayé sur un Mac, ni avec T3 Code. Voir les [limites](#t3-code) |
+| OpenBot | Une tâche de Claude Code lancée depuis OpenBot porte le nom et l’icône d’OpenBot, si **Use my Claude Code setup** est activé dans OpenBot. Nox n’y touche jamais et n’ajoute aucun réglage | Non essayé sur un Mac, ni avec OpenBot. Voir les [limites](#openbot) |
 | Musique | Détection des lecteurs ouverts à la consultation du réglage, connexion volontaire puis lecteur retenu d’un lancement à l’autre, sans jamais l’ouvrir, titre, artiste, commandes et recherche dans la piste | Music et Spotify uniquement. Les notifications sont des indices. Autorisations et dictionnaires AppleScript à tester avec les lecteurs installés |
 | Carte transparente | Noire contre la caméra, puis verre clair laissant voir le bureau une fois ouverte. Verre système sur macOS 26, flou système avant. L’encoche au repos reste noire. Réglage dédié et respect de Réduire la transparence | Rendu, contraste et consommation à vérifier sur un vrai Mac |
 | Lecteur plein écran | S’ouvre depuis la pochette de la carte. Fond tiré de la pochette, heure, piste, volume, aléatoire, répétition et paroles. Échap ferme, espace met en pause, les flèches changent de piste ou de volume, L affiche les paroles | Commandes à essayer avec Music et Spotify. Spotify n’a pas de répétition d’un seul titre |
@@ -191,6 +192,42 @@ Limites connues :
 | VoiceOver, une vraie encoche | Seul le code est contrôlé hors Mac |
 
 Nox n’est pas affilié à T3 Tools. Le dépôt ne contient aucun logo de T3 Code.
+
+## OpenBot
+
+[OpenBot](https://github.com/openbot-hub/openbot) fait travailler des agents, dont ceux de Claude avec Claude Code. Leurs tâches s’affichent avec le nom « OpenBot » et l’icône de cette application, lue sur le Mac. Tout le reste est celui de Claude Code : hooks, limites et **Show the prompt**.
+
+Deux réglages sont nécessaires :
+
+1. Connecter [Claude Code](#suivre-claude-code) dans Nox.
+2. Dans OpenBot, activer **Use my Claude Code setup**, dans Settings → Providers → Claude. OpenBot le laisse coupé par défaut, et Nox ne le change jamais.
+
+Ce second réglage ne sert pas qu’à Nox. OpenBot charge alors aussi les autres fichiers de Claude Code : instructions, skills, agents, plugins et tous les autres hooks. Chaque demande devient plus lourde.
+
+Le hook de Claude Code lit la même variable que pour T3 Code, `CLAUDE_CODE_ENTRYPOINT`, et cherche la valeur exacte `openbot`. Absente ou différente, même de peu : la tâche porte le nom « Claude Code ». La valeur lue n’est ni transmise, ni affichée, ni écrite : seul un mot fixe, choisi par Nox, part vers l’application. L’icône est cherchée une fois, à la première tâche d’OpenBot. Si OpenBot est installé après, relancer Nox.
+
+Limites connues :
+
+- Rien n’a été essayé avec un vrai OpenBot. Le réglage, la valeur, l’identifiant `app.openbot.desktop` et les limites qui suivent sont lus dans son code du 25 décembre 2026. Il s’agit de détails internes, qui peuvent changer sans prévenir.
+- Claude seulement. Les autres modèles d’OpenBot, Codex et Antigravity compris, ne prennent pas ce nom.
+- Avec une clé d’API, OpenBot annonce `sdk-ts`, comme d’autres programmes : la tâche porte le nom « Claude Code ».
+- Un OpenBot installé sur un autre ordinateur ou sur un serveur n’affiche rien sur ce Mac.
+- Un agent limité à son dossier de travail n’affiche rien : OpenBot bloque alors les hooks de l’utilisateur.
+- À l’inverse, OpenBot charge toujours les fichiers du dossier de l’agent. Si ce dossier est le dossier personnel, ses tâches s’affichent même sans le réglage.
+- Avec un dossier de configuration de Claude à soi (`CLAUDE_CONFIG_DIR`), les hooks de `~/.claude` ne sont pas lus. Les copier dans ce dossier.
+- Avec **Show the prompt**, les mots affichés peuvent venir d’une routine ou d’un autre agent, pas seulement de l’utilisateur. Quand OpenBot place ses propres informations avant le message, comme au début d’une conversation, **Working** reste affiché.
+- Un environnement ou des réglages personnels peuvent remplacer la valeur. À l’inverse, un programme du même utilisateur peut l’imiter : il n’obtient qu’un autre nom et une autre icône.
+- Pendant une mise à jour, tant que l’ancien Nox reste ouvert, il ignore les messages qui nomment OpenBot. Une tâche déjà affichée peut donc rester jusqu’à deux heures. Relancer Nox suffit.
+
+| Non essayé | Pourquoi c’est à voir |
+|---|---|
+| Une vraie tâche lancée depuis OpenBot | Que la variable arrive jusqu’au hook est lu dans la documentation et le code, pas constaté |
+| Les titres, la mémoire et les résumés qu’OpenBot demande à Claude en arrière-plan | Lancés sans les hooks de l’utilisateur, selon son code : ils ne devraient rien afficher |
+| La compression de la conversation en arrière-plan, coupée par défaut dans OpenBot | Elle charge les hooks. Rien ne dit si sa commande `/compact` annonce un début de tâche |
+| L’icône, avec et sans l’application | Identifiant lu dans le code. À défaut, un signe neutre |
+| VoiceOver, une vraie encoche | Seul le code est contrôlé hors Mac |
+
+Nox n’est pas affilié à OpenBot. Le dépôt ne contient ni logo ni code d’OpenBot.
 
 ## Vérification sur Mac
 
