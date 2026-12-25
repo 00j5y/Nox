@@ -105,7 +105,7 @@ Les interactions explicites passent avant les HUD, puis les alertes et les activ
 
 ## 6. Réglages et livraison commerciale
 
-Fenêtre de réglages AppKit chargée à la demande. Sections Général, Apparence, Animations, Médias, Activités, HUD système, Étagère, Presse-papiers, Calendrier, Écrans, Performances, Confidentialité, Avancé, À propos et licence. Valider dimensions, vitesse, sensibilité du survol, priorités, raccourcis, sélection d’écran, démarrage volontaire, économie d’énergie et modules. Diffuser uniquement les différences, appliquer sans relance, rétablir la valeur précédente sur erreur. Préférences ordinaires versionnées et migrables. Aucune télémétrie, publicité, connexion obligatoire ou compte requis.
+Fenêtre de réglages AppKit chargée à la demande. Sections Général, Apparence, Animations, Médias, Activités, Assistants, HUD système, Étagère, Presse-papiers, Calendrier, Écrans, Performances, Confidentialité, Avancé, À propos et licence. Valider dimensions, vitesse, sensibilité du survol, priorités, raccourcis, sélection d’écran, démarrage volontaire, économie d’énergie et modules. Diffuser uniquement les différences, appliquer sans relance, rétablir la valeur précédente sur erreur. Préférences ordinaires versionnées et migrables. Aucune télémétrie, publicité, connexion obligatoire ou compte requis.
 
 **Vente directe envisagée** · Achat unique entre 7,99 et 12,99 €, essai facultatif. Licence signée par le vendeur, import local et vérification hors ligne via une bibliothèque éprouvée. Clé de signature privée hors application. Test de licence absente, endommagée, restauration et absence de réseau. Pas de validation distante bloquante ni de démon. Décider séparément de la politique de remboursement et des limites d’activation hors ligne.
 

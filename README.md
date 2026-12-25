@@ -163,7 +163,7 @@ Nox has no Dock icon. Look for **Nox** in the menu bar to open Settings or quit.
 ### Connect Claude Code
 
 1. Update Claude Code to **2.1.335 or later**. `claude --version` shows yours.
-2. Open **Settings → Live Activities**, choose **Connect**, read which file changes, then click again to confirm.
+2. Open **Settings → Assistants**, choose **Connect**, read which file changes, then click again to confirm.
 
 Nox adds one [hook](https://code.claude.com/docs/en/hooks) to five events of `~/.claude/settings.json` and leaves the rest of the file as it is. **Disconnect** removes only these hooks.
 
@@ -177,7 +177,7 @@ What each event does and the known limits are in [features and limits](docs/06-e
 ### Connect Codex
 
 1. Update Codex to **0.150 or later**. `codex --version` shows yours.
-2. Open **Settings → Live Activities**, choose **Connect** beside Codex, read which file changes, then click again to confirm.
+2. Open **Settings → Assistants**, choose **Connect** beside Codex, read which file changes, then click again to confirm.
 3. **Review and approve the hooks in Codex**: `/hooks` in the terminal, or **Settings → Hooks** in the app. Nox shows nothing before that. It cannot approve them for you, and cannot tell whether you did.
 
 Nox adds one [hook](https://learn.chatgpt.com/docs/hooks.md) to four events of `~/.codex/hooks.json`, after your own, and leaves the rest of the file as it is. It never opens `config.toml`. The copy of the file, **Disconnect**, **Copy lines** and **Listen** work as for Claude Code, with a copy of its own: `codex-hooks-backup.json`.
@@ -189,7 +189,7 @@ What each event does and the known limits are in [features and limits](docs/06-e
 ### Connect Antigravity
 
 1. Update Antigravity. For its CLI, **1.5.22 or later** is best. The desktop app needs **2.28.0 or later** to pass on your prompt.
-2. Open **Settings → Live Activities**, choose **Connect** beside Antigravity, read which file changes, then click again to confirm.
+2. Open **Settings → Assistants**, choose **Connect** beside Antigravity, read which file changes, then click again to confirm.
 
 Nox adds one entry named `nox`, with one [hook](https://antigravity.google/docs/hooks) for `PreInvocation` and one for `Stop`, to `~/.gemini/config/hooks.json`. The desktop app, the CLI and the editors share this file and show under the same name. If the file already has a `nox` entry from someone else, Nox leaves it alone and says so.
 
