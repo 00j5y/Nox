@@ -329,14 +329,22 @@ mod tests {
     fn a_hook_says_which_app_started_its_assistant() {
         let place = Place::new();
         let (_host, events) = place.open(|_| true).unwrap();
-        for (who, mark) in [(Claude, "t3-code"), (Codex, "T3 Code")] {
-            for (left, from) in [(mark, Some(Origin::T3Code)), ("private", None)] {
+        for (who, mark, app) in [
+            (Claude, "t3-code", Origin::T3Code),
+            (Codex, "T3 Code", Origin::T3Code),
+            (Claude, "openbot", Origin::OpenBot),
+        ] {
+            let word = who.facts().word;
+            let marked = format!("{word}+{}", app.facts().word);
+            for (left, from, sent) in [(mark, Some(app), &*marked), ("private", None, word)] {
                 let source = Source::marked(who, |_| Some(left.into()));
                 let input = io::Cursor::new(START);
                 let path = socket(&place.folder());
                 tell(source, input, || false, path, |_| true, SOON);
                 let event = Event::new(Source { who, from }, "s1", Step::Start(None)).unwrap();
-                assert!(!event.message().contains(left));
+                assert_eq!(event.message(), format!("nox-agent 2 {sent} start s1"));
+                // The word of OpenBot happens to be spelled like its mark.
+                assert!(app == Origin::OpenBot && from.is_some() || !sent.contains(left));
                 assert_eq!(events.recv_timeout(SOON), Ok(event));
             }
         }

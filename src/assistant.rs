@@ -148,6 +148,7 @@ impl Assistant {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Origin {
     T3Code,
+    OpenBot,
 }
 /// One of these apps, for the user and in each message.
 pub struct Host {
@@ -171,11 +172,19 @@ const T3_CODE: Host = Host {
     ],
     apps: &["com.t3tools.t3code"],
 };
+const OPENBOT: Host = Host {
+    name: "OpenBot",
+    working: "OpenBot, working",
+    word: "openbot",
+    marks: &[(Assistant::Claude, "openbot")],
+    apps: &["app.openbot.desktop"],
+};
 impl Origin {
-    pub const ALL: [Self; 1] = [Self::T3Code];
+    pub const ALL: [Self; 2] = [Self::T3Code, Self::OpenBot];
     pub fn facts(self) -> &'static Host {
         match self {
             Self::T3Code => &T3_CODE,
+            Self::OpenBot => &OPENBOT,
         }
     }
 }
@@ -270,19 +279,20 @@ mod tests {
     #[test]
     fn only_the_exact_mark_of_its_own_assistant_counts() {
         use std::os::unix::ffi::OsStringExt;
-        let from = Some(Origin::T3Code);
         let marks = [
             (
                 Assistant::Claude,
-                Some(("CLAUDE_CODE_ENTRYPOINT", "t3-code")),
+                Some("CLAUDE_CODE_ENTRYPOINT"),
+                &[("t3-code", Origin::T3Code), ("openbot", Origin::OpenBot)][..],
             ),
             (
                 Assistant::Codex,
-                Some(("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "T3 Code")),
+                Some("CODEX_INTERNAL_ORIGINATOR_OVERRIDE"),
+                &[("T3 Code", Origin::T3Code)],
             ),
-            (Assistant::Antigravity, None),
+            (Assistant::Antigravity, None, &[]),
         ];
-        for (who, mark) in marks {
+        for (who, variable, own) in marks {
             // What it asks for, and what it makes of the answer.
             let read = |value: Option<OsString>| {
                 let mut asked = Vec::new();
@@ -290,7 +300,7 @@ mod tests {
                     asked.push(name.to_owned());
                     value
                 });
-                assert_eq!(asked, Vec::from_iter(mark.map(|(name, _)| name)));
+                assert_eq!(asked, Vec::from_iter(variable));
                 assert_eq!(source.who, who);
                 source.from
             };
@@ -299,11 +309,15 @@ mod tests {
                 " ".into(),
                 "cli".into(),
                 "t3code".into(),
+                // OpenBot with a key of its own, then what it says elsewhere.
+                "sdk-ts".into(),
+                "OpenBot".into(),
+                "openbot/0.1.0".into(),
                 "a".repeat(1 << 20),
             ];
-            for text in ["t3-code", "T3 Code"] {
-                if mark.is_some_and(|(_, own)| own == text) {
-                    assert_eq!(read(Some(text.into())), from, "{who:?}");
+            for text in ["t3-code", "T3 Code", "openbot"] {
+                if let Some((_, from)) = own.iter().find(|(mark, _)| *mark == text) {
+                    assert_eq!(read(Some(text.into())), Some(*from), "{who:?}");
                 } else {
                     // The one of another assistant.
                     others.push(text.into())
@@ -322,7 +336,12 @@ mod tests {
                 let start: String = text.chars().take(20).collect();
                 assert_eq!(read(Some(text.into())), None, "{who:?} {start:?}");
             }
-            for raw in [b"\xff\xfe".as_slice(), b"t3-code\xff", b"T3 Code\xff"] {
+            for raw in [
+                b"\xff\xfe".as_slice(),
+                b"t3-code\xff",
+                b"T3 Code\xff",
+                b"openbot\xff",
+            ] {
                 assert_eq!(read(Some(OsString::from_vec(raw.into()))), None);
             }
             assert_eq!(read(None), None);
@@ -341,6 +360,11 @@ mod tests {
                 let host = from.facts();
                 assert!(!host.word.contains([Source::LINK, ' ']));
                 assert!(host.name != f.name && host.apps[0] != f.apps[0]);
+                for other in Origin::ALL[..i].iter().map(|o| o.facts()) {
+                    assert!(host.name != other.name && host.word != other.word);
+                    assert!(host.apps[0] != other.apps[0]);
+                    assert!(host.marks.iter().all(|mark| !other.marks.contains(mark)));
+                }
                 let marked = Source {
                     who,
                     from: Some(from),
@@ -355,6 +379,9 @@ mod tests {
         let f = Origin::T3Code.facts();
         assert_eq!((f.name, f.working), ("T3 Code", "T3 Code, working"));
         assert_eq!((f.word, f.apps), ("t3code", &["com.t3tools.t3code"][..]));
+        let f = Origin::OpenBot.facts();
+        assert_eq!((f.name, f.working), ("OpenBot", "OpenBot, working"));
+        assert_eq!((f.word, f.apps), ("openbot", &["app.openbot.desktop"][..]));
     }
     /// Nox 0.2.0 wrote these on the Mac of its users.
     #[test]
