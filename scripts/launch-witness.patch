@@ -1,0 +1,20 @@
+diff --git a/src/mac/mod.rs b/src/mac/mod.rs
+index 964e6f7..37e29c7 100644
+--- a/src/mac/mod.rs
++++ b/src/mac/mod.rs
+@@ -119,6 +119,15 @@ impl IslandData {
+         self.fit(size)
+     }
+     fn fit(&self, size: Size) {
++        // Witness only: the content moves first, and the panel follows late.
++        if size.w < self.panel.frame().size.width
++            && let Some(surface) = &self.surface
++        {
++            surface.place(size);
++            CATransaction::flush();
++            let hold = option_env!("NOX_HOLD_MS").and_then(|ms| ms.parse().ok());
++            std::thread::sleep(std::time::Duration::from_millis(hold.unwrap_or(17)));
++        }
+         self.panel.setFrame_display(rect(self.layout, size), true);
+         if let Some(surface) = &self.surface {
+             surface.place(size);
