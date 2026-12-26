@@ -118,11 +118,15 @@ impl IslandData {
         };
         self.fit(size)
     }
+    /// One transaction for both steps, so they can reach the screen together.
     fn fit(&self, size: Size) {
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
         self.panel.setFrame_display(rect(self.layout, size), true);
         if let Some(surface) = &self.surface {
             surface.place(size);
         }
+        CATransaction::commit();
     }
 }
 
