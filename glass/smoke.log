@@ -1,0 +1,3 @@
+Guide freed
+NOX_SMOKE_HOOKS claude: start 43ms, end 48ms | codex: start 42ms, end 41ms | antigravity: start 35ms, held 128ms to 144ms, end 36ms | claude+t3code: start 38ms, end 37ms | codex+t3code: start 29ms, end 36ms | claude+openbot: start 30ms, end 27ms
+NOX_SMOKE_OK

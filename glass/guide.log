@@ -1,0 +1,27 @@
+before the last click:
+{
+    Verses = 1;
+}
+after the last click:
+{
+    Guided = 1;
+    Instant = 1;
+    LocalEvents = 1;
+    Verses = 1;
+}
+Physical footprint:         16.4M
+Physical footprint (peak):  17.3M
+All zones: 46607 nodes malloced - Sizes: 28KB[1] 24KB[4] 20KB[2] 16KB[30] 14KB[2] 12KB[3] 10KB[15] 8KB[34] 6KB[12] 5KB[27] 4KB[34] 3.5KB[83] 3KB[23] 2.5KB[102] 2KB[128] 1.75KB[84] 1.5KB[39] 1.25KB[61] 1KB[105] 896[97] 768[91] 640[151] 512[162] 448[239] 384[476] 320[392] 272[1] 256[382] 224[473] 200[1] 192[455] 160[632] 140[1] 137[1] 128[1228] 112[4259] 104[2] 96[737] 90[1] 88[2] 85[9] 84[1] 83[1] 80[2071] 76[3] 72[4] 67[3] 65[1] 64[5470] 63[2] 60[8] 56[4] 55[2] 52[5] 51[1] 50[1] 49[1] 48[9898] 47[2] 40[15] 36[8] 35[3] 33[1] 32[15244] 31[3] 30[1] 28[36] 24[14] 22[1] 20[3] 18[4] 17[1] 16[3142] 14[1] 13[6] 12[11] 10[2] 8[30] 4[18] 1[4] 
+All zones: 46607 nodes (6181173 bytes)
+      12        384      32.0   CGDisplayMode                                     CFType  SkyLight
+       4         64      16.0   SLSEventAuthenticationMessageVersionedPID         ObjC    SkyLight
+       2        224     112.0   SLSSkyLightEventAuthenticationMessage             ObjC    SkyLight
+       2         64      32.0   CGEvent                                           CFType  SkyLight
+       2         64      32.0   SLSEventAuthenticationMessageEventType            ObjC    SkyLight
+       1        320     320.0   CGSWindow                                         CFType  SkyLight
+       1        128     128.0   CGSConnection                                     CFType  SkyLight
+       1        128     128.0   SLSTransaction                                    CFType  SkyLight
+       1         96      96.0   CGEventSource                                     CFType  SkyLight
+       1         48      48.0   std::__shared_ptr_emplace<WS::Shmem>              C++     SkyLight
+       1         48      48.0   std::__shared_ptr_pointer<CGSBacktrace*, void (*)(CGSBacktrace*)>  C++     SkyLight
+       1         32      32.0   CAGradientLayer                                   ObjC    QuartzCore

@@ -1,0 +1,293 @@
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded block2 v0.6.2
+  Downloaded objc2-core-audio v0.3.2
+  Downloaded bitflags v2.13.2
+  Downloaded objc2-io-surface v0.3.2
+  Downloaded objc2-service-management v0.3.2
+  Downloaded objc2-encode v4.1.0
+  Downloaded objc2-image-io v0.3.2
+  Downloaded objc2-quartz-core v0.3.2
+  Downloaded objc2-core-audio-types v0.3.2
+  Downloaded objc2-event-kit v0.3.2
+  Downloaded dispatch2 v0.3.1
+  Downloaded objc2-core-graphics v0.3.2
+  Downloaded objc2-core-foundation v0.3.2
+  Downloaded objc2-security v0.3.2
+  Downloaded objc2 v0.6.5
+  Downloaded objc2-io-kit v0.3.2
+  Downloaded objc2-foundation v0.3.2
+  Downloaded objc2-app-kit v0.3.2
+  Downloaded libc v0.2.192
+   Compiling objc2 v0.6.5
+   Compiling bitflags v2.13.2
+   Compiling objc2-encode v4.1.0
+   Compiling libc v0.2.192
+   Compiling objc2-core-audio-types v0.3.2
+   Compiling dispatch2 v0.3.1
+   Compiling objc2-core-foundation v0.3.2
+   Compiling block2 v0.6.2
+   Compiling objc2-foundation v0.3.2
+   Compiling objc2-core-graphics v0.3.2
+   Compiling objc2-io-kit v0.3.2
+   Compiling objc2-core-audio v0.3.2
+   Compiling objc2-image-io v0.3.2
+   Compiling objc2-quartz-core v0.3.2
+   Compiling objc2-service-management v0.3.2
+   Compiling objc2-event-kit v0.3.2
+   Compiling objc2-app-kit v0.3.2
+   Compiling nox v0.4.0 (/Users/runner/work/Nox/Nox)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 26.98s
+     Running unittests src/lib.rs (target/debug/build/nox/02fcae699b4029ec/out/nox-02fcae699b4029ec)
+
+running 192 tests
+test activity::tests::an_assistant_comes_after_clocks_and_before_music ... ok
+test activity::tests::calendar_wakeup ... ok
+test activity::tests::controls_follow_the_current_activity ... ok
+test activity::tests::each_turn_keeps_the_name_of_the_app_that_started_it ... ok
+test activity::tests::music_priority_and_seek ... ok
+test activity::tests::notices_coalesce ... ok
+test activity::tests::only_a_known_end_is_announced_and_never_over_the_timer ... ok
+test activity::tests::padlock_closes_then_opens_once_and_hides_notices ... ok
+test activity::tests::simultaneous ... ok
+test activity::tests::stop_stale_playback_without_polling ... ok
+test activity::tests::suspend_and_resume ... ok
+test activity::tests::three_turns_at_once_end_under_their_own_names ... ok
+test activity::tests::timer_completion_outlasts_audio_and_progress_notices ... ok
+test activity::tests::turning_one_assistant_off_leaves_the_other ... ok
+test activity::tests::wrap_and_bounds ... ok
+test agenda::tests::countdown_rounds_up_and_targets_the_next_change ... ok
+test agenda::tests::extracts_known_meetings_without_losing_parameters ... ok
+test agenda::tests::ignores_unrecognized_or_ambiguous_destinations ... ok
+test agenda::tests::sanitizes_one_line_titles_by_unicode_scalar ... ok
+test agenda::tests::upcoming_skips_started_and_all_day_events ... ok
+test agent::tests::a_crowd_of_antigravity_waits_for_a_place ... ok
+test activity::tests::a_turn_that_says_it_again_changes_nothing_on_screen ... ok
+test agent::tests::a_helper_of_antigravity_is_not_a_task ... ok
+test agent::tests::a_long_turn_of_antigravity_never_expires_while_it_calls ... ok
+test agent::tests::a_lost_turn_expires ... ok
+test agent::tests::a_thousand_calls_are_one_task ... ok
+test agent::tests::a_turn_starts_and_ends ... ok
+test agent::tests::a_turn_waiting_for_its_agents_is_not_over ... ok
+test activity::tests::a_locked_session_shows_and_announces_nothing_of_an_assistant ... ok
+test agent::tests::antigravity_says_two_events_in_its_own_words ... ok
+test agent::tests::documented_events_are_read ... ok
+test agent::tests::codex_says_four_events_and_its_helpers_none ... ok
+test agent::tests::messages_cross_without_being_trusted ... ok
+test agent::tests::nothing_but_the_step_and_the_prompt_is_kept ... ok
+test agent::tests::each_end_of_antigravity_has_its_meaning ... ok
+test agent::tests::prompts_become_one_tidy_line ... ok
+test agent::tests::the_app_that_started_it_is_never_taken_for_a_prompt ... ok
+test agent::tests::the_latest_of_several_sessions_is_shown ... ok
+test agent::tests::the_words_of_a_turn_follow_the_last_that_came ... ok
+test agent::tests::a_cut_never_breaks_a_character ... ok
+test agent::tests::two_assistants_never_touch_each_other ... ok
+test agent::tests::unknown_or_broken_events_are_ignored ... ok
+test agent::tests::odd_input_from_antigravity_is_ignored ... ok
+test agent::tests::words_are_erased_at_once ... ok
+test assistant::tests::a_source_has_words_and_a_name_of_its_own ... ok
+test assistant::tests::no_assistant_takes_the_place_of_another ... ok
+test assistant::tests::only_the_exact_mark_of_its_own_assistant_counts ... ok
+test assistant::tests::what_is_installed_for_claude_code_keeps_its_place ... ok
+test bubble::tests::a_bubble_at_rest_never_meets_the_panel_of_the_notch ... ok
+test bubble::tests::a_bubble_keeps_its_proportions_on_every_notch ... ok
+test agent::tests::what_openbot_adds_to_a_prompt_is_never_shown ... ok
+test bubble::tests::a_bubble_shows_one_sign_and_no_word ... ok
+test bubble::tests::a_click_on_a_bubble_opens_what_it_shows ... ok
+test bubble::tests::a_movement_turns_back_without_a_jump ... ok
+test bubble::tests::a_movement_turns_back_without_losing_its_speed ... ok
+test bubble::tests::a_bubble_never_touches_the_top_of_the_screen ... ok
+test bubble::tests::a_new_sign_keeps_the_near_side_in_place ... ok
+test bubble::tests::a_new_value_never_moves_a_bubble ... ok
+test bubble::tests::a_short_movement_does_not_end_a_longer_one ... ok
+test bubble::tests::a_volume_change_opens_its_own_card_and_leaves_the_row_alone ... ok
+test bubble::tests::an_assistant_only_adds_its_own_bubble ... ok
+test bubble::tests::both_parts_of_a_ring_show_on_black ... ok
+test bubble::tests::bubbles_clear_the_notch_and_the_screen ... ok
+test bubble::tests::clicks_between_the_notch_and_a_bubble_touch_nothing ... ok
+test bubble::tests::every_combination_shows_three_things_at_most ... ok
+test bubble::tests::no_bubble_behind_the_padlock ... ok
+test bubble::tests::short_news_pushes_the_bubbles_without_hiding_them ... ok
+test agent::tests::truncated_giant_or_invalid_input_never_panics ... ok
+test bubble::tests::small_sets_and_the_switch_keep_the_wing_as_it_was ... ok
+test bubble::tests::the_widest_news_leaves_room_for_both_bubbles ... ok
+test bubble::tests::time_goes_left_and_the_rest_goes_right ... ok
+test bubble::tests::without_room_the_wing_is_the_one_from_before ... ok
+test distribution::tests::format_checks ... ok
+test distribution::tests::require_newer_arm_release ... ok
+test files::tests::merge_keeps_order_and_focuses_duplicates ... ok
+test files::tests::merge_rejects_an_overflowing_batch_as_a_whole ... ok
+test guide::tests::a_button_enters_with_its_label ... ok
+test guide::tests::a_tile_keeps_the_same_layers_when_it_changes ... ok
+test guide::tests::clicks_find_tiles_and_buttons ... ok
+test guide::tests::every_step_stays_below_the_open_notch ... ok
+test guide::tests::no_word_is_cut ... ok
+test guide::tests::nothing_changes_until_an_answer_differs ... ok
+test guide::tests::one_player_at_a_time ... ok
+test guide::tests::stars_stay_on_the_screen ... ok
+test guide::tests::the_last_page_says_what_macos_will_ask ... ok
+test hooks::tests::a_damaged_file_is_never_made_worse ... ok
+test hooks::tests::a_missing_event_is_added_again ... ok
+test bubble::tests::the_neck_stretches_breaks_and_keeps_its_steps ... ok
+test hooks::tests::a_new_place_replaces_the_old_one ... ok
+test hooks::tests::an_assistant_only_knows_its_own_hooks ... ok
+test hooks::tests::an_entry_from_someone_else_is_never_replaced_nor_removed ... ok
+test hooks::tests::an_entry_laid_out_by_another_program_leaves_nothing_behind ... ok
+test hooks::tests::an_entry_that_the_user_turned_off_stays_off ... ok
+test hooks::tests::antigravity_gets_one_entry_beside_the_others ... ok
+test hooks::tests::anything_doubtful_is_refused ... ok
+test hooks::tests::connecting_then_disconnecting_gives_back_every_byte ... ok
+test hooks::tests::disconnecting_leaves_what_the_user_changed_since ... ok
+test hooks::tests::lines_added_by_hand_only_wait_for_the_user ... ok
+test hooks::tests::only_the_exact_command_is_ours ... ok
+test hooks::tests::the_groups_of_others_keep_their_place ... ok
+test hooks::tests::the_hooks_of_the_first_version_are_still_ours ... ok
+test hooks::tests::the_lines_to_paste_are_complete_and_hold_nothing_else ... ok
+test hooks::tests::the_text_follows_the_file ... ok
+test hooks::tests::what_the_user_added_to_the_entry_stays ... ok
+test icon::tests::every_icon_parses_fully_and_stays_on_its_grid ... ok
+test jobs::tests::bounds ... ok
+test jobs::tests::finish_and_resume ... ok
+test json::tests::a_cut_document_is_never_read_nor_a_panic ... ok
+test json::tests::characters_survive_their_escapes ... ok
+test json::tests::depth_and_number_of_values_are_bounded ... ok
+test json::tests::only_the_strict_format_is_read ... ok
+test json::tests::values_keep_their_place ... ok
+test lyrics::tests::address_encodes_every_value ... ok
+test lyrics::tests::offsets_and_broken_stamps ... ok
+test lyrics::tests::plain_text_follows_the_song ... ok
+test lyrics::tests::replies_are_read_without_trust ... ok
+test lyrics::tests::stamps_order_repeat_and_pause ... ok
+test media::tests::cover_is_bounded ... ok
+test media::tests::covers_come_from_one_host ... ok
+test media::tests::fields ... ok
+test patch::tests::a_copy_has_the_exact_bytes ... ok
+test patch::tests::a_failure_on_the_way_leaves_the_file_alone ... ok
+test bubble::tests::a_moving_bubble_is_never_cut_by_its_panel ... ok
+test patch::tests::a_folder_inside_a_missing_one_is_never_made ... ok
+test patch::tests::a_folder_that_is_not_for_nox_is_never_made ... ok
+test patch::tests::a_link_stays_a_link ... ok
+test patch::tests::a_missing_file_is_created_for_the_user_alone ... ok
+test patch::tests::a_refusal_keeps_the_last_copy ... ok
+test patch::tests::a_file_keeps_its_rights_and_comes_back_whole ... ok
+test patch::tests::another_program_always_wins ... ok
+test patch::tests::only_the_folder_of_claude_code_can_be_made ... ok
+test patch::tests::the_copy_is_in_place_before_the_file_changes ... ok
+test patch::tests::one_copy_for_the_user_alone_whatever_the_rights ... ok
+test patch::tests::without_a_copy_nothing_is_written ... ok
+test pods::tests::broken_reports_never_panic_or_invent_levels ... ok
+test pods::tests::one_missing_side_still_shows_the_other ... ok
+test pods::tests::reads_every_level_of_connected_devices_only ... ok
+test patch::tests::what_is_not_a_plain_file_of_the_user_is_refused ... ok
+test relay::tests::a_hook_leaves_as_soon_as_its_work_ends ... ok
+test relay::tests::a_hook_reaches_the_app ... ok
+test relay::tests::a_hook_says_which_app_started_its_assistant ... ok
+test relay::tests::a_hook_stays_until_its_message_is_read ... ok
+test relay::tests::a_hook_never_waits_for_the_app ... ok
+test relay::tests::a_hook_tells_nothing_to_someone_else ... ok
+test relay::tests::a_whole_message_is_read_after_its_sender_has_left ... ok
+test relay::tests::a_sender_that_left_the_line_is_still_heard ... ok
+test relay::tests::each_hook_speaks_for_its_own_assistant ... ok
+test relay::tests::only_a_dead_socket_is_replaced ... ok
+test relay::tests::reading_stops_at_the_size_of_a_message ... ok
+test relay::tests::antigravity_is_never_held_up ... ok
+test relay::tests::the_folder_must_belong_to_the_user_alone ... ok
+test scene::tests::a_long_prompt_is_cut_between_two_words ... ok
+test scene::tests::alerts_show_a_level_only_for_quantities ... ok
+test scene::tests::direct_selection_matches_every_marker ... ok
+test scene::tests::hitboxes_follow_drawing ... ok
+test scene::tests::labels_and_progress_stay_inside ... ok
+test scene::tests::presets_exist_only_while_the_timer_waits ... ok
+test scene::tests::swipes_wrap_once_and_reject_vertical_motion ... ok
+test signals::audio_accessories_are_keyed_by_device_id ... ok
+test signals::tests::mute_and_route_take_priority ... ok
+test signals::tests::no_storm_on_power_updates ... ok
+test stage::tests::an_app_icon_is_cut_to_its_body ... ok
+test stage::tests::background_keeps_the_hue_and_stays_dark_enough ... ok
+test stage::tests::both_times_change_together ... ok
+test stage::tests::controls_follow_the_column ... ok
+test stage::tests::everything_stays_on_screen_and_nothing_overlaps ... ok
+test stage::tests::wakes_for_the_next_second_line_or_minute ... ok
+test tests::crossing_does_not_expand ... ok
+test tests::drop_stays_open_until_exit ... ok
+test tests::expansion_is_bounded ... ok
+test tests::hud_never_interrupts_pointer ... ok
+test tests::interruptions_never_leave_timers_armed ... ok
+test tests::intro_yields_to_pointer ... ok
+test tests::invalid_screen_hidden ... ok
+test tests::malformed_data_preserves_top_inset ... ok
+test tests::respects_asymmetric_camera_and_negative_origin ... ok
+test tests::virtual_display_is_optional ... ok
+test timing::tests::an_assistant_at_work_never_wakes_the_app ... ok
+test timing::tests::bubbles_wake_at_most_once_a_second_and_never_when_hidden ... ok
+test timing::tests::compact_watch_sleeps_when_hidden ... ok
+test timing::tests::empty_screens_sleep_and_clock_aligns ... ok
+test timing::tests::energy_saver_never_delays_alarm_after_wake ... ok
+test timing::tests::progress_bursts_never_postpone_a_pending_frame ... ok
+test timing::tests::second_screen_badge_remains_live ... ok
+test timing::tests::wall_changes_move_calendar_only ... ok
+test wing::tests::a_prompt_never_widens_the_notch_past_the_widest_news ... ok
+test wing::tests::a_running_clock_updates_in_place ... ok
+test wing::tests::padlock_hides_every_private_activity ... ok
+test wing::tests::short_news_stays_in_the_wings_and_long_news_does_not ... ok
+test wing::tests::wings_never_cover_the_camera_nor_leave_the_shape ... ok
+test relay::tests::the_app_ignores_strangers_and_bad_messages ... ok
+test hooks::tests::a_real_shell_finds_the_app_and_never_says_a_word ... ok
+
+test result: ok. 192 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.69s
+
+     Running unittests src/main.rs (target/debug/build/nox/1245adf570ce26ff/out/nox-1245adf570ce26ff)
+
+running 22 tests
+test mac::clipboard::tests::duplicates_move_up_and_stay_pinned ... ok
+test mac::clipboard::tests::disable_erases_everything_including_pins ... ok
+test mac::clipboard::tests::content_is_validated ... ok
+test mac::clipboard::tests::eviction_drops_oldest_and_keeps_pins ... ok
+test mac::clipboard::tests::expiry_covers_pins_and_clock_rollback ... ok
+test mac::clipboard::tests::file_references_are_local_and_well_formed ... ok
+test mac::clipboard::tests::finder_ids_use_the_label ... ok
+test mac::clipboard::tests::full_pins_refuse_without_losing_anything ... ok
+test mac::clipboard::tests::off_by_default_and_never_reads ... ok
+test mac::clipboard::tests::password_managers_and_custom_apps_are_excluded ... ok
+test mac::clipboard::tests::previews_are_short_and_hide_control_characters ... ok
+test mac::clipboard::tests::protected_types_are_refused_in_any_case ... ok
+test mac::clipboard::tests::source_tags_fail_closed ... ok
+test mac::monitor::tests::cached_counters_keep_last_load_but_failure_does_not ... ok
+test mac::monitor::tests::counters_wrap_and_reject_regressions ... ok
+test mac::monitor::tests::dump_keeps_physical_interfaces_only ... ok
+test mac::monitor::tests::hidden_period_is_not_averaged ... ok
+test mac::monitor::tests::first_reading_has_no_invented_rate ... ok
+test mac::monitor::tests::malformed_dump_is_refused ... ok
+test mac::monitor::tests::second_reading_uses_real_elapsed_time ... ok
+test mac::monitor::tests::speed_changes_unit_without_four_digits ... ok
+test mac::monitor::tests::live_reading_on_this_mac ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
+
+     Running tests/clipboard.rs (target/debug/build/nox/548cbd5e9fc4758d/out/clipboard-548cbd5e9fc4758d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/monitor.rs (target/debug/build/nox/9627229d10079305/out/monitor-9627229d10079305)
+
+running 9 tests
+test monitor::tests::cached_counters_keep_last_load_but_failure_does_not ... ok
+test monitor::tests::counters_wrap_and_reject_regressions ... ok
+test monitor::tests::dump_keeps_physical_interfaces_only ... ok
+test monitor::tests::first_reading_has_no_invented_rate ... ok
+test monitor::tests::hidden_period_is_not_averaged ... ok
+test monitor::tests::second_reading_uses_real_elapsed_time ... ok
+test monitor::tests::malformed_dump_is_refused ... ok
+test monitor::tests::speed_changes_unit_without_four_digits ... ok
+test monitor::tests::live_reading_on_this_mac ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
+
+   Doc-tests nox
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
