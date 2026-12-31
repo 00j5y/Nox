@@ -737,7 +737,7 @@ mod tests {
                 d.agents.show_words(who, true);
                 turn(&mut d, source, "a", prompt(), 0);
                 let wing = wing::current(&d, 9, true).unwrap();
-                let size = crate::Size { w: 196., h: 37. };
+                let size = crate::Size { w: 196., h: 32. };
                 let bubble = bubble::Bubble {
                     live: bubble::Live::Agent,
                     mark: wing.mark,

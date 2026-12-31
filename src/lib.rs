@@ -66,7 +66,7 @@ impl Screen {
                 && self.x + w - r >= 12.
         });
         let (center, top, width, height) = match gap {
-            Some((l, r)) => (snap((l + r) * 0.5), self.top, r - l + 12., self.inset + 5.),
+            Some((l, r)) => (snap((l + r) * 0.5), self.top, r - l + 12., self.inset),
             None if virtual_notch => (snap(self.x + w * 0.5), self.top - self.inset, 104., 22.),
             _ => return None,
         };
@@ -192,10 +192,18 @@ mod tests {
         }
     }
     #[test]
+    fn a_real_notch_is_as_tall_as_the_camera() {
+        // Taller, it would hang over the windows below the menu bar.
+        for inset in [24., 32., 38.] {
+            let l = Screen { inset, ..screen() }.layout(false).unwrap();
+            assert_eq!((l.closed.h, l.open.h), (inset, inset + scene::LANE));
+        }
+    }
+    #[test]
     fn respects_asymmetric_camera_and_negative_origin() {
         let l = screen().layout(false).unwrap();
         assert_eq!((l.center, l.top), (-867., 52.));
-        assert!(l.closed.w >= 186. && l.closed.h > 38. && l.physical);
+        assert!(l.closed.w >= 186. && l.closed.h == 38. && l.physical);
     }
     #[test]
     fn malformed_data_preserves_top_inset() {
