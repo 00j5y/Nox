@@ -257,12 +257,14 @@ set nameText to ""
 set artistText to ""
 set ms to 0
 set pos to 0
+set errText to ""
 try
 set trackRef to current track
 set nameText to name of trackRef
 set artistText to artist of trackRef
 on error number errNo
-if errNo is not -1728 then error number errNo
+set errText to errNo as text
+if errNo is not -1728 then return "?" & errText
 end try
 try
 set ms to round ((duration of current track) * {mul})
@@ -270,9 +272,22 @@ end try
 try
 set pos to round (player position * 1000)
 end try
-return (ms as text) & sep & (pos as text) & sep & stateCode & sep & mixCode & sep & againCode & sep & nameText & sep & artistText"#
+return errText & sep & (ms as text) & sep & (pos as text) & sep & stateCode & sep & mixCode & sep & againCode & sep & nameText & sep & artistText"#
     );
-    let raw = script(p, &body, false, 4096)?;
+    let Some(raw) = script(p, &body, false, 4096) else {
+        trace("read failed");
+        return None;
+    };
+    // Trial build only: the error number of `current track`, never a title.
+    if let Some(number) = raw.strip_prefix('?') {
+        trace(&format!("current track error {}", digits(number)));
+        return None;
+    }
+    let (number, raw) = raw.split_once('\u{1f}')?;
+    if !number.is_empty() {
+        trace(&format!("current track error {}", digits(number)));
+    }
+    let raw = raw.to_string();
     let reply = p.parse(&raw, controller::now())?;
     let Reply::Track(track) = &reply else {
         return Some((reply, None));
@@ -292,6 +307,31 @@ return (ms as text) & sep & (pos as text) & sep & stateCode & sep & mixCode & se
         None
     };
     Some((reply, bytes))
+}
+/// Trial build only, never for the pull request.
+fn digits(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_ascii_digit() || *c == '-')
+        .take(8)
+        .collect()
+}
+/// Trial build only: one line in ~/Library/Logs/nox-trial.log, without any title.
+fn trace(line: &str) {
+    use std::io::Write;
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let path = std::path::Path::new(&home).join("Library/Logs/nox-trial.log");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{now} {line}");
+    }
 }
 /// Average colours of a small copy.
 fn sample(image: &CGImage) -> Option<[[f64; 3]; 3]> {
@@ -346,6 +386,11 @@ impl Delegate {
         };
         let name = text(ns_string!("Name")).unwrap_or_default();
         let artist = text(ns_string!("Artist")).unwrap_or_default();
+        trace(&format!(
+            "signal with name: {}, with artist: {}",
+            !name.is_empty(),
+            !artist.is_empty()
+        ));
         self.ivars().media.told.replace(Hint::new(&name, &artist));
     }
     pub(super) fn check_player(&self) {
