@@ -8,9 +8,7 @@ use nox::{
     scene::{Box2, Node, Paint},
 };
 use player::{Board, board, still, track};
-use surface::{
-    Tile, color, frame, gradient, light, number_animation, rect_of, spring_animation, sync,
-};
+use surface::{Tile, color, frame, light, number_animation, rect_of, spring_animation, sync};
 
 define_class!(
     // SAFETY: NSView's main-thread requirement is preserved, no added storage.
@@ -139,7 +137,7 @@ fn sway(layer: &CALayer, key: &NSString, to: f64, half: f64, phase: f64) {
     a.setDuration(half);
     a.setTimeOffset(phase * half * 2.);
     a.setRepeatCount(f32::MAX);
-    // Slow lights need no high refresh rate. The display can slow down.
+    // Slow movements need no high refresh rate. The display can slow down.
     a.setPreferredFrameRateRange(CAFrameRateRange {
         minimum: 12.,
         maximum: 30.,
@@ -156,31 +154,6 @@ fn plain(parent: &CALayer, frame: NSRect) -> Retained<CALayer> {
 fn around(x: f64, y: f64, side: f64) -> NSRect {
     frame(x - side / 2., y - side / 2., side, side)
 }
-/// A light without an edge: it loses most of its strength halfway.
-fn glow(hex: &str) -> Retained<NSArray<AnyObject>> {
-    let tint = color(hex);
-    let steps = [1., 0.38, 0.].map(|a| tint.colorWithAlphaComponent(a).CGColor());
-    let list: [&AnyObject; 3] = [
-        (*steps[0]).as_ref(),
-        (*steps[1]).as_ref(),
-        (*steps[2]).as_ref(),
-    ];
-    NSArray::from_slice(&list)
-}
-fn lamp(parent: &CALayer, place: NSRect, hex: &str, alpha: f64) -> Retained<CAGradientLayer> {
-    let l = CAGradientLayer::layer();
-    // SAFETY: a system constant and an array of CGColor objects.
-    unsafe {
-        l.setType(kCAGradientLayerRadial);
-        l.setColors(Some(&glow(hex)));
-    }
-    l.setStartPoint(NSPoint::new(0.5, 0.5));
-    l.setEndPoint(NSPoint::new(1., 1.));
-    l.setFrame(place);
-    l.setOpacity(alpha as f32);
-    parent.addSublayer(&l);
-    l
-}
 
 /// One answer: a layer of its own, so that it lifts and beats as a whole.
 struct Answer {
@@ -191,8 +164,8 @@ struct Page {
     host: Retained<CALayer>,
     words: Vec<Tile>,
     answers: Vec<Answer>,
-    /// Behind the main button.
-    lamp: Option<usize>,
+    /// The main button, without its label.
+    main: Option<usize>,
 }
 pub(super) struct Guide {
     window: Retained<Board>,
@@ -209,8 +182,7 @@ pub(super) struct Guide {
     keep: Cell<bool>,
     /// A disc larger than the screen, centred on the camera.
     night: Retained<CALayer>,
-    dusk: Retained<CALayer>,
-    lights: [Retained<CAGradientLayer>; 3],
+    stars: Retained<CALayer>,
     orb: Retained<CALayer>,
     float: Retained<CALayer>,
     pages: Retained<CALayer>,
@@ -223,11 +195,10 @@ pub(super) struct Guide {
     buttons: RefCell<Vec<Retained<NSButton>>>,
     /// The notch itself shows what an answer brings.
     demo: Surface,
-    halo: Retained<CAGradientLayer>,
     shown: Cell<Option<Pick>>,
 }
-/// Diameter of the light around the orb.
-const HALO: f64 = guide::ORB * 3.1;
+/// The night, one plain dark grey. The black notch stays visible on it.
+const NIGHT: &str = "1C1C1E";
 impl Guide {
     fn new(mtm: MainThreadMarker, screen: &NSScreen, picks: Picks) -> Option<Self> {
         let area = screen.frame();
@@ -252,22 +223,12 @@ impl Guide {
         // Reaches both lower corners. A plain colour: no bitmap behind it.
         let far = (size.w.max(2. * camera.max(size.w - camera)) / 2.).hypot(size.h) + 30.;
         let night = plain(&host, around(camera, size.h, 2. * far));
-        lamp(&night, around(far, far, 2.5 * far), "9C7BFF", 0.9);
-        let disc = plain(&night, around(far, far, 2. * far));
-        disc.setCornerRadius(far);
-        disc.setBackgroundColor(Some(&color("0A0812").CGColor()));
-        let dusk = gradient(&color("0D0A1A"), &color("181130"), false);
-        dusk.setFrame(all);
-        dusk.setMasksToBounds(true);
-        host.addSublayer(&dusk);
-        let aurora = plan.aurora(0);
-        let lights = [0, 1, 2].map(|i| {
-            let (x, y, side, hex) = aurora[i];
-            lamp(&dusk, around(x, y, side), hex, guide::LIGHT[i])
-        });
+        night.setCornerRadius(far);
+        night.setBackgroundColor(Some(&color(NIGHT).CGColor()));
+        let stars = plain(&host, all);
         let reduced = motion_reduced();
         for (x, y, side, phase) in guide::stars(size) {
-            let star = plain(&dusk, around(x, y, side));
+            let star = plain(&stars, around(x, y, side));
             star.setCornerRadius(side / 2.);
             star.setBackgroundColor(Some(&NSColor::whiteColor().CGColor()));
             star.setOpacity(if reduced { 0.45 } else { 0.16 });
@@ -275,15 +236,6 @@ impl Guide {
                 sway(&star, ns_string!("opacity"), 0.6, 1.7 + 1.5 * phase, phase)
             }
         }
-        if !reduced {
-            let paths = [(70., 30., 14.), (90., -40., 17.), (-90., -44., 20.)];
-            for (light, (dx, dy, half)) in lights.iter().zip(paths) {
-                sway(light, ns_string!("position.x"), dx, half / 2., 0.);
-                sway(light, ns_string!("position.y"), dy, half / 2., 0.)
-            }
-        }
-        let edge = size.h - layout.open.h * 0.4;
-        let halo = lamp(&host, around(camera, edge, 620.), "8F6CFF", 0.);
         let pages = plain(&host, all);
         let spot = plain(&host, NSRect::default());
         spot.setOpacity(0.);
@@ -292,7 +244,6 @@ impl Guide {
         let orb = plain(&host, frame(0., 0., guide::ORB, guide::ORB));
         let middle = guide::ORB / 2.;
         let float = plain(&orb, frame(0., 0., guide::ORB, guide::ORB));
-        lamp(&float, around(middle, middle, HALO), "8F6CFF", 0.5);
         let ball = plain(&float, frame(0., 0., guide::ORB, guide::ORB));
         ball.setCornerRadius(middle);
         ball.setMasksToBounds(true);
@@ -333,8 +284,7 @@ impl Guide {
             leaving: Cell::new(false),
             keep: Cell::new(false),
             night,
-            dusk: dusk.into_super(),
-            lights,
+            stars,
             orb,
             float,
             pages,
@@ -346,7 +296,6 @@ impl Guide {
             lit: RefCell::new(None),
             buttons: RefCell::default(),
             demo,
-            halo,
             shown: Cell::new(None),
         })
     }
@@ -357,7 +306,7 @@ impl Guide {
             let scale = ns_string!("transform.scale");
             Move::new(beat::POUR, POUR).run(&self.night, scale, 0.001, 1.);
             Move::new(beat::SKY.1, SOFT).after(beat::SKY.0).run(
-                &self.dusk,
+                &self.stars,
                 ns_string!("opacity"),
                 0.,
                 1.,
@@ -371,7 +320,6 @@ impl Guide {
         };
         still(|| {
             self.build(step, 0., late);
-            self.recolour(step);
             self.travel(None, step);
         });
         self.preview(Plan::opening(step, self.picks.get()));
@@ -401,7 +349,6 @@ impl Guide {
             }
             self.point(None);
             self.build(step, beat::SHIFT * side, 0.1);
-            self.recolour(step);
             self.travel(Some(old), step);
         });
         if self.reduced {
@@ -424,7 +371,9 @@ impl Guide {
         let host = plain(&self.pages, self.pages.bounds());
         let nodes = self.nodes(step);
         let order = Plan::order(step, &nodes);
-        let lamp = nodes.iter().position(|n| matches!(n.paint, Paint::Aura));
+        let main = nodes
+            .iter()
+            .rposition(|n| matches!(n.paint, Paint::Pill(_)));
         if step == LAST && !self.reduced {
             self.rings(&host)
         }
@@ -468,7 +417,7 @@ impl Guide {
             host,
             words,
             answers,
-            lamp,
+            main,
         }));
     }
     /// Two quick clicks: the page before the last one is gone already.
@@ -507,27 +456,6 @@ impl Guide {
             a.setDuration(1.25);
             a.setBeginTime(CACurrentMediaTime() + after);
             ring.addAnimation_forKey(&a, Some(ns_string!("opacity")));
-        }
-    }
-    fn recolour(&self, step: usize) {
-        for (light, (.., hex)) in self.lights.iter().zip(self.plan.aurora(step)) {
-            let to = glow(hex);
-            // SAFETY: arrays of CGColor objects, for the property and its key path.
-            unsafe {
-                let from = light
-                    .presentationLayer()
-                    .and_then(|p| p.downcast::<CAGradientLayer>().ok())
-                    .and_then(|p| p.colors());
-                light.setColors(Some(&to));
-                if self.reduced {
-                    continue;
-                }
-                let a = CABasicAnimation::animationWithKeyPath(Some(ns_string!("colors")));
-                a.setFromValue(from.as_deref().map(|c| c.as_ref()));
-                a.setToValue(Some(&to));
-                a.setDuration(1.1);
-                light.addAnimation_forKey(&a, Some(ns_string!("colors")));
-            }
         }
     }
     /// The orb falls out of the camera, then hops from dot to dot.
@@ -686,15 +614,15 @@ impl Guide {
                         }
                     }
                     Some(Press::Next) => {
-                        let Some(tile) = page.lamp.and_then(|i| page.words.get(i)) else {
+                        let Some(tile) = page.main.and_then(|i| page.words.get(i)) else {
                             continue;
                         };
-                        let to = if up { 1.35 } else { 1. };
+                        let to = if up { 1.04 } else { 1. };
                         tile.layer
                             .setTransform(CATransform3D::new_scale(to, to, 1.));
                         if !self.reduced {
                             let key = ns_string!("transform.scale");
-                            number_animation(&tile.layer, key, 2.35 - to, to, 0.22)
+                            number_animation(&tile.layer, key, 2.04 - to, to, 0.22)
                         }
                     }
                     _ => {}
@@ -736,13 +664,6 @@ impl Guide {
                 }
             } else {
                 self.demo.transition(false, self.reduced, false);
-            }
-            let to = if face.is_some() { 0.42 } else { 0. };
-            let from = f64::from(self.halo.opacity());
-            self.halo.setOpacity(to);
-            if !self.reduced && from != f64::from(to) {
-                let key = ns_string!("opacity");
-                number_animation(&self.halo, key, from, to.into(), 0.4)
             }
         })
     }
@@ -838,7 +759,7 @@ impl Guide {
             }
             Move::new(0.25, SOFT)
                 .stay()
-                .run(&self.dusk, opacity, 1., 0.);
+                .run(&self.stars, opacity, 1., 0.);
             let scale = ns_string!("transform.scale");
             Move::new(beat::CLOSE - 0.15, PULL).after(0.15).stay().run(
                 &self.night,

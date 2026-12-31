@@ -84,10 +84,6 @@ impl Tile {
                 }
                 true
             }
-            (Paint::Aura, Paint::Aura) if old.frame == *b => {
-                let clear = color(new.color).colorWithAlphaComponent(0.);
-                self.blend(&color(new.color), &clear, reduced)
-            }
             (Paint::Blend(was, _), Paint::Blend(r, to)) if was == r && old.frame == *b => {
                 self.blend(&color(new.color), &color(to), reduced)
             }

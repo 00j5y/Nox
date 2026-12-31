@@ -679,8 +679,8 @@ impl Card {
     }
     fn update(&self, face: Face, m: &media::Transport) {
         let reduced = motion_reduced();
-        // The same card as in the notch, without its tabs and its halo.
-        let nodes = scene::draw(CARD.width, &face).split_off(scene::HEADER + 1);
+        // The same card as in the notch, without its tabs.
+        let nodes = scene::draw(CARD.width, &face).split_off(scene::HEADER);
         still(|| {
             let mut tiles = self.tiles.borrow_mut();
             sync(&self.host, &mut tiles, nodes, self.scale, reduced);
