@@ -6,7 +6,7 @@ use nox::{
     activity::Track,
     desk::Style,
     lyrics::{self, Lyrics, Words},
-    media::{Player, address, artwork},
+    media::{Player, Reply, Step, address, artwork, step},
     stage,
 };
 use objc2_core_foundation::*;
@@ -27,6 +27,8 @@ pub(super) struct Transport {
     epoch: Cell<u64>,
     busy: Cell<bool>,
     dirty: Cell<bool>,
+    /// When the reads started to fail.
+    failing: Cell<Option<u64>>,
     queued: RefCell<std::collections::VecDeque<Action>>,
     pub(super) status: Cell<&'static str>,
     pub(super) cover: Picture,
@@ -48,6 +50,7 @@ impl Default for Transport {
             epoch: Cell::new(0),
             busy: Cell::new(false),
             dirty: Cell::new(false),
+            failing: Cell::new(None),
             queued: RefCell::default(),
             status: Cell::new(""),
             cover: RefCell::default(),
@@ -187,7 +190,7 @@ struct Wish {
     /// Track whose cover is already here.
     have: Option<Key>,
 }
-fn query(p: Player, wish: Wish) -> Option<(Track, Option<Vec<u8>>)> {
+fn query(p: Player, wish: Wish) -> Option<(Reply, Option<Vec<u8>>)> {
     let command = match wish.action {
         Some(Action::Prev) => "previous track".into(),
         Some(Action::Main) => "playpause".into(),
@@ -216,6 +219,12 @@ end try"#
         },
         _ => String::new(),
     };
+    // A refused command must not hide what plays.
+    let command = if command.is_empty() {
+        command
+    } else {
+        format!("try\n{command}\nend try")
+    };
     // A live stream has neither mode.
     let modes = match p {
         Player::Music => {
@@ -232,21 +241,39 @@ if repeating then set againCode to "1""#
     let body = format!(
         r#"{command}
 set sep to ASCII character 31
-set stateCode to "0"
+set stateCode to "2"
+if player state is stopped then set stateCode to "0"
 if player state is playing then set stateCode to "1"
 set mixCode to "0"
 set againCode to "0"
 try
 {modes}
 end try
+set nameText to ""
+set artistText to ""
+set ms to 0
+set pos to 0
+try
 set trackRef to current track
-set ms to round ((duration of trackRef) * {mul})
+set nameText to name of trackRef
+set artistText to artist of trackRef
+on error number errNo
+if errNo is not -1728 then error number errNo
+end try
+try
+set ms to round ((duration of current track) * {mul})
+end try
+try
 set pos to round (player position * 1000)
-return (ms as text) & sep & (pos as text) & sep & stateCode & sep & mixCode & sep & againCode & sep & (name of trackRef) & sep & (artist of trackRef)"#
+end try
+return (ms as text) & sep & (pos as text) & sep & stateCode & sep & mixCode & sep & againCode & sep & nameText & sep & artistText"#
     );
     let raw = script(p, &body, false, 4096)?;
-    let track = p.parse(&raw, controller::now())?;
-    let known = wish.have.is_some_and(|k| k == key(&track));
+    let reply = p.parse(&raw, controller::now())?;
+    let Reply::Track(track) = &reply else {
+        return Some((reply, None));
+    };
+    let known = wish.have.is_some_and(|k| k == key(track));
     let bytes = if !wish.cover || known || !running(p) {
         None
     } else if p == Player::Music {
@@ -260,7 +287,7 @@ return (ms as text) & sep & (pos as text) & sep & stateCode & sep & mixCode & se
     } else {
         None
     };
-    Some((track, bytes))
+    Some((reply, bytes))
 }
 /// Average colours of a small copy.
 fn sample(image: &CGImage) -> Option<[[f64; 3]; 3]> {
@@ -369,11 +396,9 @@ impl Delegate {
         }
         m.epoch.set(m.epoch.get().wrapping_add(1));
         m.dirty.set(false);
+        m.failing.set(None);
         m.queued.borrow_mut().clear();
-        self.ivars().deck.borrow_mut().track = None;
-        m.forget();
-        m.words.take();
-        m.spoken.take();
+        self.clear_track();
         m.status.set("Choose a player in the Nox menu");
         if let Some(p) = p {
             if running(p) {
@@ -395,6 +420,13 @@ impl Delegate {
             }
         }
         self.pump()
+    }
+    fn clear_track(&self) {
+        let m = &self.ivars().media;
+        self.ivars().deck.borrow_mut().track = None;
+        m.forget();
+        m.words.take();
+        m.spoken.take();
     }
     pub(super) fn transport(&self, action: Option<Action>) {
         let m = &self.ivars().media;
@@ -440,26 +472,49 @@ impl Delegate {
                     let m = &d.ivars().media;
                     m.busy.set(false);
                     if epoch == m.epoch.get() {
-                        if let Some((track, bytes)) = reply {
-                            if m.drawn.borrow().as_ref() != Some(&key(&track)) {
-                                m.turn.set(if action == Some(Action::Prev) {
-                                    Turn::Back
-                                } else {
-                                    Turn::Next
-                                });
-                                m.forget();
+                        let (reply, bytes) = reply.map_or((None, None), |(r, b)| (Some(r), b));
+                        let now = controller::now();
+                        let failing = m.failing.get();
+                        m.failing
+                            .set(reply.is_none().then(|| failing.unwrap_or(now)));
+                        match step(reply, failing, now) {
+                            Step::Show(track) => {
+                                if m.drawn.borrow().as_ref() != Some(&key(&track)) {
+                                    m.turn.set(if action == Some(Action::Prev) {
+                                        Turn::Back
+                                    } else {
+                                        Turn::Next
+                                    });
+                                    m.forget();
+                                }
+                                if let Some(bytes) = bytes.filter(|_| !settings::on("NoArtwork")) {
+                                    m.dress(&bytes);
+                                    m.drawn.replace(Some(key(&track)));
+                                }
+                                d.ivars().deck.borrow_mut().track = Some(track);
+                                d.verses();
+                                d.pump();
                             }
-                            if let Some(bytes) = bytes.filter(|_| !settings::on("NoArtwork")) {
-                                m.dress(&bytes);
-                                m.drawn.replace(Some(key(&track)));
+                            Step::Clear(status) => {
+                                d.clear_track();
+                                m.status.set(status);
+                                d.pump();
+                                controller::repaint();
                             }
-                            d.ivars().deck.borrow_mut().track = Some(track);
-                            d.verses();
-                            d.pump();
-                        } else {
-                            d.attach(None);
-                            m.status.set("Check playback and Automation access");
-                            controller::repaint();
+                            // One pending read at most.
+                            // SAFETY: delegate lives for the app lifetime.
+                            Step::Retry(wait) => unsafe {
+                                NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(
+                                    d,
+                                    sel!(noxMusicRead:),
+                                    None,
+                                );
+                                d.performSelector_withObject_afterDelay(
+                                    sel!(noxMusicRead:),
+                                    None,
+                                    wait as f64 / 1000.,
+                                )
+                            },
                         }
                     }
                     let next = m.queued.borrow_mut().pop_front();

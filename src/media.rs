@@ -5,6 +5,40 @@ pub enum Player {
     Music,
     Spotify,
 }
+/// What one read of the player says.
+#[derive(Debug)]
+pub enum Reply {
+    Track(Track),
+    /// The player answered without a track it can name.
+    Unnamed {
+        stopped: bool,
+    },
+}
+/// What Nox does with one read. The player stays followed in every case.
+#[derive(Debug)]
+pub enum Step {
+    Show(Track),
+    /// Nothing to show, with the reason.
+    Clear(&'static str),
+    /// A failed read changes nothing yet. Ask again after these milliseconds.
+    Retry(u64),
+}
+/// How long reads must keep failing before the track leaves the screen.
+const PATIENCE: u64 = 1000;
+/// `None` is a read that failed: no answer in time, or one that cannot be used.
+/// `failing` is when the first of the failures in a row happened.
+pub fn step(reply: Option<Reply>, failing: Option<u64>, now: u64) -> Step {
+    match reply {
+        Some(Reply::Track(track)) => Step::Show(track),
+        Some(Reply::Unnamed { stopped: false }) => Step::Clear("This track cannot be read"),
+        Some(Reply::Unnamed { stopped: true }) => Step::Clear("Press play and Nox follows"),
+        // A signal can bring the next read at once: only time counts.
+        None => match PATIENCE.checked_sub(now.saturating_sub(failing.unwrap_or(now))) {
+            Some(wait) if wait > 0 => Step::Retry(wait),
+            _ => Step::Clear("Check playback and Automation access"),
+        },
+    }
+}
 impl Player {
     pub fn name(self) -> &'static str {
         match self {
@@ -18,7 +52,7 @@ impl Player {
             Self::Spotify => "com.spotify.client",
         }
     }
-    pub fn parse(self, raw: &str, now: u64) -> Option<Track> {
+    pub fn parse(self, raw: &str, now: u64) -> Option<Reply> {
         let mut fields = raw.trim_end_matches(['\n', '\r']).split('\u{1f}');
         let ms = |s: &str| {
             s.trim()
@@ -27,10 +61,15 @@ impl Player {
                 .filter(|v| *v <= 7 * 24 * 3600 * 1000)
         };
         let duration = ms(fields.next()?)?;
-        let position = ms(fields.next()?)?.min(duration);
-        let playing = match fields.next()? {
-            "1" => true,
-            "0" => false,
+        let mut position = ms(fields.next()?)?;
+        // A radio has no length. Its position still counts.
+        if duration > 0 {
+            position = position.min(duration);
+        }
+        let (playing, stopped) = match fields.next()? {
+            "0" => (false, true),
+            "1" => (true, false),
+            "2" => (false, false),
             _ => return None,
         };
         let shuffle = match fields.next()? {
@@ -52,10 +91,13 @@ impl Player {
         };
         let name = clean(fields.next()?);
         let artist = clean(fields.next()?);
-        if name.trim().is_empty() || fields.next().is_some() {
+        if fields.next().is_some() {
             return None;
         }
-        Some(Track {
+        if name.trim().is_empty() {
+            return Some(Reply::Unnamed { stopped });
+        }
+        Some(Reply::Track(Track {
             name,
             artist,
             duration,
@@ -65,7 +107,7 @@ impl Player {
             repeat,
             sampled: now,
             app: self.name().into(),
-        })
+        }))
     }
 }
 /// osascript source form for AppleScript data. Unknown formats fall back to
@@ -96,16 +138,59 @@ pub fn address(raw: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn track(player: Player, raw: &str) -> Track {
+        match player.parse(raw, 23) {
+            Some(Reply::Track(t)) => t,
+            other => panic!("{other:?}"),
+        }
+    }
+    #[test]
+    fn a_track_without_length_keeps_its_position() {
+        let t = track(Player::Music, "0\x1f5000\x1f1\x1f0\x1f0\x1fRadio\x1f");
+        assert_eq!(
+            (t.name.as_str(), t.duration, t.position),
+            ("Radio", 0, 5000)
+        );
+    }
+    #[test]
+    fn a_short_failure_changes_nothing() {
+        assert!(matches!(step(None, None, 5000), Step::Retry(1000)));
+        // A signal right after the first failure is not a second chance lost.
+        assert!(matches!(step(None, Some(5000), 5300), Step::Retry(700)));
+        assert!(matches!(
+            step(None, Some(5000), 6000),
+            Step::Clear("Check playback and Automation access")
+        ));
+        for failing in [None, Some(0)] {
+            let t = track(Player::Music, "1\x1f0\x1f1\x1f0\x1f0\x1ft\x1fa");
+            let next = step(Some(Reply::Track(t)), failing, 9000);
+            assert!(matches!(next, Step::Show(_)));
+        }
+    }
+    #[test]
+    fn an_answer_without_a_name_is_not_a_failure() {
+        for (state, said) in [
+            ("0", "Press play and Nox follows"),
+            ("1", "This track cannot be read"),
+            ("2", "This track cannot be read"),
+        ] {
+            let raw = format!("0\x1f0\x1f{state}\x1f0\x1f0\x1f\x1f\n");
+            match step(Player::Music.parse(&raw, 0), None, 0) {
+                Step::Clear(status) => assert_eq!(status, said, "{state}"),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
     #[test]
     fn fields() {
-        let t = Player::Spotify
-            .parse("2000\x1f3000\x1f1\x1f1\x1f2\x1fLune\x1fA\n", 23)
-            .unwrap();
+        let t = track(
+            Player::Spotify,
+            "2000\x1f3000\x1f1\x1f1\x1f2\x1fLune\x1fA\n",
+        );
         assert_eq!((t.position, t.at(100), t.playing), (2000, 2000, true));
         assert_eq!((t.shuffle, t.repeat), (true, Repeat::One));
         for v in [
             "",
-            "10\x1f20\x1f1\x1f0\x1f0\x1f\x1fa",
             "-1\x1f2\x1f1\x1f0\x1f0\x1ft\x1fa",
             "2\x1f0\x1f1\x1f0\x1f0\x1ft\x1fa\x1fb",
             "2\x1f0\x1f1\x1f0\x1f3\x1ft\x1fa",

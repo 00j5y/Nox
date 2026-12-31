@@ -20,7 +20,11 @@ pub fn time(ms: u64) -> String {
     }
 }
 /// Elapsed and remaining time. Both change on the same second.
+/// A track without a length, like a radio, shows neither.
 pub fn times(track: &Track, now: u64) -> (String, String) {
+    if track.duration == 0 {
+        return Default::default();
+    }
     let at = track.at(now) / 1000;
     let end = track.duration / 1000;
     let left = time(end.saturating_sub(at) * 1000);
@@ -476,6 +480,18 @@ mod tests {
         v.date = "Wed 23 December".into();
         v.clock = "09:41".into();
         v
+    }
+    #[test]
+    fn a_track_without_length_shows_no_time() {
+        let radio = Track {
+            name: "Radio".into(),
+            position: 5000,
+            playing: true,
+            ..Track::default()
+        };
+        let view = View::new(&radio, 2000);
+        assert_eq!((view.title.as_str(), view.ratio), ("Radio", 0.));
+        assert_eq!(view.times, (String::new(), String::new()));
     }
     #[test]
     fn an_app_icon_is_cut_to_its_body() {
