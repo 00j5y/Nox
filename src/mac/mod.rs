@@ -524,7 +524,8 @@ define_class!(
         #[unsafe(method(noxLocalProgress:))]
         fn local_job(&self,n:&NSNotification){self.progress(n)}
         #[unsafe(method(noxMusicHint:))]
-        fn hint(&self,_note:&NSNotification){
+        fn hint(&self,note:&NSNotification){
+            self.announced(note);
             unsafe{
                 NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(self,sel!(noxMusicRead:),None);
                 self.performSelector_withObject_afterDelay(sel!(noxMusicRead:),None,0.28);
