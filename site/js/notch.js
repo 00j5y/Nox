@@ -86,21 +86,21 @@ export class Notch {
   }
   live(key) {
     const n = data.faces[key]?.n, F = this.focus, W = this.watch, S = this.song;
-    if (key === 'today') { n[9].t = this.hour; n[11].t = this.day; n[12].t = this.date; }
+    if (key === 'today') { n[8].t = this.hour; n[10].t = this.day; n[11].t = this.date; }
     if (key === 'agenda') { const [d, m] = this.date.split(' '); n.find(x => x.t && x.pt === 10 && x.a === 'Center').t = m.slice(0, 3).toUpperCase(); n.find(x => x.t && x.pt === 27).t = d; }
     if (key === 'focus') {
       const s = this.spent(F), on = F.from != null;
-      n[12].t = clock(Math.ceil(F.length - s)); n[10].v = cl(1 - s / F.length); n[13].t = `${Math.round(F.length / 60)} minute session`;
-      n[20].path = (on ? data.icons.pause : data.icons.play).path; n[21].t = on ? 'Pause' : 'Start'; n[15].t = this.after(F.length - s);
+      n[11].t = clock(Math.ceil(F.length - s)); n[9].v = cl(1 - s / F.length); n[12].t = `${Math.round(F.length / 60)} minute session`;
+      n[19].path = (on ? data.icons.pause : data.icons.play).path; n[20].t = on ? 'Pause' : 'Start'; n[14].t = this.after(F.length - s);
     }
     if (key === 'watch') {
       const s = this.spent(W), on = W.from != null;
-      n[12].t = clock(s); n[10].v = Math.max(.004, s % 60 / 60);
-      n[20].path = (on ? data.icons.pause : data.icons.play).path; n[21].t = on ? 'Pause' : 'Start'; n[15].t = this.after(-s);
+      n[11].t = clock(s); n[9].v = Math.max(.004, s % 60 / 60);
+      n[19].path = (on ? data.icons.pause : data.icons.play).path; n[20].t = on ? 'Pause' : 'Start'; n[14].t = this.after(-s);
     }
     if (key === 'music') {
-      n[11].t = S.title; n[12].t = S.artist; n[18].t = short(S.at); n[19].t = '-' + short(S.length - S.at);
-      n[21].b[2] = Math.max(6, 240 * S.at / S.length); n[24].path = (S.playing ? data.icons.pause : data.icons.play).path;
+      n[10].t = S.title; n[11].t = S.artist; n[17].t = short(S.at); n[18].t = '-' + short(S.length - S.at);
+      n[20].b[2] = Math.max(6, 240 * S.at / S.length); n[23].path = (S.playing ? data.icons.pause : data.icons.play).path;
     }
     if (key === 'volume') { n[1].b[2] = 36 + 288 * this.volume; n[3].t = String(Math.round(this.volume * 100)); }
   }
@@ -112,11 +112,16 @@ export class Notch {
   }
   node(n, i, key) {
     const c = this.c, [x, y, w, h] = n.b;
-    if (this.art && ((key === 'music' && this.kind === 'face' && i === 10) || (key === 'duo' && i === 1) || (key === 'bubble' && n.k === 'icon'))) return;
+    if (this.art && ((key === 'music' && this.kind === 'face' && i === 9) || (key === 'duo' && i === 1) || (key === 'bubble' && n.k === 'icon'))) return;
+    // The cover takes the place of its placeholder: a flat square on the card, a gradient beside the notch.
+    if (this.art && ((key === 'music' && this.kind === 'face' && i === 8) || (n.k === 'blend' && (((key === 'duo' || key === 'music') && i === 0) || key === 'bubble')))) {
+      const im = this.art[this.song.title === 'Violet Hours' ? 0 : 1];
+      if (im.complete && im.naturalWidth) { c.save(); c.beginPath(); c.roundRect(x, y, w, h, n.r); c.clip(); c.drawImage(im, x, y, w, h); c.restore(); return; }
+    }
     switch (n.k) {
       case 'pill': case 'level': c.fillStyle = n.css; c.beginPath(); c.roundRect(x, y, w, h, Math.min(n.r, w / 2, h / 2)); c.fill(); break;
       case 'wave': { const v = this.level(i % 5), H = Math.max(w, 3 + (h + 6) * v); c.fillStyle = n.css; c.beginPath(); c.roundRect(x, y + h / 2 - H / 2, w, H, w / 2); c.fill(); break; }
-      case 'blend': { if (this.art && ((key === 'music' && i === 9) || ((key === 'duo' || key === 'music') && i === 0) || key === 'bubble')) { const im = this.art[this.song.title === 'Violet Hours' ? 0 : 1]; if (im.complete && im.naturalWidth) { c.save(); c.beginPath(); c.roundRect(x, y, w, h, n.r); c.clip(); c.drawImage(im, x, y, w, h); c.restore(); break; } } const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, n.css); g.addColorStop(1, n.css2); c.fillStyle = g; c.beginPath(); c.roundRect(x, y, w, h, n.r); c.fill(); break; }
+      case 'blend': { const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, n.css); g.addColorStop(1, n.css2); c.fillStyle = g; c.beginPath(); c.roundRect(x, y, w, h, n.r); c.fill(); break; }
       case 'aura': { c.save(); c.translate(x + w / 2, y + h / 2); c.scale(w / 2, h / 2); const g = c.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, n.css); g.addColorStop(1, n.none); c.fillStyle = g; c.fillRect(-1, -1, 2, 2); c.restore(); break; }
       case 'ring': if (n.v < .004) break; c.strokeStyle = n.css; c.lineWidth = n.s; c.lineCap = 'round'; c.beginPath(); c.arc(x + w / 2, y + h / 2, (w - n.s) / 2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * n.v); c.stroke(); break;
       case 'dial': { // eight dashes, the last one can be short
