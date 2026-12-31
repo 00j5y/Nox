@@ -34,7 +34,7 @@ L’application se construit, passe ses tests et se lance sur un Mac virtuel Git
 
 ## Signaler une progression locale
 
-Activer **Settings → Live Activities → Accept local progress reports**. Une application locale peut ensuite transmettre une catégorie et un pourcentage entier. Exemple sur le Mac de test avec Nox déjà ouvert.
+Activer **Settings → Live Activities → Progress from other apps**. Une application locale peut ensuite transmettre une catégorie et un pourcentage entier. Exemple sur le Mac de test avec Nox déjà ouvert.
 
 ```sh
 Nox.app/Contents/MacOS/Nox --activity transfer 64
@@ -241,7 +241,7 @@ Nox n’est pas affilié à OpenBot. Le dépôt ne contient ni logo ni code d’
 
 ## Reprise facultative de l’agenda
 
-Dans Settings → Calendar, l’option **Load upcoming events at launch if authorized** est désactivée par défaut. Si elle est cochée et que l’accès complet a déjà été accordé, Nox recharge le planning sans ouvrir de fenêtre. La fenêtre est créée à la première consultation. Les liens ne sont recherchés que pour une fenêtre ouverte. Désactiver l’option ou choisir **Clear & disable calendar** efface le cache de la session et désactive la reprise. Sur Mac, vérifier trois démarrages avec l’option désactivée, activée après autorisation et activée après révocation. Aucune demande d’accès ne doit apparaître au lancement.
+L’option **Settings → Calendar → Load events at launch** est désactivée par défaut. Si elle est cochée et que l’accès complet a déjà été accordé, Nox recharge le planning sans ouvrir de fenêtre. La fenêtre est créée à la première consultation. Les liens ne sont recherchés que pour une fenêtre ouverte. Désactiver l’option ou choisir **Clear & disable calendar** efface le cache de la session et désactive la reprise. Sur Mac, vérifier trois démarrages avec l’option désactivée, activée après autorisation et activée après révocation. Aucune demande d’accès ne doit apparaître au lancement.
 
 ## Horloges, veille et priorités
 
