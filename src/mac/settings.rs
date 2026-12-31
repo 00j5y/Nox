@@ -3,13 +3,53 @@ use super::assistant::{self, Talk};
 use super::ui::{self, Ink, rect};
 use super::*;
 use nox::hooks::Link;
+use nox::screens::LONGEST;
+use objc2_core_foundation::{CFRetained, CFUUID};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
+use std::ptr::NonNull;
 // Display numbers are only used while attached, never persisted across launches.
 pub(super) fn screen_id(screen: &NSScreen) -> Option<u32> {
     let id = screen
         .deviceDescription()
         .objectForKey(ns_string!("NSScreenNumber"))?;
     Some(id.downcast_ref::<NSNumber>()?.unsignedIntValue()).filter(|v| *v != 0)
+}
+/// The id macOS keeps for a screen, whatever its number.
+fn lasting_id(number: u32) -> Option<u128> {
+    // Public in <ColorSync/ColorSyncDevice.h> since macOS 10.13.
+    #[link(name = "ColorSync", kind = "framework")]
+    unsafe extern "C" {
+        fn CGDisplayCreateUUIDFromDisplayID(display: u32) -> Option<NonNull<CFUUID>>;
+    }
+    // SAFETY: takes any number, gives null for an unknown screen. The Create
+    // rule leaves us the only reference, which CFRetained releases.
+    let id = unsafe { CFRetained::from_raw(CGDisplayCreateUUIDFromDisplayID(number)?) };
+    // SAFETY: CFUUIDBytes is sixteen bytes in C layout.
+    let bytes: [u8; 16] = unsafe { std::mem::transmute(id.uuid_bytes()) };
+    Some(u128::from_be_bytes(bytes)).filter(|id| *id != 0)
+}
+pub(super) fn attached(mtm: MainThreadMarker) -> Vec<Display> {
+    let numbers = NSScreen::screens(mtm)
+        .into_iter()
+        .filter_map(|s| screen_id(&s));
+    let display = |number| Display {
+        number,
+        id: lasting_id(number),
+    };
+    numbers.map(display).collect()
+}
+pub(super) fn screens_off() -> Off {
+    let list = NSUserDefaults::standardUserDefaults().stringForKey(ns_string!("ScreensOff"));
+    list.filter(|s| s.len_utf16() <= LONGEST)
+        .map_or_else(Off::default, |s| Off::read(&s.to_string()))
+}
+pub(super) fn keep_off(list: &str) {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    if list.is_empty() {
+        return defaults.removeObjectForKey(ns_string!("ScreensOff"));
+    }
+    // SAFETY: a property-list string.
+    unsafe { defaults.setObject_forKey(Some(&NSString::from_str(list)), ns_string!("ScreensOff")) }
 }
 struct Pane {
     name: &'static str,
@@ -594,7 +634,7 @@ impl Delegate {
             SHELF => "Up to 128 references, cleared when Nox quits.",
             CLIPBOARD => "History stays in memory only. Pinned entries expire too.",
             CALENDAR => "Today and tomorrow, read only.",
-            DISPLAYS => "Choices for one screen last until it is disconnected or Nox quits.",
+            DISPLAYS => "Nox remembers the screens you turn off.",
             PRIVACY => "Titles, files and copies stay in memory on this Mac.",
             SHORTCUTS => "Open the menu from the moon in the menu bar, then press a key.",
             _ => "",
@@ -785,7 +825,7 @@ impl Delegate {
             let shown = if primary {
                 i == 0
             } else {
-                !self.ivars().hidden_displays.borrow().contains(&id)
+                !self.ivars().screens_off.borrow().hides(id)
             };
             let name = screen.localizedName().to_string();
             let b = rows.switch(&name, detail, shown && layout.is_some());

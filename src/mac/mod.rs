@@ -37,6 +37,7 @@ mod ui;
 use nox::activity::{Action, Deck, Lock, Page};
 use nox::assistant::Assistant;
 use nox::bubble::Row;
+use nox::screens::{Display, Off};
 use surface::Surface;
 
 fn motion_reduced() -> bool {
@@ -396,7 +397,7 @@ struct AppData {
     wakeup: nox::timing::Wakeup,
     #[cfg(feature = "gallery")]
     smoke_stage: Cell<u8>,
-    hidden_displays: RefCell<std::collections::BTreeSet<u32>>,
+    screens_off: RefCell<Off>,
     pane: Cell<usize>,
     #[cfg(feature = "distribution")]
     receipt_rejected: Cell<bool>,
@@ -492,9 +493,7 @@ define_class!(
         }
         #[unsafe(method(noxDisplay:))]
         fn display(&self,b:&NSSwitch){
-            let mut hidden=self.ivars().hidden_displays.borrow_mut();
-            if b.state()==0{hidden.insert(b.tag() as u32);}else{hidden.remove(&(b.tag() as u32));}
-            drop(hidden);
+            self.turn_off(|off,all|off.set(b.tag() as u32,b.state()==0,all));
             self.rebuild(false)
         }
         #[unsafe(method(noxLocked:))]
@@ -588,7 +587,10 @@ fn virtual_enabled() -> bool {
 
 impl Delegate {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(AppData::default());
+        let this = Self::alloc(mtm).set_ivars(AppData {
+            screens_off: RefCell::new(settings::screens_off()),
+            ..AppData::default()
+        });
         // SAFETY: initialized NSObject subclass, main thread.
         unsafe { msg_send![super(this), init] }
     }
@@ -625,13 +627,26 @@ impl Delegate {
         if settings::on("MainOnly") {
             return screens.iter().take(1).collect();
         }
-        let hidden = self.ivars().hidden_displays.borrow();
-        let shown =
-            |s: &Retained<NSScreen>| settings::screen_id(s).is_none_or(|id| !hidden.contains(&id));
+        let off = self.ivars().screens_off.borrow();
+        let shown = |s: &Retained<NSScreen>| settings::screen_id(s).is_none_or(|id| !off.hides(id));
         screens.iter().filter(shown).collect()
+    }
+    /// Saves the screens turned off, only when that list changes.
+    fn turn_off(&self, change: impl FnOnce(&mut Off, &[Display])) {
+        let all = settings::attached(self.mtm());
+        let mut off = self.ivars().screens_off.borrow_mut();
+        let before = off.write();
+        change(&mut off, &all);
+        let after = off.write();
+        drop(off);
+        if after != before {
+            settings::keep_off(&after)
+        }
     }
     fn rebuild(&self, intro: bool) {
         let mtm = self.mtm();
+        // First: all that follows may ask for the used screens.
+        self.turn_off(Off::settle);
         self.drop_show();
         self.drop_card();
         self.desk_moved();
@@ -639,14 +654,6 @@ impl Delegate {
         for island in old {
             island.retire()
         }
-        let screens = NSScreen::screens(mtm);
-        let ids: Vec<_> = (0..screens.count())
-            .filter_map(|i| settings::screen_id(&screens.objectAtIndex(i)))
-            .collect();
-        self.ivars()
-            .hidden_displays
-            .borrow_mut()
-            .retain(|id| ids.contains(id));
         let mut next = Vec::new();
         let show_virtual = virtual_enabled();
         let baseline = std::env::args_os().any(|arg| arg == "--baseline");
