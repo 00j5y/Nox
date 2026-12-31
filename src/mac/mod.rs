@@ -147,6 +147,7 @@ fn overlay(mtm: MainThreadMarker, frame: NSRect) -> Retained<NSPanel> {
     panel.setLevel(NSStatusWindowLevel);
     panel.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::Stationary
             | NSWindowCollectionBehavior::FullScreenAuxiliary
             | NSWindowCollectionBehavior::IgnoresCycle,
     );
