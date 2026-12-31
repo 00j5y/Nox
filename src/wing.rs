@@ -277,8 +277,8 @@ mod tests {
     use crate::assistant::Assistant;
     const NOTCHES: [Size; 3] = [
         Size { w: 104., h: 22. },
-        Size { w: 196., h: 37. },
-        Size { w: 198., h: 43. },
+        Size { w: 196., h: 32. },
+        Size { w: 198., h: 38. },
     ];
     #[test]
     fn wings_never_cover_the_camera_nor_leave_the_shape() {

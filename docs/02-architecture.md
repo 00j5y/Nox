@@ -6,7 +6,7 @@
 
 **Regarder.** Sur un MacBook à encoche, le repos laisse le matériel disparaître dans le noir. En lecture, une pochette de 18 points à gauche et une indication de lecture à droite forment deux ailes. Rien d’utile sous la caméra. Sur un écran externe, un petit repère virtuel centré devient la même surface, activable écran par écran.
 
-**Approcher.** Une zone accessible juste sous la caméra et sur les côtés réagit au survol. Essai initial à 120 ms avant ouverture et 220 ms avant fermeture. Traverser rapidement la barre de menus doit rester possible. Une variation de largeur de 4 points suffit à confirmer l’entrée. Le clic ou la commande clavier ouvre immédiatement. Le retour par Échap restitue la situation précédente.
+**Approcher.** La zone de la caméra, jusqu'au haut de l'écran, et les côtés réagissent au survol. Essai initial à 120 ms avant ouverture et 220 ms avant fermeture. Traverser rapidement la barre de menus doit rester possible. Une variation de largeur de 4 points suffit à confirmer l’entrée. Le clic ou la commande clavier ouvre immédiatement. Le retour par Échap restitue la situation précédente.
 
 **Agir.** Sous la ligne de caméra, une surface unique se déploie. En musique, pochette à gauche, titre puis artiste alignés, progression et commandes en bas. Une deuxième activité devient un indicateur discret, sélectionnable au clavier ou par geste. Un dépôt de fichiers ouvre directement la cible, sans onglets décoratifs. Une activité terminée cède sa place sans fermer le panneau.
 

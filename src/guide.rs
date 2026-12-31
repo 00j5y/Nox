@@ -711,7 +711,7 @@ mod tests {
     fn every_step_stays_below_the_open_notch() {
         for (w, h) in SCREENS {
             let g = guide(w, h).expect("room");
-            let top = h - 189.;
+            let top = h - 32. - crate::scene::LANE;
             for step in 0..=LAST {
                 let mut all = Picks::default();
                 Pick::all().for_each(|c| all.set(c.pick, true));
