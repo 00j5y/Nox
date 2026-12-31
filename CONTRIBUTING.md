@@ -88,6 +88,8 @@ rustup target add aarch64-apple-darwin
 cargo clippy --locked --target aarch64-apple-darwin --all-targets --all-features -- -D warnings
 ```
 
+For each pull request, GitHub runs the format, Clippy and test commands above on Linux, with Clippy for the Mac code too. The tests also check the docs: linked files, the first option after `…/MacOS/Nox` or `cargo run … --`, and full settings paths in bold must exist.
+
 The Mac workflow on GitHub is started by a maintainer. It does not run on pull requests.
 
 ## House rules
