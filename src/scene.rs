@@ -41,14 +41,6 @@ pub const COVER: Box2 = Box2 {
 pub const COVER_RADIUS: f64 = 12.;
 const COLUMN: f64 = 96.;
 
-/// Darker companion of an accent, for gradients.
-pub(crate) fn depth(accent: &str) -> &'static str {
-    match accent {
-        MINT => "3FB79C",
-        PEACH => "F0835C",
-        _ => "9676F2",
-    }
-}
 /// Nearly black tint of an accent, for icon tiles.
 fn shade(accent: &str) -> &'static str {
     match accent {
@@ -352,15 +344,18 @@ pub(crate) fn text(x: f64, y: f64, w: f64, value: &str, font: Font, color: &'sta
 /// The sign of an app on its tile, at the size of its real icon.
 pub(crate) fn app(b: &Box2, round: f64, color: &'static str) -> [Node; 2] {
     let tile = Paint::Blend(round, "1D1830");
+    [shape(b.x, b.y, b.w, b.h, tile, "51457A"), prompt(b, color)]
+}
+fn prompt(b: &Box2, color: &'static str) -> Node {
+    let (x, y) = (b.x + b.w / 2., b.y + b.h / 2.);
+    icon(x, y, b.w * 0.6, Icon::Prompt, color)
+}
+/// The same sign in a card: the tile is plain there, like all the others.
+fn sign(b: &Box2, round: f64, color: &'static str) -> [Node; 2] {
+    let tile = Paint::Pill(round);
     [
-        shape(b.x, b.y, b.w, b.h, tile, "51457A"),
-        icon(
-            b.x + b.w / 2.,
-            b.y + b.h / 2.,
-            b.w * 0.6,
-            Icon::Prompt,
-            color,
-        ),
+        shape(b.x, b.y, b.w, b.h, tile, shade(color)),
+        prompt(b, color),
     ]
 }
 /// Bytes from the start that fit in `room`, up to the end of a word when it can
@@ -726,28 +721,12 @@ pub fn draw(width: f64, face: &Face) -> Vec<Node> {
             tint,
         ));
     }
-    let halo = shape(8., 34., 196., 112., Paint::Aura, shade(c));
     match face.page {
-        Page::Home if face.agent.is_some() => {
-            n.push(halo);
-            turn(&mut n, width, face)
-        }
-        Page::Home if !face.task => {
-            n.push(halo);
-            clock(&mut n, width, face)
-        }
-        Page::Home | Page::Focus | Page::Watch => {
-            n.push(halo);
-            dial(&mut n, width, face)
-        }
-        Page::Music => {
-            n.push(halo);
-            player(&mut n, width, face)
-        }
-        Page::Agenda => {
-            n.push(halo);
-            event(&mut n, width, face)
-        }
+        Page::Home if face.agent.is_some() => turn(&mut n, width, face),
+        Page::Home if !face.task => clock(&mut n, width, face),
+        Page::Home | Page::Focus | Page::Watch => dial(&mut n, width, face),
+        Page::Music => player(&mut n, width, face),
+        Page::Agenda => event(&mut n, width, face),
         Page::System => stats(&mut n, width, face),
     }
     if face.live() {
@@ -757,11 +736,7 @@ pub fn draw(width: f64, face: &Face) -> Vec<Node> {
     for (i, title) in face.buttons.iter().enumerate() {
         let b = button(width, i);
         let main = i == 1;
-        n.push(if main {
-            shape(b.x, b.y, b.w, b.h, Paint::Blend(b.h / 2., depth(c)), c)
-        } else {
-            pill(b.x, b.y, b.w, b.h, KEY)
-        });
+        n.push(pill(b.x, b.y, b.w, b.h, if main { c } else { KEY }));
         let ink = if main { NIGHT } else { INK };
         let (glyph, title) = control(title);
         let side = if title.is_empty() { 18. } else { 14. };
@@ -841,9 +816,8 @@ fn alert(n: &mut Vec<Node>, width: f64, face: &Face) {
     let c = face.color;
     let level = face.level();
     let y = LANE - if level { 50. } else { 58. };
-    n.push(shape(8., LANE - HUD, 150., HUD, Paint::Aura, shade(c)));
     if let Some((b, round)) = face.badge() {
-        n.extend(app(&b, round, c))
+        n.extend(sign(&b, round, c))
     } else {
         n.push(shape(EDGE, y, 38., 38., Paint::Pill(12.), shade(c)));
         // A real product keeps its own white, and fills its tile.
@@ -951,7 +925,7 @@ fn clock(n: &mut Vec<Node>, width: f64, face: &Face) {
 /// The assistant and what it was asked, on two lines at most.
 fn turn(n: &mut Vec<Node>, width: f64, face: &Face) {
     if let Some((b, round)) = face.badge() {
-        n.extend(app(&b, round, face.color))
+        n.extend(sign(&b, round, face.color))
     }
     let w = width - EDGE - COLUMN;
     let lines = wrap(&face.detail, 12.5, w);
@@ -1063,8 +1037,8 @@ fn player(n: &mut Vec<Node>, width: f64, face: &Face) {
     let c = face.color;
     let live = face.live();
     let b = if live { COVER } else { HERO };
-    let blend = Paint::Blend(COVER_RADIUS, "0F2622");
-    n.push(shape(b.x, b.y, b.w, b.h, blend, "235A4D"));
+    let tile = Paint::Pill(COVER_RADIUS);
+    n.push(shape(b.x, b.y, b.w, b.h, tile, shade(c)));
     let (cx, cy) = (b.x + b.w / 2., b.y + b.h / 2.);
     n.push(icon(cx, cy, 24., Icon::Note, c));
     let x = b.x + b.w + 14.;
@@ -1149,8 +1123,8 @@ fn event(n: &mut Vec<Node>, width: f64, face: &Face) {
         HERO.y,
         HERO.w,
         HERO.h,
-        Paint::Blend(13., "1A1A20"),
-        "2A2A32",
+        Paint::Pill(13.),
+        "1A1A20",
     ));
     if let Some((month, day)) = &face.pair {
         n.push(text(
@@ -1367,6 +1341,40 @@ mod tests {
             assert_eq!(hit(368., &f, x, y), Some(Action::Cycle));
             assert!(draw(368., &f).iter().all(|n| n.frame != b));
             f.buttons[1] = "Start";
+        }
+    }
+    /// A plain fill everywhere: no diffuse light, no gradient.
+    #[test]
+    fn cards_and_alerts_have_no_coloured_light() {
+        let all = crate::gallery::scenes().into_iter().map(|(_, f)| f);
+        for f in all.chain(Page::ALL.map(blank)) {
+            for width in [240., 320., 368., 426.] {
+                for n in draw(width, &f) {
+                    let light = matches!(n.paint, Paint::Aura | Paint::Blend(..));
+                    assert!(!light, "{} {n:?}", f.title)
+                }
+            }
+        }
+    }
+    #[test]
+    fn the_main_button_stays_easy_to_read() {
+        let light = |hex: &str| {
+            let part = |i| {
+                let v = u8::from_str_radix(&hex[i..i + 2], 16).expect("hex");
+                (f64::from(v) / 255.).powf(2.2)
+            };
+            0.2126 * part(0) + 0.7152 * part(2) + 0.0722 * part(4)
+        };
+        for f in Page::ALL.map(blank) {
+            let nodes = draw(368., &f);
+            let b = button(368., 1);
+            let Some(fill) = nodes.iter().find(|n| n.frame == b) else {
+                continue;
+            };
+            assert_eq!(fill.paint, Paint::Pill(b.h / 2.));
+            assert_eq!(fill.color, f.color);
+            let ratio = (light(fill.color) + 0.05) / (light(NIGHT) + 0.05);
+            assert!(ratio > 9., "{} {ratio}", fill.color)
         }
     }
     #[test]

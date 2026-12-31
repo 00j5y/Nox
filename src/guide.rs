@@ -3,8 +3,8 @@
 use crate::{
     Layout, Size, gallery,
     scene::{
-        Align, Box2, DIM, FAINT, Face, Font, GLOW, INK, Icon, MINT, Node, PEACH, Paint, Type,
-        depth, icon, pill, shape, text,
+        Align, Box2, DIM, FAINT, Face, Font, GLOW, INK, Icon, MINT, Node, PEACH, Paint, Type, icon,
+        pill, shape, text,
     },
 };
 
@@ -336,8 +336,6 @@ const TILE: f64 = 176.;
 pub const ROUND: f64 = 24.;
 /// Title and detail of a question: the first tile enters after them.
 pub const WORDS: usize = 2;
-/// Strength of the three lights of the sky.
-pub const LIGHT: [f64; 3] = [0.62, 0.5, 0.46];
 const FOOT: f64 = 44.;
 const DOT: f64 = 7.;
 const DOTS: f64 = 34.;
@@ -472,17 +470,7 @@ impl Guide {
         for (press, b, name) in self.buttons(step, picks, before) {
             let main = press == Press::Next;
             if main {
-                let light = Paint::Aura;
-                n.push(shape(
-                    b.x - 45.,
-                    b.y - 30.,
-                    b.w + 90.,
-                    b.h + 60.,
-                    light,
-                    "A98BFF52",
-                ));
-                let fill = Paint::Blend(FOOT / 2., "D9CCFF");
-                n.push(shape(b.x, b.y, b.w, b.h, fill, INK));
+                n.push(pill(b.x, b.y, b.w, b.h, INK));
             }
             let (ink, kind) = if main {
                 ("14121C", Type::Strong)
@@ -504,9 +492,8 @@ impl Guide {
             .map(|n| {
                 let starts = match (last.replace(&n.paint), &n.paint) {
                     (None, _) => false,
-                    (Some(Paint::Blend(..)), Paint::Text(..)) => false,
-                    (Some(Paint::Aura), Paint::Blend(..)) => false,
-                    (_, Paint::Text(..) | Paint::Blend(..) | Paint::Aura) => true,
+                    (Some(Paint::Pill(..)), Paint::Text(..)) => false,
+                    (_, Paint::Text(..) | Paint::Pill(..)) => true,
                     _ => false,
                 };
                 beat += usize::from(starts);
@@ -521,10 +508,9 @@ impl Guide {
         let left = self.middle() - (list.len() as f64 - 1.) * step / 2.;
         let chip = |(i, (c, color)): (usize, (&Choice, &'static str))| {
             let x = left + i as f64 * step;
-            let fill = Paint::Blend(19., depth(color));
             let lock = (c.icon == Icon::Lock).then(|| icon(x, y, 19., Icon::Shackle, "14121C"));
             [
-                shape(x - 19., y - 19., 38., 38., fill, color),
+                pill(x - 19., y - 19., 38., 38., color),
                 icon(x, y, 19., c.icon, "14121C"),
             ]
             .into_iter()
@@ -555,18 +541,8 @@ impl Guide {
         let line = |y, value, pt, kind, color| {
             text(10., y, w - 20., value, Font(pt, Align::Center, kind), color)
         };
-        let light = match q.color {
-            MINT => "80EACA3D",
-            PEACH => "FFB88C3D",
-            _ => "C6B2FF45",
-        };
-        let light = if on { light } else { "FFFFFF00" };
         let cy = TILE - 54.;
-        let (fill, tint) = if on {
-            (Paint::Blend(27., depth(q.color)), q.color)
-        } else {
-            (Paint::Blend(27., "FFFFFF14"), "FFFFFF24")
-        };
+        let disc = if on { q.color } else { "FFFFFF1C" };
         let ink = if on { "14121C" } else { INK };
         let mut n = vec![
             shape(
@@ -577,8 +553,7 @@ impl Guide {
                 round,
                 if on { "FFFFFF21" } else { "FFFFFF12" },
             ),
-            shape(x - 88., cy - 88., 176., 142., Paint::Aura, light),
-            shape(x - 27., cy - 27., 54., 54., fill, tint),
+            pill(x - 27., cy - 27., 54., 54., disc),
             icon(x, cy, 26., c.icon, if on { "14121C" } else { INK }),
             line(TILE - 114., c.title, 16., Type::Strong, INK),
             line(TILE - 137., c.lines[0], 12.5, Type::Body, DIM),
@@ -618,25 +593,6 @@ impl Guide {
         let q = question(step)?;
         let chosen = q.choices.iter().position(|c| picks.has(c.pick));
         Some(chosen.unwrap_or(0))
-    }
-    /// Three slow lights behind everything: centre and diameter, as parts of
-    /// the screen, then the colour of each step.
-    pub fn aurora(&self, step: usize) -> [(f64, f64, f64, &'static str); 3] {
-        let colors = match step {
-            0 => ["5B45C9", "2C5BC4", "8A3FB0"],
-            1 => ["7A4BE0", "3A55D0", "B0489E"],
-            2 => ["B05A4A", "6A45C8", "C0627A"],
-            3 => ["1E8F86", "3A55D0", "2E9E6E"],
-            LAST => ["7C5CFF", "2A9D9A", "D0628E"],
-            _ => ["5C4BE0", "2C78C4", "7A4BE0"],
-        };
-        let (w, h) = (self.size.w, self.size.h);
-        let place = |x: f64, y: f64, d: f64, c| (w * x, h * y, w.max(h) * d, c);
-        [
-            place(0.5, 1.02, 0.95, colors[0]),
-            place(0.1, 0.22, 0.85, colors[1]),
-            place(0.92, 0.3, 0.8, colors[2]),
-        ]
     }
 }
 pub fn question(step: usize) -> Option<&'static Question> {
@@ -720,7 +676,6 @@ mod tests {
                 for b in g
                     .words(step, all, Picks::default())
                     .iter()
-                    .filter(|n| !matches!(n.paint, Paint::Aura))
                     .map(|n| &n.frame)
                     .chain(&boxes)
                 {
@@ -835,14 +790,56 @@ mod tests {
             let n = g.words(step, p, p);
             let order = Guide::order(step, &n);
             assert_eq!(order[..2], [0, 1]);
-            for (i, node) in n.iter().enumerate() {
-                if matches!(node.paint, Paint::Aura) {
-                    assert_eq!(order[i], order[i + 1]);
-                    assert_eq!(order[i], order[i + 2]);
-                    assert!(question(step).is_none_or(|q| order[i] >= WORDS + q.choices.len()));
-                }
+            let buttons = g.buttons(step, p, p);
+            let next = buttons.iter().find(|(press, ..)| *press == Press::Next);
+            let (_, b, name) = next.expect("a main button");
+            let i = n.iter().position(|n| n.frame == *b).expect("its fill");
+            // The native guide finds it as the last fill of the page.
+            let fill = |n: &Node| matches!(n.paint, Paint::Pill(_));
+            assert_eq!(n.iter().rposition(fill), Some(i));
+            assert!(matches!(&n[i + 1].paint, Paint::Text(t, ..) if t == name));
+            assert_eq!(order[i], order[i + 1]);
+            assert!(question(step).is_none_or(|q| order[i] >= WORDS + q.choices.len()));
+        }
+    }
+    #[test]
+    fn every_answer_of_the_last_page_enters_with_its_sign() {
+        let g = guide(1512., 982.).expect("room");
+        let mut all = Picks::default();
+        Pick::all().for_each(|c| all.set(c.pick, true));
+        let n = g.words(LAST, all, Picks::default());
+        let order = Guide::order(LAST, &n);
+        let mut beats = Vec::new();
+        for (i, node) in n.iter().enumerate() {
+            if matches!(node.paint, Paint::Icon(_)) {
+                assert_eq!(order[i], order[i - 1]);
+                beats.push(order[i]);
             }
         }
+        beats.dedup();
+        assert_eq!(beats.len(), all.chosen().count());
+    }
+    #[test]
+    fn no_page_has_a_coloured_light() {
+        let mut all = Picks::default();
+        Pick::all().for_each(|c| all.set(c.pick, true));
+        let g = guide(1512., 982.).expect("room");
+        for step in 0..=LAST {
+            let mut nodes = g.dots(step);
+            for picks in [Picks::default(), all] {
+                nodes.extend(g.words(step, picks, Picks::default()))
+            }
+            for i in 0..question(step).map_or(0, |q| q.choices.len()) {
+                nodes.extend(g.face(step, i, false));
+                nodes.extend(g.face(step, i, true))
+            }
+            for n in nodes {
+                let light = matches!(n.paint, Paint::Aura | Paint::Blend(..));
+                assert!(!light, "{step} {n:?}")
+            }
+        }
+        // The logo keeps its own light.
+        assert!(mark().iter().any(|n| matches!(n.paint, Paint::Aura)));
     }
     #[test]
     fn stars_stay_on_the_screen() {
