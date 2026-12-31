@@ -67,7 +67,10 @@ fn beats(song: &Song, line: usize) -> Vec<Beat> {
             choice.extend([(Giant, 1), (Sheet, 1)])
         }
         choice.push((Band, 1));
-        choice.retain(|c| Some(c.0) != before);
+        // Never the same look twice in a row, unless it is the only one.
+        if choice.len() > 1 {
+            choice.retain(|c| Some(c.0) != before);
+        }
         // A long note keeps its own look.
         let pick = if choice[0].0 == Threads {
             0
@@ -435,4 +438,17 @@ fn threads(pen: &mut Pen, spots: &[Spot], burst: f64) {
         }
     }
     pen.shape(61, notes, Fill::Flat(0x2B2430), 0.6 * burst)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{activity::Track, lyrics::Lyrics};
+    #[test]
+    fn two_long_quick_words_in_a_row_both_get_a_look() {
+        let lyrics = Lyrics::lrc("[00:01.00]everything everything\n[00:01.50]end");
+        let song = Song::new(&Track::default(), lyrics.as_ref());
+        let looks: Vec<_> = beats(&song, 0).iter().map(|b| b.kind).collect();
+        assert!(looks == [Kind::Band, Kind::Band]);
+    }
 }
