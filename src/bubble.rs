@@ -603,7 +603,7 @@ mod tests {
     }
     /// The three notches of the wing tests, on a large screen.
     fn layouts() -> [Layout; 3] {
-        [(104., 22., false), (196., 37., true), (198., 43., true)].map(|(w, h, physical)| {
+        [(104., 22., false), (196., 32., true), (198., 38., true)].map(|(w, h, physical)| {
             let mut l = wide().layout(true).unwrap();
             l.closed = Size { w, h };
             l.open.w = (w + 176.).max(368.);

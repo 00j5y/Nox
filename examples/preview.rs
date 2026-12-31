@@ -72,7 +72,7 @@ fn detached(index: usize, scene: &Detached) -> String {
     let mut s = format!(
         r##"<svg viewBox="{} 0 480 90" xmlns="http://www.w3.org/2000/svg"><rect x="-200" width="900" height="{}" fill="#fff" opacity=".16"/>"##,
         (w - 480.) / 2.,
-        h - 4.,
+        h + 1., // the menu bar is a point taller than the camera
     );
     let sides = Side::BOTH.into_iter().zip(&scene.row.bubbles);
     for (side, bubble) in sides {
