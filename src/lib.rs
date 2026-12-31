@@ -11,6 +11,7 @@ pub mod lyrics;
 pub mod patch;
 pub mod pods;
 pub mod scene;
+pub mod screens;
 pub mod stage;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size {
