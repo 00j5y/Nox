@@ -274,6 +274,7 @@ set pos to round (player position * 1000)
 end try
 return errText & sep & (ms as text) & sep & (pos as text) & sep & stateCode & sep & mixCode & sep & againCode & sep & nameText & sep & artistText"#
     );
+    trace("read starts");
     let Some(raw) = script(p, &body, false, 4096) else {
         trace("read failed");
         return None;
@@ -283,12 +284,24 @@ return errText & sep & (ms as text) & sep & (pos as text) & sep & stateCode & se
         trace(&format!("current track error {}", digits(number)));
         return None;
     }
-    let (number, raw) = raw.split_once('\u{1f}')?;
+    trace(&format!("read answered: {} bytes", raw.len()));
+    let Some((number, raw)) = raw.split_once('\u{1f}') else {
+        trace(if raw.trim().is_empty() {
+            "exit: empty answer"
+        } else {
+            "exit: answer without separator"
+        });
+        return None;
+    };
     if !number.is_empty() {
         trace(&format!("current track error {}", digits(number)));
     }
     let raw = raw.to_string();
-    let reply = p.parse(&raw, controller::now())?;
+    let Some(reply) = p.parse(&raw, controller::now()) else {
+        trace(&format!("exit: answer refused, {}", shape(&raw)));
+        return None;
+    };
+    trace(&format!("parsed, {}", shape(&raw)));
     let Reply::Track(track) = &reply else {
         return Some((reply, None));
     };
@@ -315,8 +328,36 @@ fn digits(text: &str) -> String {
         .take(8)
         .collect()
 }
+/// Trial build only: the fields of an answer. The numbers are the ones the script
+/// computes; of the names, only the length.
+fn shape(raw: &str) -> String {
+    let fields: Vec<_> = raw.trim_end_matches(['\n', '\r']).split('\u{1f}').collect();
+    let mut out = format!("{} fields:", fields.len());
+    for (i, field) in fields.iter().take(9).enumerate() {
+        let number =
+            i < 5 && field.len() <= 24 && field.chars().all(|c| "0123456789.,E+- ".contains(c));
+        if number {
+            out.push_str(&format!(" [{field}]"));
+        } else {
+            out.push_str(&format!(" length {}", field.chars().count()));
+        }
+    }
+    out
+}
+/// Trial build only: what one screen shows, written when it changes.
+pub(super) fn trace_screen(screen: usize, line: String) {
+    static LAST: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let Ok(mut last) = LAST.lock() else { return };
+    if last.len() <= screen {
+        last.resize(screen + 1, String::new());
+    }
+    if last[screen] != line {
+        trace(&format!("screen {screen}: {line}"));
+        last[screen] = line;
+    }
+}
 /// Trial build only: one line in ~/Library/Logs/nox-trial.log, without any title.
-fn trace(line: &str) {
+pub(super) fn trace(line: &str) {
     use std::io::Write;
     let Some(home) = std::env::var_os("HOME") else {
         return;
@@ -376,6 +417,7 @@ impl Delegate {
     /// Keeps what Music announces, for a track it cannot read. Kept in memory only.
     pub(super) fn announced(&self, note: &NSNotification) {
         if chosen() != Some(Player::Music) {
+            trace("signal ignored: Music not chosen");
             return;
         }
         let info = note.userInfo();
@@ -386,8 +428,14 @@ impl Delegate {
         };
         let name = text(ns_string!("Name")).unwrap_or_default();
         let artist = text(ns_string!("Artist")).unwrap_or_default();
+        let state = match text(ns_string!("Player State")).as_deref() {
+            Some("Playing") => "Playing",
+            Some("Paused") => "Paused",
+            Some("Stopped") => "Stopped",
+            _ => "other",
+        };
         trace(&format!(
-            "signal with name: {}, with artist: {}",
+            "signal with name: {}, with artist: {}, state: {state}",
             !name.is_empty(),
             !artist.is_empty()
         ));
@@ -442,12 +490,18 @@ impl Delegate {
         if self.ivars().media.player.get().is_none()
             && let Some(p) = chosen().filter(|p| running(*p))
         {
+            trace("player found again");
             self.attach(Some(p));
             return true;
         }
         false
     }
     fn attach(&self, p: Option<Player>) {
+        trace(&format!(
+            "attach: player asked: {}, running: {}",
+            p.is_some(),
+            p.is_some_and(running)
+        ));
         let m = &self.ivars().media;
         if m.player.replace(None).is_some() {
             // SAFETY: same observer and notification as below.
@@ -492,6 +546,7 @@ impl Delegate {
         self.pump()
     }
     fn clear_track(&self) {
+        trace("track cleared");
         let m = &self.ivars().media;
         self.ivars().deck.borrow_mut().track = None;
         m.forget();
@@ -500,8 +555,12 @@ impl Delegate {
     }
     pub(super) fn transport(&self, action: Option<Action>) {
         let m = &self.ivars().media;
-        let Some(p) = m.player.get() else { return };
+        let Some(p) = m.player.get() else {
+            trace("exit: no player followed");
+            return;
+        };
         if m.busy.replace(true) {
+            trace("read waits for the one in progress");
             if let Some(command) = action {
                 let mut queue = m.queued.borrow_mut();
                 if matches!(command, Action::Seek(_))
@@ -518,6 +577,7 @@ impl Delegate {
             return;
         }
         if !running(p) {
+            trace("exit: player not running");
             m.busy.set(false);
             self.attach(None);
             return;
@@ -548,7 +608,18 @@ impl Delegate {
                         let failing = m.failing.get();
                         m.failing
                             .set(reply.is_none().then(|| failing.unwrap_or(now)));
-                        match step(reply, m.told.borrow().as_ref(), failing, now) {
+                        let next = step(reply, m.told.borrow().as_ref(), failing, now);
+                        trace(&match &next {
+                            Step::Show(t) => format!(
+                                "step: show, playing: {}, with length: {}, with name: {}",
+                                t.playing,
+                                t.duration > 0,
+                                !t.name.is_empty()
+                            ),
+                            Step::Clear(status) => format!("step: clear, {status}"),
+                            Step::Retry(wait) => format!("step: retry in {wait} ms"),
+                        });
+                        match next {
                             Step::Show(track) => {
                                 if m.drawn.borrow().as_ref() != Some(&key(&track)) {
                                     m.turn.set(if action == Some(Action::Prev) {
@@ -587,6 +658,8 @@ impl Delegate {
                                 )
                             },
                         }
+                    } else {
+                        trace("exit: answer for an earlier connection, dropped");
                     }
                     let next = m.queued.borrow_mut().pop_front();
                     if next.is_some() {

@@ -533,7 +533,7 @@ define_class!(
             }
         }
         #[unsafe(method(noxMusicRead:))]
-        fn read_music(&self,_sender:Option<&AnyObject>){if !self.resume(){self.transport(None)}}
+        fn read_music(&self,_sender:Option<&AnyObject>){media::trace("read asked");if !self.resume(){self.transport(None)}}
         #[unsafe(method(noxTool:))]
         fn tool(&self,item:&NSMenuItem){
             self.tool_action(item.tag())

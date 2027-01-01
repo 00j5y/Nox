@@ -452,7 +452,7 @@ impl Delegate {
         let mut regular = None;
         // The full screen player shows nothing but music, on every screen.
         let watching = data.show.borrow().is_some();
-        for island in data.islands.borrow().iter() {
+        for (screen, island) in data.islands.borrow().iter().enumerate() {
             let d = island.ivars();
             let Some(surface) = &d.surface else { continue };
             // Short news stays beside the camera when the screen has room for it.
@@ -471,6 +471,33 @@ impl Delegate {
             if island.bubbles((!watching).then_some(&row), &data.media, reduced) {
                 lives.extend(row.lives())
             }
+            // Trial build only: kinds and sizes, never a title.
+            media::trace_screen(
+                screen,
+                format!(
+                    "track {}, state {state:?}, open {open}, locked {}, badges {badges}, \
+                     bubbles {}, wing {}, fits {}, music bubble {}, width {} of {}",
+                    deck.track.as_ref().map_or("none", |t| if t.playing {
+                        "playing"
+                    } else {
+                        "paused"
+                    }),
+                    lock != Lock::Off,
+                    !settings::on("NoBubbles"),
+                    row.wing.as_ref().map_or("none", |w| match w.mark {
+                        nox::wing::Mark::Cover => "cover",
+                        nox::wing::Mark::Lock(_) => "lock",
+                        _ => "other",
+                    }),
+                    row.wing.as_ref().is_none_or(|w| surface.fits(w)),
+                    row.bubbles
+                        .iter()
+                        .flatten()
+                        .any(|b| b.live == nox::bubble::Live::Music),
+                    d.panel.frame().size.width,
+                    surface.rest().w,
+                ),
+            );
             match state {
                 // A cancelled drop leaves with the card it came with.
                 State::Leaving if surface.is_short() => surface.paint(Some(&drop_face()), reduced),
